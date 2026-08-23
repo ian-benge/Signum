@@ -2,7 +2,10 @@
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ChevronRight } from "lucide-react";
-import { CoverageHeatmap, SectorHeatmapBoard } from "@/components/watchlists/CoverageHeatmap";
+import {
+  CoverageHeatmap,
+  SectorHeatmapBoard,
+} from "@/components/watchlists/CoverageHeatmap";
 import { CoverageSidebar } from "@/components/watchlists/CoverageSidebar";
 import { CoverageSummary } from "@/components/watchlists/CoverageSummary";
 import { CoverageTable } from "@/components/watchlists/CoverageTable";
@@ -18,10 +21,7 @@ import { Panel } from "@/components/ui/Panel";
 import { StaleBanner } from "@/components/ui/StaleBanner";
 import { StatePanel } from "@/components/ui/StatePanel";
 import { overlaySessionLists } from "@/lib/watchlists/assemble";
-import {
-  parseSymbols,
-  validateSymbols,
-} from "@/lib/watchlists/symbols";
+import { parseSymbols, validateSymbols } from "@/lib/watchlists/symbols";
 import {
   KIND_LABELS,
   SECTOR_KINDS,
@@ -85,8 +85,12 @@ export function WatchlistsWorkspace({
   const [snapshot, setSnapshot] = useState(initial);
   const [lists, setLists] = useState(initial.watchlists);
   const [sectors, setSectors] = useState(initial.sectors);
-  const [selection, setSelection] = useState<CoverageSelection | null>(initial.selection);
-  const [listFilter, setListFilter] = useState<"all" | "shared" | "personal">("all");
+  const [selection, setSelection] = useState<CoverageSelection | null>(
+    initial.selection,
+  );
+  const [listFilter, setListFilter] = useState<"all" | "shared" | "personal">(
+    "all",
+  );
   const [showArchived, setShowArchived] = useState(false);
   const [selectedTicker, setSelectedTicker] = useState<string | null>(
     initialTicker,
@@ -100,13 +104,18 @@ export function WatchlistsWorkspace({
   const [createName, setCreateName] = useState("");
   const [createDescription, setCreateDescription] = useState("");
   const [createSymbols, setCreateSymbols] = useState("");
-  const [createVisibility, setCreateVisibility] = useState<WatchlistVisibility>("shared");
-  const [createBucket, setCreateBucket] = useState<"watchlist" | "sector">("watchlist");
+  const [createVisibility, setCreateVisibility] =
+    useState<WatchlistVisibility>("shared");
+  const [createBucket, setCreateBucket] = useState<"watchlist" | "sector">(
+    "watchlist",
+  );
   const [createKind, setCreateKind] = useState<SectorKind>("theme");
   const [columnSet, setColumnSet] = useState<CoverageColumnSet>("tape");
   const [groupMode, setGroupMode] = useState<CoverageGroupMode>("none");
   const [query, setQuery] = useState("");
-  const [fieldErrors, setFieldErrors] = useState<Partial<Record<"name" | "symbols", string>>>({});
+  const [fieldErrors, setFieldErrors] = useState<
+    Partial<Record<"name" | "symbols", string>>
+  >({});
   const createPanelRef = useRef<HTMLDetailsElement>(null);
 
   const demo = snapshot.usingFixtures || snapshot.persistence === "fixtures";
@@ -138,22 +147,24 @@ export function WatchlistsWorkspace({
 
   const selectedList =
     display.selection?.type === "watchlist"
-      ? display.watchlists.find((list) => list.id === display.selection?.id) ?? null
+      ? (display.watchlists.find((list) => list.id === display.selection?.id) ??
+        null)
       : null;
   const selectedSector =
     display.selection?.type === "sector"
-      ? display.sectors.find((sector) => sector.id === display.selection?.id) ?? null
+      ? (display.sectors.find(
+          (sector) => sector.id === display.selection?.id,
+        ) ?? null)
       : null;
 
   const creatingSector =
     display.canEditSectors &&
     (!display.canEditWatchlists || createBucket === "sector");
-  const createActionLabel =
-    !creatingSector
-      ? "Create watchlist"
-      : createKind === "theme"
-        ? "Create theme"
-        : `Create ${kindLabel(createKind).toLowerCase()}`;
+  const createActionLabel = !creatingSector
+    ? "Create watchlist"
+    : createKind === "theme"
+      ? "Create theme"
+      : `Create ${kindLabel(createKind).toLowerCase()}`;
 
   function openCreatePanel(bucket: "watchlist" | "sector") {
     setCreateBucket(bucket);
@@ -168,7 +179,8 @@ export function WatchlistsWorkspace({
 
   const canMutate = selectedList
     ? display.canEditWatchlists &&
-      (selectedList.visibility !== "personal" || selectedList.ownerId === display.viewerId)
+      (selectedList.visibility !== "personal" ||
+        selectedList.ownerId === display.viewerId)
     : Boolean(selectedSector && display.canEditSectors);
 
   function canManageList(list: CoverageWatchlist) {
@@ -180,11 +192,12 @@ export function WatchlistsWorkspace({
 
   const editingList =
     formMode === "edit" && editingListId
-      ? lists.find((list) => list.id === editingListId) ?? null
+      ? (lists.find((list) => list.id === editingListId) ?? null)
       : null;
   const editingSector =
     sectorForm === "edit" && editingSectorId
-      ? sectors.find((sector) => sector.id === editingSectorId) ?? selectedSector
+      ? (sectors.find((sector) => sector.id === editingSectorId) ??
+        selectedSector)
       : selectedSector;
 
   useEffect(() => {
@@ -203,7 +216,8 @@ export function WatchlistsWorkspace({
         if (!response.ok || cancelled) return;
         const next = (await response.json()) as CoverageSnapshot;
         if (cancelled) return;
-        if (!Array.isArray(next.watchlists) || !Array.isArray(next.sectors)) return;
+        if (!Array.isArray(next.watchlists) || !Array.isArray(next.sectors))
+          return;
         setSnapshot(next);
         setLists(next.watchlists);
         setSectors(next.sectors);
@@ -221,12 +235,20 @@ export function WatchlistsWorkspace({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [demo, snapshot.persistence, selection?.type, selection?.id, showArchived]);
+  }, [
+    demo,
+    snapshot.persistence,
+    selection?.type,
+    selection?.id,
+    showArchived,
+  ]);
 
   async function refreshSelection(nextSelection = selection) {
     const params = new URLSearchParams();
-    if (nextSelection?.type === "watchlist") params.set("listId", nextSelection.id);
-    if (nextSelection?.type === "sector") params.set("sectorId", nextSelection.id);
+    if (nextSelection?.type === "watchlist")
+      params.set("listId", nextSelection.id);
+    if (nextSelection?.type === "sector")
+      params.set("sectorId", nextSelection.id);
     if (showArchived) params.set("includeArchived", "1");
     const response = await fetch(`/api/watchlists?${params.toString()}`);
     if (!response.ok) return;
@@ -239,7 +261,10 @@ export function WatchlistsWorkspace({
   }
 
   function applyCreatedList(list: CoverageWatchlist, message: string) {
-    setLists((current) => [list, ...current.filter((row) => row.id !== list.id)]);
+    setLists((current) => [
+      list,
+      ...current.filter((row) => row.id !== list.id),
+    ]);
     setSelection({ type: "watchlist", id: list.id });
     setCreateName("");
     setCreateDescription("");
@@ -249,7 +274,10 @@ export function WatchlistsWorkspace({
   }
 
   function applyCreatedSector(sector: CoverageSector, message: string) {
-    setSectors((current) => [sector, ...current.filter((row) => row.id !== sector.id)]);
+    setSectors((current) => [
+      sector,
+      ...current.filter((row) => row.id !== sector.id),
+    ]);
     setSelection({ type: "sector", id: sector.id });
     setCreateName("");
     setCreateDescription("");
@@ -270,12 +298,14 @@ export function WatchlistsWorkspace({
       setFieldErrors({ name: "Enter a watchlist name." });
       return false;
     }
-    if (lists.some(
-      (list) =>
-        !list.archivedAt &&
-        list.visibility === values.visibility &&
-        list.name.trim().toLowerCase() === values.name.trim().toLowerCase(),
-    )) {
+    if (
+      lists.some(
+        (list) =>
+          !list.archivedAt &&
+          list.visibility === values.visibility &&
+          list.name.trim().toLowerCase() === values.name.trim().toLowerCase(),
+      )
+    ) {
       setFieldErrors({
         name:
           values.visibility === "personal"
@@ -368,11 +398,14 @@ export function WatchlistsWorkspace({
       } else if (!payload.demo) {
         await refreshSelection({ type: "watchlist", id: saved.id });
       }
-    return true;
+      return true;
     } catch (error) {
       setFeedback({
         tone: "error",
-        message: error instanceof Error ? error.message : "The watchlist could not be saved.",
+        message:
+          error instanceof Error
+            ? error.message
+            : "The watchlist could not be saved.",
       });
       return false;
     } finally {
@@ -417,7 +450,9 @@ export function WatchlistsWorkspace({
           sector.name.trim().toLowerCase() === values.name.trim().toLowerCase(),
       )
     ) {
-      setFieldErrors({ name: "A sector or theme with this name already exists." });
+      setFieldErrors({
+        name: "A sector or theme with this name already exists.",
+      });
       return false;
     }
     if (checked.invalid.length) {
@@ -458,7 +493,10 @@ export function WatchlistsWorkspace({
       const saved = payload.sector ?? {
         id: `sec-${Date.now()}`,
         firmId: snapshot.viewerId,
-        slug: values.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+        slug: values.name
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-"),
         name: values.name.trim(),
         description: values.description.trim() || null,
         kind: values.kind,
@@ -501,7 +539,10 @@ export function WatchlistsWorkspace({
     } catch (error) {
       setFeedback({
         tone: "error",
-        message: error instanceof Error ? error.message : "The sector could not be saved.",
+        message:
+          error instanceof Error
+            ? error.message
+            : "The sector could not be saved.",
       });
       return false;
     } finally {
@@ -509,7 +550,10 @@ export function WatchlistsWorkspace({
     }
   }
 
-  async function patchList(list: CoverageWatchlist, body: Record<string, unknown>) {
+  async function patchList(
+    list: CoverageWatchlist,
+    body: Record<string, unknown>,
+  ) {
     setSubmitting(true);
     try {
       const response = await fetch(`/api/watchlists/${list.id}`, {
@@ -522,7 +566,8 @@ export function WatchlistsWorkspace({
         error?: string;
         demo?: boolean;
       };
-      if (!response.ok) throw new Error(payload.error || "Unable to update watchlist.");
+      if (!response.ok)
+        throw new Error(payload.error || "Unable to update watchlist.");
       if (payload.snapshot) {
         setSnapshot(payload.snapshot);
         setLists(payload.snapshot.watchlists);
@@ -541,10 +586,13 @@ export function WatchlistsWorkspace({
                 ? { visibility: body.visibility as WatchlistVisibility }
                 : {}),
               ...("archived" in body
-                ? { archivedAt: body.archived ? new Date().toISOString() : null }
+                ? {
+                    archivedAt: body.archived ? new Date().toISOString() : null,
+                  }
                 : {}),
             };
-            if ("symbols" in body) return withSymbols(next, body.symbols as string[]);
+            if ("symbols" in body)
+              return withSymbols(next, body.symbols as string[]);
             return next;
           }),
         );
@@ -552,7 +600,10 @@ export function WatchlistsWorkspace({
     } catch (error) {
       setFeedback({
         tone: "error",
-        message: error instanceof Error ? error.message : "Unable to update watchlist.",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Unable to update watchlist.",
       });
     } finally {
       setSubmitting(false);
@@ -589,12 +640,14 @@ export function WatchlistsWorkspace({
         demo?: boolean;
         error?: string;
       };
-      if (!response.ok) throw new Error(payload.error || "Unable to convert watchlist.");
+      if (!response.ok)
+        throw new Error(payload.error || "Unable to convert watchlist.");
       if (payload.snapshot) {
         setSnapshot(payload.snapshot);
         setLists(payload.snapshot.watchlists);
         setSectors(payload.snapshot.sectors);
-        if (payload.snapshot.selection) setSelection(payload.snapshot.selection);
+        if (payload.snapshot.selection)
+          setSelection(payload.snapshot.selection);
         setFeedback({
           tone: "success",
           message: `${kindLabel(values.kind)} saved and included on the Sectors & themes tab.`,
@@ -611,7 +664,10 @@ export function WatchlistsWorkspace({
     } catch (error) {
       setFeedback({
         tone: "error",
-        message: error instanceof Error ? error.message : "Unable to convert watchlist.",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Unable to convert watchlist.",
       });
     } finally {
       setSubmitting(false);
@@ -650,12 +706,14 @@ export function WatchlistsWorkspace({
         demo?: boolean;
         error?: string;
       };
-      if (!response.ok) throw new Error(payload.error || "Unable to convert sector.");
+      if (!response.ok)
+        throw new Error(payload.error || "Unable to convert sector.");
       if (payload.snapshot) {
         setSnapshot(payload.snapshot);
         setLists(payload.snapshot.watchlists);
         setSectors(payload.snapshot.sectors);
-        if (payload.snapshot.selection) setSelection(payload.snapshot.selection);
+        if (payload.snapshot.selection)
+          setSelection(payload.snapshot.selection);
         setFeedback({
           tone: "success",
           message:
@@ -677,7 +735,8 @@ export function WatchlistsWorkspace({
     } catch (error) {
       setFeedback({
         tone: "error",
-        message: error instanceof Error ? error.message : "Unable to convert sector.",
+        message:
+          error instanceof Error ? error.message : "Unable to convert sector.",
       });
     } finally {
       setSubmitting(false);
@@ -691,7 +750,10 @@ export function WatchlistsWorkspace({
     await patchList(selectedList, body);
   }
 
-  async function patchSector(sector: CoverageSector, body: Record<string, unknown>) {
+  async function patchSector(
+    sector: CoverageSector,
+    body: Record<string, unknown>,
+  ) {
     setSubmitting(true);
     try {
       const response = await fetch(`/api/sectors/${sector.id}`, {
@@ -703,7 +765,8 @@ export function WatchlistsWorkspace({
         snapshot?: CoverageSnapshot;
         error?: string;
       };
-      if (!response.ok) throw new Error(payload.error || "Unable to update sector.");
+      if (!response.ok)
+        throw new Error(payload.error || "Unable to update sector.");
       if (payload.snapshot) {
         setSnapshot(payload.snapshot);
         setLists(payload.snapshot.watchlists);
@@ -718,12 +781,17 @@ export function WatchlistsWorkspace({
               ...("description" in body
                 ? { description: (body.description as string | null) ?? null }
                 : {}),
-              ...("kind" in body ? { kind: body.kind as CoverageSector["kind"] } : {}),
+              ...("kind" in body
+                ? { kind: body.kind as CoverageSector["kind"] }
+                : {}),
               ...("archived" in body
-                ? { archivedAt: body.archived ? new Date().toISOString() : null }
+                ? {
+                    archivedAt: body.archived ? new Date().toISOString() : null,
+                  }
                 : {}),
             };
-            if ("symbols" in body) return withSymbols(next, body.symbols as string[]);
+            if ("symbols" in body)
+              return withSymbols(next, body.symbols as string[]);
             return next;
           }),
         );
@@ -731,7 +799,8 @@ export function WatchlistsWorkspace({
     } catch (error) {
       setFeedback({
         tone: "error",
-        message: error instanceof Error ? error.message : "Unable to update sector.",
+        message:
+          error instanceof Error ? error.message : "Unable to update sector.",
       });
     } finally {
       setSubmitting(false);
@@ -750,7 +819,10 @@ export function WatchlistsWorkspace({
       error?: string;
     };
     if (!response.ok) {
-      setFeedback({ tone: "error", message: payload.error || "Unable to duplicate." });
+      setFeedback({
+        tone: "error",
+        message: payload.error || "Unable to duplicate.",
+      });
       return;
     }
     setFormMode(null);
@@ -760,13 +832,18 @@ export function WatchlistsWorkspace({
       setLists(payload.snapshot.watchlists);
       setSelection({ type: "watchlist", id: payload.watchlist?.id ?? list.id });
     } else if (payload.watchlist) {
-      applyCreatedList(payload.watchlist, "Watchlist duplicated in this session.");
+      applyCreatedList(
+        payload.watchlist,
+        "Watchlist duplicated in this session.",
+      );
     }
   }
 
   async function deleteList(list: CoverageWatchlist) {
     if (!window.confirm(`Delete ${list.name}? This cannot be undone.`)) return;
-    const response = await fetch(`/api/watchlists/${list.id}`, { method: "DELETE" });
+    const response = await fetch(`/api/watchlists/${list.id}`, {
+      method: "DELETE",
+    });
     if (!response.ok) {
       setFeedback({ tone: "error", message: "Unable to delete watchlist." });
       return;
@@ -778,8 +855,11 @@ export function WatchlistsWorkspace({
   }
 
   async function deleteSector(sector: CoverageSector) {
-    if (!window.confirm(`Delete ${sector.name}? This cannot be undone.`)) return;
-    const response = await fetch(`/api/sectors/${sector.id}`, { method: "DELETE" });
+    if (!window.confirm(`Delete ${sector.name}? This cannot be undone.`))
+      return;
+    const response = await fetch(`/api/sectors/${sector.id}`, {
+      method: "DELETE",
+    });
     if (!response.ok) {
       setFeedback({ tone: "error", message: "Unable to delete sector." });
       return;
@@ -790,7 +870,11 @@ export function WatchlistsWorkspace({
     setEditingSectorId(null);
   }
 
-  async function reorder(kind: "watchlist" | "sector", id: string, direction: -1 | 1) {
+  async function reorder(
+    kind: "watchlist" | "sector",
+    id: string,
+    direction: -1 | 1,
+  ) {
     if (kind === "watchlist") {
       const ids = moveId(
         lists.filter((list) => !list.archivedAt).map((list) => list.id),
@@ -800,7 +884,8 @@ export function WatchlistsWorkspace({
       const order = new Map(ids.map((value, index) => [value, index]));
       setLists((current) =>
         [...current].sort(
-          (a, b) => (order.get(a.id) ?? a.sortOrder) - (order.get(b.id) ?? b.sortOrder),
+          (a, b) =>
+            (order.get(a.id) ?? a.sortOrder) - (order.get(b.id) ?? b.sortOrder),
         ),
       );
       if (!demo) {
@@ -820,7 +905,8 @@ export function WatchlistsWorkspace({
     const order = new Map(ids.map((value, index) => [value, index]));
     setSectors((current) =>
       [...current].sort(
-        (a, b) => (order.get(a.id) ?? a.sortOrder) - (order.get(b.id) ?? b.sortOrder),
+        (a, b) =>
+          (order.get(a.id) ?? a.sortOrder) - (order.get(b.id) ?? b.sortOrder),
       ),
     );
     if (!demo) {
@@ -857,7 +943,10 @@ export function WatchlistsWorkspace({
       error?: string;
     };
     if (!response.ok) {
-      setFeedback({ tone: "error", message: payload.error || "Unable to move ticker." });
+      setFeedback({
+        tone: "error",
+        message: payload.error || "Unable to move ticker.",
+      });
       return;
     }
     if (payload.snapshot) {
@@ -868,13 +957,18 @@ export function WatchlistsWorkspace({
     }
     const add = (symbols: string[]) =>
       symbols.includes(ticker) ? symbols : [...symbols, ticker];
-    const remove = (symbols: string[]) => symbols.filter((value) => value !== ticker);
+    const remove = (symbols: string[]) =>
+      symbols.filter((value) => value !== ticker);
     setLists((current) =>
       current.map((list) => {
         if (target.type === "watchlist" && list.id === target.id) {
           return withSymbols(list, add(list.symbols));
         }
-        if (target.mode === "move" && selectedList && list.id === selectedList.id) {
+        if (
+          target.mode === "move" &&
+          selectedList &&
+          list.id === selectedList.id
+        ) {
           return withSymbols(list, remove(list.symbols));
         }
         return list;
@@ -885,7 +979,11 @@ export function WatchlistsWorkspace({
         if (target.type === "sector" && sector.id === target.id) {
           return withSymbols(sector, add(sector.symbols));
         }
-        if (target.mode === "move" && selectedSector && sector.id === selectedSector.id) {
+        if (
+          target.mode === "move" &&
+          selectedSector &&
+          sector.id === selectedSector.id
+        ) {
           return withSymbols(sector, remove(sector.symbols));
         }
         return sector;
@@ -896,6 +994,8 @@ export function WatchlistsWorkspace({
 
   const selectedRow =
     display.rows.find((row) => row.ticker === selectedTicker) ?? null;
+  const selectedCollectionName =
+    selectedList?.name ?? selectedSector?.name ?? "this collection";
 
   return (
     <div className="min-w-0 space-y-4">
@@ -905,7 +1005,11 @@ export function WatchlistsWorkspace({
         description="Persistent shared and personal coverage with live tape, multi-horizon performance, and sector rotation."
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            {demo ? <Badge tone="mock">Demo session</Badge> : <Badge tone="brand">Live coverage</Badge>}
+            {demo ? (
+              <Badge tone="mock">Demo session</Badge>
+            ) : (
+              <Badge tone="brand">Live coverage</Badge>
+            )}
             {display.latencyCoverageLabel ? (
               <Badge tone="neutral">{display.latencyCoverageLabel}</Badge>
             ) : null}
@@ -926,6 +1030,23 @@ export function WatchlistsWorkspace({
         />
       ) : null}
       {display.stale ? <StaleBanner asOf={display.asOf} /> : null}
+      {selectedTicker && !selectedRow ? (
+        <StatePanel
+          kind="no-results"
+          title={`${selectedTicker} is not in ${selectedCollectionName}`}
+          description="The ticker deep link was preserved, but this coverage collection has no matching constituent. Choose another list or sector to continue the lookup."
+          actions={
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setSelectedTicker(null)}
+            >
+              Clear ticker focus
+            </Button>
+          }
+          className="py-4"
+        />
+      ) : null}
       {display.quoteError ? (
         <StatePanel
           kind="error"
@@ -997,7 +1118,10 @@ export function WatchlistsWorkspace({
                 </fieldset>
               ) : null}
               <div>
-                <label htmlFor="watchlist-name" className="mb-1 block text-xs font-medium text-[var(--ib-text-secondary)]">
+                <label
+                  htmlFor="watchlist-name"
+                  className="mb-1 block text-xs font-medium text-[var(--ib-text-secondary)]"
+                >
                   {creatingSector ? "Name" : "Watchlist name"}
                 </label>
                 <input
@@ -1006,24 +1130,38 @@ export function WatchlistsWorkspace({
                   value={createName}
                   onChange={(event) => {
                     setCreateName(event.target.value);
-                    setFieldErrors((current) => ({ ...current, name: undefined }));
+                    setFieldErrors((current) => ({
+                      ...current,
+                      name: undefined,
+                    }));
                   }}
                   aria-invalid={Boolean(fieldErrors.name)}
-                  aria-describedby={fieldErrors.name ? "watchlist-name-error" : undefined}
+                  aria-describedby={
+                    fieldErrors.name ? "watchlist-name-error" : undefined
+                  }
                   autoComplete="off"
                   maxLength={80}
                   disabled={submitting}
                   required
                 />
                 {fieldErrors.name ? (
-                  <p id="watchlist-name-error" className="mt-1 text-xs text-[var(--market-negative)]">
+                  <p
+                    id="watchlist-name-error"
+                    className="mt-1 text-xs text-[var(--market-negative)]"
+                  >
                     {fieldErrors.name}
                   </p>
                 ) : null}
               </div>
               <div>
-                <label htmlFor="watchlist-description" className="mb-1 block text-xs font-medium text-[var(--ib-text-secondary)]">
-                  Description <span className="text-[var(--ib-text-muted)]">(optional)</span>
+                <label
+                  htmlFor="watchlist-description"
+                  className="mb-1 block text-xs font-medium text-[var(--ib-text-secondary)]"
+                >
+                  Description{" "}
+                  <span className="text-[var(--ib-text-muted)]">
+                    (optional)
+                  </span>
                 </label>
                 <textarea
                   id="watchlist-description"
@@ -1035,7 +1173,10 @@ export function WatchlistsWorkspace({
                 />
               </div>
               <div>
-                <label htmlFor="watchlist-symbols" className="mb-1 block text-xs font-medium text-[var(--ib-text-secondary)]">
+                <label
+                  htmlFor="watchlist-symbols"
+                  className="mb-1 block text-xs font-medium text-[var(--ib-text-secondary)]"
+                >
                   Ticker symbols
                 </label>
                 <textarea
@@ -1044,7 +1185,10 @@ export function WatchlistsWorkspace({
                   value={createSymbols}
                   onChange={(event) => {
                     setCreateSymbols(event.target.value.toUpperCase());
-                    setFieldErrors((current) => ({ ...current, symbols: undefined }));
+                    setFieldErrors((current) => ({
+                      ...current,
+                      symbols: undefined,
+                    }));
                   }}
                   aria-invalid={Boolean(fieldErrors.symbols)}
                   aria-describedby={
@@ -1056,34 +1200,47 @@ export function WatchlistsWorkspace({
                   disabled={submitting}
                   required={!creatingSector}
                 />
-                <p id="watchlist-symbols-help" className="mt-1 text-[11px] text-[var(--ib-text-muted)]">
+                <p
+                  id="watchlist-symbols-help"
+                  className="mt-1 text-[11px] text-[var(--ib-text-muted)]"
+                >
                   {creatingSector
                     ? "Optional. Separate with commas or spaces. Empty themes still appear on the Sectors & themes tab and on the boards below."
                     : "Separate symbols with commas or spaces. Lowercase input is converted to uppercase; duplicates are rejected."}
                 </p>
                 {fieldErrors.symbols ? (
-                  <p id="watchlist-symbols-error" className="mt-1 text-xs text-[var(--market-negative)]">
+                  <p
+                    id="watchlist-symbols-error"
+                    className="mt-1 text-xs text-[var(--market-negative)]"
+                  >
                     {fieldErrors.symbols}
                   </p>
                 ) : null}
               </div>
               {creatingSector ? (
                 <div>
-                  <label htmlFor="coverage-kind" className="mb-1 block text-xs font-medium text-[var(--ib-text-secondary)]">
+                  <label
+                    htmlFor="coverage-kind"
+                    className="mb-1 block text-xs font-medium text-[var(--ib-text-secondary)]"
+                  >
                     Kind
                   </label>
                   <select
                     id="coverage-kind"
                     className="field-control"
                     value={createKind}
-                    onChange={(event) => setCreateKind(event.target.value as SectorKind)}
+                    onChange={(event) =>
+                      setCreateKind(event.target.value as SectorKind)
+                    }
                     disabled={submitting}
                   >
-                    {SECTOR_KINDS.filter((value) => value !== "screen").map((value) => (
-                      <option key={value} value={value}>
-                        {KIND_LABELS[value]}
-                      </option>
-                    ))}
+                    {SECTOR_KINDS.filter((value) => value !== "screen").map(
+                      (value) => (
+                        <option key={value} value={value}>
+                          {KIND_LABELS[value]}
+                        </option>
+                      ),
+                    )}
                   </select>
                 </div>
               ) : (
@@ -1121,7 +1278,13 @@ export function WatchlistsWorkspace({
                 </div>
               ) : null}
               <div className="flex justify-end border-t border-[var(--ib-border-subtle)] pt-3">
-                <Button type="submit" variant="primary" size="sm" disabled={submitting} aria-busy={submitting}>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  disabled={submitting}
+                  aria-busy={submitting}
+                >
                   {submitting ? "Saving…" : createActionLabel}
                 </Button>
               </div>
@@ -1190,7 +1353,10 @@ export function WatchlistsWorkspace({
                 showArchived={showArchived}
                 onSelectCoverage={setSelection}
               />
-              <CoverageHeatmap rows={display.rows} onSelect={setSelectedTicker} />
+              <CoverageHeatmap
+                rows={display.rows}
+                onSelect={setSelectedTicker}
+              />
               <Panel
                 title="Constituents"
                 description="Tape columns by default. Switch to identity or performance when the desk needs more context."
@@ -1204,21 +1370,23 @@ export function WatchlistsWorkspace({
                     placeholder="Filter symbol, name, or tag"
                     aria-label="Filter constituents"
                   />
-                  {(["tape", "performance", "identity", "full"] as const).map((value) => (
-                    <button
-                      key={value}
-                      type="button"
-                      aria-pressed={columnSet === value}
-                      onClick={() => setColumnSet(value)}
-                      className={
-                        columnSet === value
-                          ? "h-7 rounded-[3px] border border-[var(--ib-border-control)] bg-[var(--ib-surface-3)] px-2 font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--ib-text-primary)]"
-                          : "h-7 rounded-[3px] border border-transparent px-2 font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--ib-text-muted)] hover:text-[var(--ib-text-primary)]"
-                      }
-                    >
-                      {value}
-                    </button>
-                  ))}
+                  {(["tape", "performance", "identity", "full"] as const).map(
+                    (value) => (
+                      <button
+                        key={value}
+                        type="button"
+                        aria-pressed={columnSet === value}
+                        onClick={() => setColumnSet(value)}
+                        className={
+                          columnSet === value
+                            ? "h-7 rounded-[3px] border border-[var(--ib-border-control)] bg-[var(--ib-surface-3)] px-2 font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--ib-text-primary)]"
+                            : "h-7 rounded-[3px] border border-transparent px-2 font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--ib-text-muted)] hover:text-[var(--ib-text-primary)]"
+                        }
+                      >
+                        {value}
+                      </button>
+                    ),
+                  )}
                   <select
                     className="field-control h-8 w-auto text-xs"
                     value={groupMode}
@@ -1255,13 +1423,19 @@ export function WatchlistsWorkspace({
                     canEdit={canMutate}
                     onClose={() => setSelectedTicker(null)}
                     onRemove={() => {
-                      const current = selectedList?.symbols ?? selectedSector?.symbols ?? [];
-                      const next = current.filter((ticker) => ticker !== selectedRow.ticker);
+                      const current =
+                        selectedList?.symbols ?? selectedSector?.symbols ?? [];
+                      const next = current.filter(
+                        (ticker) => ticker !== selectedRow.ticker,
+                      );
                       if (selectedList) void patchSelected({ symbols: next });
-                      else if (selectedSector) void patchSector(selectedSector, { symbols: next });
+                      else if (selectedSector)
+                        void patchSector(selectedSector, { symbols: next });
                       setSelectedTicker(null);
                     }}
-                    onMove={(target) => void moveTicker(selectedRow.ticker, target)}
+                    onMove={(target) =>
+                      void moveTicker(selectedRow.ticker, target)
+                    }
                   />
                 ) : null}
               </Panel>
@@ -1339,7 +1513,9 @@ export function WatchlistsWorkspace({
           }}
           canConvertIdentity={display.canEditWatchlists}
           onArchive={() =>
-            void patchSector(editingSector, { archived: !editingSector.archivedAt })
+            void patchSector(editingSector, {
+              archived: !editingSector.archivedAt,
+            })
           }
           onDelete={() => void deleteSector(editingSector)}
         />

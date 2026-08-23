@@ -4,6 +4,10 @@ import {
   isDemoAuthEnabled,
   parseDemoRole,
 } from "@/lib/auth/demo";
+import {
+  isAuthenticatedDestinationPath,
+  sanitizeAuthenticatedDestination,
+} from "@/lib/navigation/auth-destination";
 import { updateSession } from "@/lib/supabase/middleware";
 
 /**
@@ -27,26 +31,23 @@ export async function proxy(request: NextRequest) {
     pathname === "/";
 
   const isAppRoute =
-    pathname.startsWith("/dashboard") ||
-    pathname.startsWith("/news") ||
-    pathname.startsWith("/archive") ||
-    pathname.startsWith("/reports") ||
-    pathname.startsWith("/watchlists") ||
-    pathname.startsWith("/positions") ||
-    pathname.startsWith("/settings") ||
-    pathname.startsWith("/proposals") ||
-    pathname.startsWith("/admin") ||
-    pathname.startsWith("/api/");
+    isAuthenticatedDestinationPath(pathname) || pathname.startsWith("/api/");
+
+  const requestedDestination = sanitizeAuthenticatedDestination(
+    `${pathname}${request.nextUrl.search}`,
+  );
 
   if (isDemoAuthEnabled()) {
-    const demoRole = parseDemoRole(request.cookies.get(DEMO_ROLE_COOKIE)?.value);
+    const demoRole = parseDemoRole(
+      request.cookies.get(DEMO_ROLE_COOKIE)?.value,
+    );
     if (isAppRoute && !isPublic && !demoRole) {
       if (pathname.startsWith("/api/")) {
         return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
       }
       const url = request.nextUrl.clone();
       url.pathname = "/login";
-      url.searchParams.set("next", pathname);
+      url.searchParams.set("next", requestedDestination);
       return NextResponse.redirect(url);
     }
     return NextResponse.next({ request });
@@ -60,7 +61,7 @@ export async function proxy(request: NextRequest) {
     }
     const url = request.nextUrl.clone();
     url.pathname = "/login";
-    url.searchParams.set("next", pathname);
+    url.searchParams.set("next", requestedDestination);
     return NextResponse.redirect(url);
   }
 

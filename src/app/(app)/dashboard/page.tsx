@@ -7,15 +7,17 @@ import { requirePermission } from "@/lib/auth/authorize";
 import { AuthError } from "@/lib/auth/session";
 import { loadDashboardSnapshot } from "@/lib/dashboard/snapshot";
 import { loadDashboardBookImpact } from "@/lib/dashboard/book-impact-load";
-import { attachMovesToBookImpact, type DashboardBookImpact } from "@/lib/dashboard/book-impact";
 import {
-  type DashboardSnapshot,
-} from "@/lib/fixtures/dashboard";
+  attachMovesToBookImpact,
+  type DashboardBookImpact,
+} from "@/lib/dashboard/book-impact";
+import { type DashboardSnapshot } from "@/lib/fixtures/dashboard";
 import { emptyWatchlistSnapshot } from "@/lib/market-data/watchlist-service";
 
 export const metadata = {
   title: "Market Overview",
 };
+export const dynamic = "force-dynamic";
 
 type DashboardView = DashboardSnapshot & {
   unavailableReason?: string | null;
@@ -200,10 +202,8 @@ async function loadDashboard(
 
 function normalizedSymbol(raw: string | undefined, available: Set<string>) {
   const symbol = raw?.trim().toUpperCase();
-  if (!symbol || !/^[A-Z0-9.-]{1,16}$/.test(symbol) || !available.has(symbol)) {
-    return available.has("SPY") ? "SPY" : ([...available][0] ?? "SPY");
-  }
-  return symbol;
+  if (symbol && /^[A-Z0-9.-]{1,16}$/.test(symbol)) return symbol;
+  return available.has("SPY") ? "SPY" : ([...available][0] ?? "SPY");
 }
 
 export default async function DashboardPage({
@@ -227,6 +227,11 @@ export default async function DashboardPage({
     ...(data.watchlist?.rows.map((row) => row.ticker) ?? []),
   ]);
   const selectedSymbol = normalizedSymbol(params.symbol, availableSymbols);
+  const chartMode = data.unavailableReason
+    ? "unavailable"
+    : fixturesEnabled()
+      ? "mock"
+      : "provider";
 
   return (
     <div className="min-w-0 space-y-3">
@@ -262,6 +267,7 @@ export default async function DashboardPage({
       ) : null}
 
       <LiveMarketOverview
+        key={selectedSymbol}
         initial={data}
         initialBookImpact={data.bookImpact}
         selectedSymbol={selectedSymbol}
@@ -269,6 +275,7 @@ export default async function DashboardPage({
         selectedSectorId={params.sectorId}
         live={!fixturesEnabled() && !data.unavailableReason}
         pulseLoading={previewState === "loading"}
+        chartMode={chartMode}
       />
     </div>
   );

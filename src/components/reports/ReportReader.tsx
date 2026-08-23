@@ -16,8 +16,10 @@ import {
   reportSectionId,
 } from "@/components/reports/report-format";
 import { InstitutionalReportView } from "@/components/reports/InstitutionalReportView";
-import type { FixtureReportDetail } from "@/lib/fixtures/reports";
-import { listFixtureReports } from "@/lib/fixtures/reports";
+import type {
+  FixtureReportDetail,
+  FixtureReportSummary,
+} from "@/lib/fixtures/reports";
 
 type OutlineItem = {
   id: string;
@@ -172,10 +174,7 @@ function JobMetadata({ report }: { report: FixtureReportDetail }) {
   );
 }
 
-function SameDayEditionNav({ report }: { report: FixtureReportDetail }) {
-  const siblings = listFixtureReports().filter(
-    (row) => row.tradingDate === report.tradingDate && row.id !== report.id,
-  );
+function SameDayEditionNav({ siblings }: { siblings: FixtureReportSummary[] }) {
   if (siblings.length === 0) return null;
   return (
     <nav
@@ -195,7 +194,13 @@ function SameDayEditionNav({ report }: { report: FixtureReportDetail }) {
   );
 }
 
-export function ReportReader({ report }: { report: FixtureReportDetail }) {
+export function ReportReader({
+  report,
+  sameDayEditions = [],
+}: {
+  report: FixtureReportDetail;
+  sameDayEditions?: FixtureReportSummary[];
+}) {
   const sectionItems = report.sections.map((section, index) => ({
     id: reportSectionId(section.title, index),
     label: section.title,
@@ -220,7 +225,7 @@ export function ReportReader({ report }: { report: FixtureReportDetail }) {
           <p className="mt-1 font-mono text-xs text-[var(--ib-text-muted)]">
             {report.id}
           </p>
-          <SameDayEditionNav report={report} />
+          <SameDayEditionNav siblings={sameDayEditions} />
         </div>
 
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -287,29 +292,29 @@ export function ReportReader({ report }: { report: FixtureReportDetail }) {
               <InstitutionalReportView document={report.document} />
             ) : (
               report.sections.map((section, index) => {
-              const id = sectionItems[index].id;
-              return (
-                <section
-                  key={id}
-                  id={id}
-                  aria-labelledby={`${id}-heading`}
-                  className="scroll-mt-20 border-t border-[var(--report-rule)] pt-6 first:border-t-0 first:pt-0"
-                >
-                  <p className="font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--ib-maroon-650)]">
-                    Section {String(index + 1).padStart(2, "0")}
-                  </p>
-                  <h2
-                    id={`${id}-heading`}
-                    className="mt-2 text-xl font-semibold tracking-[-0.01em] text-[var(--report-ink)]"
+                const id = sectionItems[index].id;
+                return (
+                  <section
+                    key={id}
+                    id={id}
+                    aria-labelledby={`${id}-heading`}
+                    className="scroll-mt-20 border-t border-[var(--report-rule)] pt-6 first:border-t-0 first:pt-0"
                   >
-                    {section.title}
-                  </h2>
-                  <p className="mt-3 text-[15px] leading-7 text-[var(--report-ink-secondary)]">
-                    {section.body}
-                  </p>
-                </section>
-              );
-            })
+                    <p className="font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--ib-maroon-650)]">
+                      Section {String(index + 1).padStart(2, "0")}
+                    </p>
+                    <h2
+                      id={`${id}-heading`}
+                      className="mt-2 text-xl font-semibold tracking-[-0.01em] text-[var(--report-ink)]"
+                    >
+                      {section.title}
+                    </h2>
+                    <p className="mt-3 text-[15px] leading-7 text-[var(--report-ink-secondary)]">
+                      {section.body}
+                    </p>
+                  </section>
+                );
+              })
             )}
 
             <section

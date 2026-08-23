@@ -1,6 +1,13 @@
 /** @vitest-environment jsdom */
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -19,7 +26,11 @@ vi.mock("next/dynamic", () => ({
 import { ScannerWorkspace } from "@/components/scanner/ScannerWorkspace";
 import { fixtureScannerSnapshot } from "@/lib/scanner/fixtures";
 import { SCANNER_STRATEGIES } from "@/lib/scanner/strategies";
-import { DEFAULT_ALERT_SETTINGS } from "@/lib/scanner/types";
+import {
+  DEFAULT_ALERT_SETTINGS,
+  DEFAULT_SCANNER_FILTERS,
+} from "@/lib/scanner/types";
+import type { ScannerPreset } from "@/lib/scanner/types";
 
 function payload() {
   const snapshot = fixtureScannerSnapshot(new Date("2026-08-17T14:42:00.000Z"));
@@ -29,9 +40,11 @@ function payload() {
       pins: [],
       mutes: [],
       settings: DEFAULT_ALERT_SETTINGS,
-      presets: [],
+      presets: [] as ScannerPreset[],
     },
-    catalog: SCANNER_STRATEGIES.filter((item) => item.system === "momentum").map((item) => ({
+    catalog: SCANNER_STRATEGIES.filter(
+      (item) => item.system === "momentum",
+    ).map((item) => ({
       id: item.id,
       title: item.title,
       shortTitle: item.shortTitle,
@@ -43,6 +56,8 @@ function payload() {
   };
 }
 
+let currentPayload: ReturnType<typeof payload>;
+
 describe("ScannerWorkspace", () => {
   afterEach(() => {
     cleanup();
@@ -50,6 +65,7 @@ describe("ScannerWorkspace", () => {
 
   beforeEach(() => {
     replace.mockReset();
+    currentPayload = payload();
     Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
       configurable: true,
       writable: true,
@@ -60,12 +76,23 @@ describe("ScannerWorkspace", () => {
       vi.fn(async (input: RequestInfo) => {
         const url = String(input);
         if (url.includes("/api/scanner?")) {
-          return new Response(JSON.stringify(payload()), {
+          return new Response(JSON.stringify(currentPayload), {
             status: 200,
             headers: { "content-type": "application/json" },
           });
         }
-        return new Response(JSON.stringify({ error: "not mocked" }), { status: 404 });
+        if (url.includes("/api/scanner/replay")) {
+          const snapshot = fixtureScannerSnapshot(
+            new Date("2026-08-17T14:30:00.000Z"),
+          );
+          return new Response(JSON.stringify({ snapshot }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        return new Response(JSON.stringify({ error: "not mocked" }), {
+          status: 404,
+        });
       }),
     );
   });
@@ -80,15 +107,29 @@ describe("ScannerWorkspace", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Scanner Center" })).toBeInTheDocument();
+      expect(
+        screen.getByRole("heading", { name: "Scanner Center" }),
+      ).toBeInTheDocument();
     });
     expect(screen.getByText(/mock · not live/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /ross · warrior trading/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /desk intelligence/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Select ABCD" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: /ABCD · event detail/i })).toBeInTheDocument();
-    expect(screen.getAllByText(/FDA clearance|Confirmed catalyst/i).length).toBeGreaterThan(0);
-    expect(screen.getByRole("navigation", { name: "Scanner strategies" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /ross · warrior trading/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /desk intelligence/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Select ABCD" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: /ABCD · event detail/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByText(/FDA clearance|Confirmed catalyst/i).length,
+    ).toBeGreaterThan(0);
+    expect(
+      screen.getByRole("navigation", { name: "Scanner strategies" }),
+    ).toBeInTheDocument();
     const tapeItems = screen.getAllByRole("listitem");
     expect(tapeItems.length).toBeGreaterThan(8);
   });
@@ -102,7 +143,9 @@ describe("ScannerWorkspace", () => {
       />,
     );
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: /desk intelligence/i })).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: /desk intelligence/i }),
+      ).toBeInTheDocument();
     });
     fireEvent.click(screen.getByRole("button", { name: /desk intelligence/i }));
     await waitFor(() => {
@@ -110,5 +153,203 @@ describe("ScannerWorkspace", () => {
     });
     const last = replace.mock.calls.at(-1)?.[0] as string;
     expect(last).toMatch(/system=desk/);
+  });
+
+  it("restores the saved sort with the rest of a layout", async () => {
+    currentPayload.user.presets = [
+      {
+        id: "preset-last-desc",
+        name: "Price leaders",
+        system: "momentum",
+        isDefault: false,
+        layout: {
+          sessionPreset: "open",
+          strategies: ["ross_hod_break"],
+          columns: [],
+          filters: DEFAULT_SCANNER_FILTERS,
+          sort: { key: "last", dir: "desc" },
+        },
+      },
+    ];
+
+    render(
+      <ScannerWorkspace
+        initialSystem="momentum"
+        initialTicker="ABCD"
+        initialPreset="open"
+      />,
+    );
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Price leaders" }),
+    );
+    const lastHeader = screen.getByRole("button", { name: "Last" });
+    expect(lastHeader).toHaveAttribute("aria-pressed", "true");
+    expect(lastHeader).toHaveTextContent("↓");
+  });
+
+  it("marks historical replay explicitly and offers a live return", async () => {
+    render(
+      <ScannerWorkspace
+        initialSystem="momentum"
+        initialTicker="ABCD"
+        initialPreset="open"
+      />,
+    );
+
+    await screen.findByRole("heading", { name: "Scanner Center" });
+    fireEvent.change(screen.getByLabelText("Replay timestamp"), {
+      target: { value: "2026-08-17T09:30" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Replay" }));
+
+    expect(await screen.findByText("Historical replay")).toBeInTheDocument();
+    expect(screen.getByText(/Live polling is paused/)).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Return to live scanner" }),
+    );
+    await waitFor(() => {
+      expect(screen.queryByText("Historical replay")).not.toBeInTheDocument();
+    });
+  });
+
+  it("does not let an older live request overwrite a replay snapshot", async () => {
+    render(
+      <ScannerWorkspace
+        initialSystem="momentum"
+        initialTicker="ABCD"
+        initialPreset="open"
+      />,
+    );
+    await screen.findByRole("heading", { name: "Scanner Center" });
+
+    let releaseLive!: (response: Response) => void;
+    const pendingLive = new Promise<Response>((resolve) => {
+      releaseLive = resolve;
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo) => {
+        const url = String(input);
+        if (url.includes("/api/scanner/replay")) {
+          const snapshot = fixtureScannerSnapshot(
+            new Date("2026-08-17T14:30:00.000Z"),
+          );
+          return new Response(JSON.stringify({ snapshot }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        if (url.includes("/api/scanner?")) return pendingLive;
+        return new Response("{}", {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    fireEvent.change(screen.getByLabelText("Replay timestamp"), {
+      target: { value: "2026-08-17T09:30" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Replay" }));
+
+    const pausedCopy = await screen.findByText(/Live polling is paused/);
+    const replayStatus = pausedCopy.closest('[role="status"]');
+    expect(replayStatus?.querySelector("time")).toHaveAttribute(
+      "datetime",
+      "2026-08-17T14:30:00.000Z",
+    );
+
+    await act(async () => {
+      releaseLive(
+        new Response(JSON.stringify(currentPayload), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+      await pendingLive;
+    });
+    expect(replayStatus?.querySelector("time")).toHaveAttribute(
+      "datetime",
+      "2026-08-17T14:30:00.000Z",
+    );
+  });
+
+  it("commits only the latest replay request", async () => {
+    render(
+      <ScannerWorkspace
+        initialSystem="momentum"
+        initialTicker="ABCD"
+        initialPreset="open"
+      />,
+    );
+    await screen.findByRole("heading", { name: "Scanner Center" });
+
+    let releaseFirst!: (response: Response) => void;
+    let releaseSecond!: (response: Response) => void;
+    const firstReplay = new Promise<Response>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const secondReplay = new Promise<Response>((resolve) => {
+      releaseSecond = resolve;
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo) => {
+        const url = String(input);
+        if (url.includes("at=2026-08-17T09%3A30")) return firstReplay;
+        if (url.includes("at=2026-08-17T09%3A31")) return secondReplay;
+        return new Response(JSON.stringify(currentPayload), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }),
+    );
+
+    const input = screen.getByLabelText("Replay timestamp");
+    fireEvent.change(input, { target: { value: "2026-08-17T09:30" } });
+    fireEvent.click(screen.getByRole("button", { name: "Replay" }));
+    fireEvent.change(input, { target: { value: "2026-08-17T09:31" } });
+    fireEvent.click(screen.getByRole("button", { name: "Replay" }));
+
+    await act(async () => {
+      releaseSecond(
+        new Response(
+          JSON.stringify({
+            snapshot: fixtureScannerSnapshot(
+              new Date("2026-08-17T14:31:00.000Z"),
+            ),
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+      await secondReplay;
+    });
+
+    const pausedCopy = await screen.findByText(/Live polling is paused/);
+    const replayStatus = pausedCopy.closest('[role="status"]');
+    expect(replayStatus?.querySelector("time")).toHaveAttribute(
+      "datetime",
+      "2026-08-17T14:31:00.000Z",
+    );
+
+    await act(async () => {
+      releaseFirst(
+        new Response(
+          JSON.stringify({
+            snapshot: fixtureScannerSnapshot(
+              new Date("2026-08-17T14:30:00.000Z"),
+            ),
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+      await firstReplay;
+    });
+    expect(replayStatus?.querySelector("time")).toHaveAttribute(
+      "datetime",
+      "2026-08-17T14:31:00.000Z",
+    );
   });
 });

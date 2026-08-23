@@ -3,15 +3,19 @@ import { requirePermission } from "@/lib/auth/authorize";
 import { demoReportDocument } from "@/lib/fixtures/demo-report";
 import { getFixtureReport } from "@/lib/fixtures/reports";
 import { reportPdfFilename } from "@/lib/reports/filenames";
-import { getLiveReportPdf, isLiveReportsAvailable } from "@/lib/reports/live-reports";
+import {
+  getLiveReportPdf,
+  isLiveReportsAvailable,
+} from "@/lib/reports/live-reports";
 import { renderReportPdf } from "@/lib/reports/pdf/render-pdf";
+import { resolveFirmId } from "@/lib/reports/run-on-demand";
 
 export async function GET(
   _request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    await requirePermission("downloadReports");
+    const user = await requirePermission("downloadReports");
     const { id } = await context.params;
     if (fixturesEnabled()) {
       const report = getFixtureReport(id);
@@ -39,7 +43,7 @@ export async function GET(
       );
     }
 
-    const pdf = await getLiveReportPdf(id);
+    const pdf = await getLiveReportPdf(id, resolveFirmId(user.firmId));
     if (!pdf) return jsonError("PDF not available", 404);
 
     return new Response(Buffer.from(pdf.bytes), {

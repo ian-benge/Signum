@@ -16,17 +16,7 @@ import {
 } from "@/lib/providers/forex-factory/calendar";
 import { enqueueDueReportRuns } from "@/lib/reports/enqueue";
 import { resolveStaleInstruments } from "@/lib/watchlists/resolve";
-import { getIntelligenceBundle, quotesFromMarketCache } from "@/lib/intelligence/service";
-import { generateBookRisk, generateSessionBrief } from "@/lib/desk-intel/generate";
-import { buildEvidencePack } from "@/lib/desk-intel/evidence";
-import { selectDeskCalendar } from "@/lib/desk-intel/context";
-import { scheduleUnexplainedBookAlerts } from "@/lib/desk-intel/book-alerts";
-import { saveBrief } from "@/lib/desk-intel/store";
-import { loadDashboardCatalystCalendar } from "@/lib/market-data/catalyst-calendar-load";
-import { loadOpenPositionTickers } from "@/lib/positions/store";
-import { DEFAULT_FIRM_UUID } from "@/lib/reports/editions";
-import { runScannerTick } from "@/lib/scanner/engine";
-import { isScannerMonitorWindow } from "@/lib/scanner/session";
+import { getIntelligenceBundle } from "@/lib/intelligence/service";
 
 export async function GET(request: Request) {
   return POST(request);
@@ -87,60 +77,25 @@ export async function POST(request: Request) {
     let newsRefresh: "refreshed" | "failed" | "skipped" | "persist_failed" =
       "skipped";
     let newsPersistNote: string | null = null;
-    let deskBrief: "refreshed" | "failed" | "skipped" = "skipped";
     if (!fixturesEnabled()) {
       try {
         const bundle = await getIntelligenceBundle(env, { force: true });
         const persistGap = bundle.gaps.find(
           (gap) =>
-            gap.code === "persist_error" || gap.code === "news_store_unconfigured",
+            gap.code === "persist_error" ||
+            gap.code === "news_store_unconfigured",
         );
         newsPersistNote = persistGap?.message ?? null;
         newsRefresh = persistGap ? "persist_failed" : "refreshed";
-        try {
-          const [calendar, inBookTickers] = await Promise.all([
-            loadDashboardCatalystCalendar(env).catch(() => []),
-            loadOpenPositionTickers(env.FIRM_ID).catch(() => []),
-          ]);
-          const pack = buildEvidencePack({
-            bundle,
-            quotes: quotesFromMarketCache(),
-            inBookTickers,
-            calendar: selectDeskCalendar(calendar),
-            session: bundle.moves[0]?.session ?? null,
-          });
-          const envelope = await generateSessionBrief(pack, { env });
-          const firmId = env.FIRM_ID ?? DEFAULT_FIRM_UUID;
-          await saveBrief(firmId, envelope, null);
-          const risk = await generateBookRisk(pack, { env });
-          await saveBrief(firmId, risk, null);
-          scheduleUnexplainedBookAlerts({ firmId, pack, risk: risk.data });
-          deskBrief = "refreshed";
-        } catch {
-          deskBrief = "failed";
-        }
       } catch {
         newsRefresh = "failed";
       }
     }
 
-    let scannerTick: { skipped: string | null; symbolsReceived?: number } | null =
-      null;
-    if (!fixturesEnabled() && isScannerMonitorWindow(new Date())) {
-      try {
-        const tick = await runScannerTick({ env, force: false });
-        scannerTick = {
-          skipped: tick.skippedReason,
-          symbolsReceived: tick.snapshot.coverage.symbolsReceived,
-        };
-      } catch {
-        scannerTick = { skipped: "failed" };
-      }
-    }
-
     const enqueue = await enqueueDueReportRuns(new Date());
-    let instrumentResolve: Awaited<ReturnType<typeof resolveStaleInstruments>> | null =
-      null;
+    let instrumentResolve: Awaited<
+      ReturnType<typeof resolveStaleInstruments>
+    > | null = null;
     if (!fixturesEnabled()) {
       try {
         instrumentResolve = await resolveStaleInstruments({ limit: 40 });
@@ -177,9 +132,7 @@ export async function POST(request: Request) {
       catalystRefresh,
       newsRefresh,
       newsPersistNote,
-      deskBrief,
       instrumentResolve,
-      scannerTick,
       marketRefresh: marketRefresh
         ? {
             status: marketRefresh.status,

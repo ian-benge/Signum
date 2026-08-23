@@ -39,11 +39,15 @@ import {
   listStoredWatchlists,
 } from "@/lib/watchlists/store";
 import type { CoverageWatchlist } from "@/lib/watchlists/types";
+import type { DashboardWatchlistSnapshot } from "@/lib/market-data/watchlist-types";
+import {
+  coverageFromCollections,
+  getIntelligenceBundle,
+} from "@/lib/intelligence/service";
 import type {
-  DashboardWatchlistSnapshot,
-} from "@/lib/market-data/watchlist-types";
-import { coverageFromCollections, getIntelligenceBundle } from "@/lib/intelligence/service";
-import type { IntelligenceBundle, QuoteContext } from "@/lib/intelligence/types";
+  IntelligenceBundle,
+  QuoteContext,
+} from "@/lib/intelligence/types";
 
 function quotesFromWatchlist(
   rows: DashboardWatchlistSnapshot["rows"],
@@ -187,21 +191,19 @@ function unavailableDashboard(
   };
 }
 
-function liveRefreshDueSeconds(session: string | null | undefined): number {
-  if (session === "regular") return 15;
-  if (session === "premarket" || session === "afterhours") return 30;
-  return 60;
-}
-
-function providerList(env: ReturnType<typeof getEnv>): DashboardSnapshot["providers"] {
+function providerList(
+  env: ReturnType<typeof getEnv>,
+): DashboardSnapshot["providers"] {
   try {
-    return createProviders(env).registry.list().map((provider) => ({
-      id: provider.id,
-      name: provider.name,
-      category: provider.category,
-      health: provider.health,
-      lastSuccessAt: provider.lastSuccessAt ?? null,
-    }));
+    return createProviders(env)
+      .registry.list()
+      .map((provider) => ({
+        id: provider.id,
+        name: provider.name,
+        category: provider.category,
+        health: provider.health,
+        lastSuccessAt: provider.lastSuccessAt ?? null,
+      }));
   } catch (error) {
     console.error("createProviders failed for dashboard health list", error);
     return [];
@@ -285,15 +287,15 @@ export async function loadDashboardSnapshot(options: {
   const cache = getMarketDataCache(env);
   let cached = cache.getDashboardSnapshot();
   const lastRefreshAt = cache.getMeta().lastSuccessfulRefreshAt;
-  const ageSec = lastRefreshAt
-    ? (Date.now() - Date.parse(lastRefreshAt)) / 1000
-    : Number.POSITIVE_INFINITY;
   const session = cached?.marketSession ?? inferUsEquitySession();
-  const liveDue = Boolean(options.live) && ageSec >= liveRefreshDueSeconds(session);
   try {
     await runMarketDataRefresh({
       env,
-      force: !cached || Boolean(cached.stale) || liveDue,
+      // Browser polling may ask for a live view frequently, but vendor cadence is
+      // owned by the refresh service. Seed it from cache metadata and only force
+      // the cold-cache path so active tabs cannot bypass configured limits.
+      force: !cached,
+      lastRefreshAt: lastRefreshAt ? new Date(lastRefreshAt) : null,
     });
     cached = cache.getDashboardSnapshot();
   } catch {
@@ -318,9 +320,9 @@ export async function loadDashboardSnapshot(options: {
     sectorId: options.sectorId,
   });
   const persistence = storedLists.persistence;
-  const inBookTickers = await loadOpenPositionTickers(options.user.firmId).catch(
-    () => [] as string[],
-  );
+  const inBookTickers = await loadOpenPositionTickers(
+    options.user.firmId,
+  ).catch(() => [] as string[]);
 
   async function loadWatchlist(tape: DashboardSnapshot["tape"]) {
     if (persistence === "unavailable") {
@@ -414,4 +416,8 @@ export async function loadDashboardSnapshot(options: {
   };
 }
 
-export { toWatchlistSources, watchlistSourcesForSelection, omitSyntheticWatchlistLists };
+export {
+  toWatchlistSources,
+  watchlistSourcesForSelection,
+  omitSyntheticWatchlistLists,
+};

@@ -9,6 +9,7 @@ import { FedWatchPanel } from "@/components/dashboard/FedWatchPanel";
 import { FocusContextPanel } from "@/components/dashboard/FocusContextPanel";
 import { HeadlineFeed } from "@/components/dashboard/HeadlineFeed";
 import { MaterialMoversPanel } from "@/components/dashboard/MaterialMoversPanel";
+import { MarketChart } from "@/components/dashboard/MarketChart";
 import { OverviewTicker } from "@/components/dashboard/OverviewTicker";
 import { OverviewStatusChrome } from "@/components/dashboard/OverviewStatusChrome";
 import { SectorHeatmap } from "@/components/dashboard/SectorHeatmap";
@@ -57,6 +58,7 @@ export function LiveMarketOverview({
   selectedSectorId,
   live,
   pulseLoading = false,
+  chartMode,
 }: {
   initial: DashboardSnapshot;
   initialBookImpact?: DashboardBookImpact;
@@ -65,6 +67,7 @@ export function LiveMarketOverview({
   selectedSectorId?: string;
   live: boolean;
   pulseLoading?: boolean;
+  chartMode: "mock" | "provider" | "unavailable";
 }) {
   const [data, setData] = useState(initial);
   const [book, setBook] = useState<DashboardBookImpact>(
@@ -72,17 +75,26 @@ export function LiveMarketOverview({
   );
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [focusSymbol, setFocusSymbol] = useState(selectedSymbol);
-  const [listOverride, setListOverride] = useState<DashboardWatchlistSnapshot | null>(
-    null,
-  );
+  const [listOverride, setListOverride] =
+    useState<DashboardWatchlistSnapshot | null>(null);
   const [pick, setPick] = useState<CoveragePick | null>(() =>
-    initialCoveragePick(selectedSectorId, selectedListId, initial.watchlist?.listId),
+    initialCoveragePick(
+      selectedSectorId,
+      selectedListId,
+      initial.watchlist?.listId,
+    ),
   );
   const pickRef = useRef<CoveragePick | null>(pick);
-  pickRef.current = pick;
   const movesRef = useRef(data.intelligence?.moves);
-  movesRef.current = data.intelligence?.moves;
   const skipInitialPollDelay = useRef(false);
+
+  useEffect(() => {
+    pickRef.current = pick;
+  }, [pick]);
+
+  useEffect(() => {
+    movesRef.current = data.intelligence?.moves;
+  }, [data.intelligence?.moves]);
 
   function selectSymbol(ticker: string) {
     setFocusSymbol(ticker);
@@ -133,12 +145,18 @@ export function LiveMarketOverview({
           );
           return;
         }
-        if ((pickRef.current || requested) && !sameCoveragePick(pickRef.current, requested)) {
+        if (
+          (pickRef.current || requested) &&
+          !sameCoveragePick(pickRef.current, requested)
+        ) {
           return;
         }
         const next = (await response.json()) as DashboardSnapshot;
         if (cancelled) return;
-        if ((pickRef.current || requested) && !sameCoveragePick(pickRef.current, requested)) {
+        if (
+          (pickRef.current || requested) &&
+          !sameCoveragePick(pickRef.current, requested)
+        ) {
           return;
         }
         setData(next);
@@ -146,7 +164,8 @@ export function LiveMarketOverview({
         setListOverride((current) => {
           if (!current) return null;
           if (current.listId === next.watchlist?.listId) return null;
-          if (pickRef.current && current.listId !== pickRef.current.id) return null;
+          if (pickRef.current && current.listId !== pickRef.current.id)
+            return null;
           return current;
         });
       } catch {
@@ -193,7 +212,8 @@ export function LiveMarketOverview({
         if (!isPositionsSnapshot(payload)) {
           setBook((prev) => ({
             ...prev,
-            error: "Book refresh returned an incomplete blotter. Showing last successful data.",
+            error:
+              "Book refresh returned an incomplete blotter. Showing last successful data.",
             stale: true,
           }));
           return;
@@ -258,11 +278,15 @@ export function LiveMarketOverview({
       flags: [],
       session: data.marketSession ?? null,
     }));
-    const significant = quotes.filter((quote) => detectSignificantMove(quote).significant);
+    const significant = quotes.filter(
+      (quote) => detectSignificantMove(quote).significant,
+    );
     if (!significant.length) return [];
     if (!events.length) {
       return server.filter((row) =>
-        significant.some((quote) => quote.ticker.toUpperCase() === row.ticker.toUpperCase()),
+        significant.some(
+          (quote) => quote.ticker.toUpperCase() === row.ticker.toUpperCase(),
+        ),
       );
     }
     return attributeMoves(significant, events, data.marketSession);
@@ -422,6 +446,18 @@ export function LiveMarketOverview({
         <StaleBanner asOf={data.asOf} />
       ) : null}
 
+      <MarketChart
+        initialSeries={{}}
+        initialSymbol={focusSymbol}
+        symbol={focusSymbol}
+        onSymbolChange={selectSymbol}
+        coverageLabel={data.latencyCoverageLabel ?? null}
+        asOf={data.asOf}
+        mode={chartMode}
+        marketSession={data.marketSession}
+        defaultOpen={false}
+      />
+
       <DashboardMarketBoard
         quotes={data.tape}
         latencyCoverageLabel={data.latencyCoverageLabel}
@@ -454,7 +490,12 @@ export function LiveMarketOverview({
       </div>
 
       <div className="grid min-w-0 gap-3 xl:grid-cols-12">
-        <div className={cn("min-w-0", rotationAside ? "xl:col-span-8" : "xl:col-span-12")}>
+        <div
+          className={cn(
+            "min-w-0",
+            rotationAside ? "xl:col-span-8" : "xl:col-span-12",
+          )}
+        >
           <SectorHeatmap
             cells={sectors}
             deskSectors={data.coverage?.deskSectors}
@@ -472,22 +513,25 @@ export function LiveMarketOverview({
           />
         </div>
         {rotationAside ? (
-        <div className="min-w-0 space-y-3 xl:col-span-4">
-          <ThemeTape
-            sectors={data.coverage?.deskSectors ?? []}
-            selectedSectorId={pick?.type === "sector" ? pick.id : undefined}
-            onSelectSymbol={selectSymbol}
-            onSelectSector={(sectorId) => {
-              void selectCollection({ type: "sector", id: sectorId });
-            }}
-          />
-          <DivergenceNotes notes={divergence} />
-        </div>
+          <div className="min-w-0 space-y-3 xl:col-span-4">
+            <ThemeTape
+              sectors={data.coverage?.deskSectors ?? []}
+              selectedSectorId={pick?.type === "sector" ? pick.id : undefined}
+              onSelectSymbol={selectSymbol}
+              onSelectSector={(sectorId) => {
+                void selectCollection({ type: "sector", id: sectorId });
+              }}
+            />
+            <DivergenceNotes notes={divergence} />
+          </div>
         ) : null}
       </div>
 
       <div className="grid min-w-0 gap-3 xl:grid-cols-12">
-        <div id="watchlist" className="min-w-0 scroll-mt-[11.5rem] xl:col-span-8">
+        <div
+          id="watchlist"
+          className="min-w-0 scroll-mt-[11.5rem] xl:col-span-8"
+        >
           <WatchlistTable
             data={watchlist}
             onSelectSymbol={selectSymbol}
@@ -511,17 +555,26 @@ export function LiveMarketOverview({
       </div>
 
       <div className="grid min-w-0 gap-3 xl:grid-cols-12">
-        <div id="fedwatch" className="min-w-0 scroll-mt-[11.5rem] xl:col-span-4">
+        <div
+          id="fedwatch"
+          className="min-w-0 scroll-mt-[11.5rem] xl:col-span-4"
+        >
           <FedWatchPanel />
         </div>
-        <div id="earnings-calendar" className="min-w-0 scroll-mt-[11.5rem] xl:col-span-4">
+        <div
+          id="earnings-calendar"
+          className="min-w-0 scroll-mt-[11.5rem] xl:col-span-4"
+        >
           <EarningsCalendar
             onSelectSymbol={selectSymbol}
             coverageTickers={data.coverage?.coverageSymbolSet}
             inBookTickers={inBookTickers}
           />
         </div>
-        <div id="catalyst-calendar" className="min-w-0 scroll-mt-[11.5rem] xl:col-span-4">
+        <div
+          id="catalyst-calendar"
+          className="min-w-0 scroll-mt-[11.5rem] xl:col-span-4"
+        >
           <CatalystCalendar events={data.calendar} />
         </div>
       </div>

@@ -25,17 +25,25 @@ describe("NewsWorkspace", () => {
       vi.fn(async (input: RequestInfo) => {
         const url = String(input);
         if (url.includes("/api/news/saved")) {
-          return new Response(JSON.stringify({ searches: [], persistence: "unavailable" }), {
-            status: 200,
-            headers: { "content-type": "application/json" },
-          });
+          return new Response(
+            JSON.stringify({ searches: [], persistence: "unavailable" }),
+            {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            },
+          );
         }
         if (url.includes("/api/intel/")) {
           return new Response(
             JSON.stringify({
               kind: "news_digest",
               method: "rules",
-              data: { headline: "Test digest", bullets: [], clusters: [], unresolvedQuestions: [] },
+              data: {
+                headline: "Test digest",
+                bullets: [],
+                clusters: [],
+                unresolvedQuestions: [],
+              },
               sources: [],
               warnings: [],
               cached: false,
@@ -69,7 +77,8 @@ describe("NewsWorkspace", () => {
             gaps: [
               {
                 code: "no_headlines",
-                message: "No headlines were retrieved from configured sources in this window.",
+                message:
+                  "No headlines were retrieved from configured sources in this window.",
               },
             ],
             sources: [
@@ -117,6 +126,34 @@ describe("NewsWorkspace", () => {
     expect(screen.getByLabelText("Filter by ticker")).toBeTruthy();
   });
 
+  it("sends the visible feed filters to the material digest", async () => {
+    render(
+      <NewsWorkspace
+        initialQuery="AI power contracts"
+        initialTicker="NVDA,META"
+        initialEventType="filing"
+        initialTheme="power"
+        initialMaterial
+        initialWindow="this week"
+      />,
+    );
+
+    await waitFor(() => {
+      const digestCall = vi
+        .mocked(fetch)
+        .mock.calls.map((call) => String(call[0]))
+        .find((url) => url.startsWith("/api/intel/digest?"));
+      expect(digestCall).toBeTruthy();
+      const url = new URL(digestCall!, "http://localhost");
+      expect(url.searchParams.get("q")).toBe("AI power contracts");
+      expect(url.searchParams.get("ticker")).toBe("NVDA,META");
+      expect(url.searchParams.get("type")).toBe("filing");
+      expect(url.searchParams.get("theme")).toBe("power");
+      expect(url.searchParams.get("material")).toBe("1");
+      expect(url.searchParams.get("window")).toBe("this week");
+    });
+  });
+
   it("states that ticker search is querying news providers", async () => {
     let release!: (value: Response) => void;
     const held = new Promise<Response>((resolve) => {
@@ -126,11 +163,33 @@ describe("NewsWorkspace", () => {
       "fetch",
       vi.fn(async (input: RequestInfo) => {
         const url = String(input);
-        if (url.includes("/api/news/saved") || url.includes("/api/intel/")) {
-          return new Response(JSON.stringify({ searches: [], persistence: "unavailable" }), {
-            status: 200,
-            headers: { "content-type": "application/json" },
-          });
+        if (url.includes("/api/news/saved")) {
+          return new Response(
+            JSON.stringify({ searches: [], persistence: "unavailable" }),
+            {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            },
+          );
+        }
+        if (url.includes("/api/intel/")) {
+          return new Response(
+            JSON.stringify({
+              kind: "news_digest",
+              method: "rules",
+              data: {
+                headline: "Test digest",
+                bullets: [],
+                clusters: [],
+                unresolvedQuestions: [],
+              },
+              sources: [],
+              warnings: [],
+              cached: false,
+              generatedAt: "2026-08-15T20:00:00.000Z",
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
         }
         return held;
       }),
@@ -180,15 +239,21 @@ describe("NewsWorkspace", () => {
   });
 
   it("shows a hard error when the intelligence service is unreachable", async () => {
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo) => {
-      const url = String(input);
-      if (url.includes("/api/news/saved")) {
-        return new Response(JSON.stringify({ searches: [], persistence: "unavailable" }), {
-          status: 200,
-        });
-      }
-      throw new Error("offline");
-    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo) => {
+        const url = String(input);
+        if (url.includes("/api/news/saved")) {
+          return new Response(
+            JSON.stringify({ searches: [], persistence: "unavailable" }),
+            {
+              status: 200,
+            },
+          );
+        }
+        throw new Error("offline");
+      }),
+    );
     render(<NewsWorkspace />);
     await waitFor(() => {
       expect(screen.getByText("Headline search unavailable")).toBeTruthy();

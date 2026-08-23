@@ -31,7 +31,12 @@ function Metric({
       <p className="font-mono text-[9px] uppercase tracking-[0.08em] text-[var(--ib-text-muted)]">
         {label}
       </p>
-      <p className={cn("mt-0.5 truncate font-mono text-[11px] tabular-nums text-[var(--ib-text-primary)]", tone)}>
+      <p
+        className={cn(
+          "mt-0.5 truncate font-mono text-[11px] tabular-nums text-[var(--ib-text-primary)]",
+          tone,
+        )}
+      >
         {value}
       </p>
     </div>
@@ -53,7 +58,9 @@ export function FocusContextPanel({
         title="Name in focus"
         description="Select a ticker from the tape, movers, or coverage to inspect why it is moving."
       >
-        <p className="text-[12px] text-[var(--ib-text-muted)]">No symbol selected.</p>
+        <p className="text-[12px] text-[var(--ib-text-muted)]">
+          No symbol selected.
+        </p>
       </Panel>
     );
   }
@@ -83,7 +90,7 @@ export function FocusContextPanel({
             Coverage
           </Link>
           <Link
-            href="/positions"
+            href={`/positions?ticker=${encodeURIComponent(focus.ticker)}`}
             className="rounded-[3px] border border-[var(--ib-border-subtle)] px-2 py-1 text-[10px] text-[var(--ib-text-secondary)] hover:text-[var(--ib-text-primary)]"
           >
             Positions
@@ -103,14 +110,21 @@ export function FocusContextPanel({
             {focus.ticker}
           </p>
           {focus.name ? (
-            <p className="text-[11px] text-[var(--ib-text-muted)]">{focus.name}</p>
+            <p className="text-[11px] text-[var(--ib-text-muted)]">
+              {focus.name}
+            </p>
           ) : null}
         </div>
         <div className="text-right">
           <p className="font-mono text-[16px] tabular-nums text-[var(--ib-text-primary)]">
             {formatPrice(focus.last, focus.ticker)}
           </p>
-          <p className={cn("font-mono text-[12px] tabular-nums", marketToneClass(focus.changePercent))}>
+          <p
+            className={cn(
+              "font-mono text-[12px] tabular-nums",
+              marketToneClass(focus.changePercent),
+            )}
+          >
             {formatSignedPercent(focus.changePercent)}
             <span className="ml-2 text-[10px] text-[var(--ib-text-muted)]">
               {formatRelativeVolume(focus.relativeVolume)} rvol
@@ -131,7 +145,10 @@ export function FocusContextPanel({
           tone={marketToneClass(focus.change1wPercent)}
         />
         <Metric label="Volume" value={formatVolume(focus.volume)} />
-        <Metric label="Mkt cap" value={formatCompactCurrency(focus.marketCap)} />
+        <Metric
+          label="Mkt cap"
+          value={formatCompactCurrency(focus.marketCap)}
+        />
         <Metric
           label="Premkt"
           value={formatSignedPercent(focus.preMarketChangePercent)}
@@ -158,7 +175,12 @@ export function FocusContextPanel({
           </Badge>
         ) : null}
         {focus.inBook && focus.bookDayPercent != null ? (
-          <span className={cn("font-mono text-[11px] tabular-nums", marketToneClass(focus.bookDayPnl))}>
+          <span
+            className={cn(
+              "font-mono text-[11px] tabular-nums",
+              marketToneClass(focus.bookDayPnl),
+            )}
+          >
             {formatSignedCurrency(focus.bookDayPnl, { compact: true })}{" "}
             {formatSignedPercent(focus.bookDayPercent)}
           </span>
@@ -186,7 +208,10 @@ export function FocusContextPanel({
         </ul>
       ) : null}
 
-      <MoveNarrativeLoader ticker={focus.ticker} explanation={focus.explanation ?? undefined} />
+      <MoveNarrativeLoader
+        ticker={focus.ticker}
+        explanation={focus.explanation ?? undefined}
+      />
 
       {focus.headlines.length ? (
         <ul className="space-y-1.5 border-t border-[var(--ib-border-subtle)] pt-2">

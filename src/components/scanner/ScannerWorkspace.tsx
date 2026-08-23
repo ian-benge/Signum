@@ -68,13 +68,18 @@ type ScannerResponse = {
 function playAlertTone(key: string) {
   const Ctx =
     window.AudioContext ||
-    (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    (window as typeof window & { webkitAudioContext?: typeof AudioContext })
+      .webkitAudioContext;
   if (!Ctx) return;
   const ctx = new Ctx();
   const osc = ctx.createOscillator();
   const gain = ctx.createGain();
   osc.type = "square";
-  osc.frequency.value = key.includes("halt") ? 220 : key.includes("down") ? 330 : 520;
+  osc.frequency.value = key.includes("halt")
+    ? 220
+    : key.includes("down")
+      ? 330
+      : 520;
   gain.gain.value = 0.04;
   osc.connect(gain);
   gain.connect(ctx.destination);
@@ -106,7 +111,9 @@ export function ScannerWorkspace({
   );
   const [followSession, setFollowSession] = useState(!initialPreset);
   const [strategyId, setStrategyId] = useState("");
-  const [strategyOverride, setStrategyOverride] = useState<string[] | null>(null);
+  const [strategyOverride, setStrategyOverride] = useState<string[] | null>(
+    null,
+  );
   const [userPresetId, setUserPresetId] = useState<string | null>(null);
   const [query, setQuery] = useState(initialQuery);
   const [debouncedQuery, setDebouncedQuery] = useState(initialQuery);
@@ -126,14 +133,19 @@ export function ScannerWorkspace({
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [replayAt, setReplayAt] = useState("");
+  const [activeReplayAt, setActiveReplayAt] = useState<string | null>(null);
   const [presetName, setPresetName] = useState("");
   const [savingPreset, setSavingPreset] = useState(false);
-  const [watchlists, setWatchlists] = useState<Array<{ id: string; name: string }>>([]);
+  const [watchlists, setWatchlists] = useState<
+    Array<{ id: string; name: string }>
+  >([]);
   const [now, setNow] = useState(() => Date.now());
   const seenAlerts = useRef(new Set<string>());
   const primedAlerts = useRef(false);
   const audioUnlocked = useRef(false);
   const fetchGen = useRef(0);
+  const replayGen = useRef(0);
+  const activeReplayRef = useRef<string | null>(null);
   const tableRegionRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const strategyTouched = useRef(false);
@@ -153,7 +165,16 @@ export function ScannerWorkspace({
         hotRvol,
         showMuted,
       }),
-    [bookOnly, debouncedQuery, hideHalted, hotRvol, lowFloat, newsOnly, showMuted, watchlistOnly],
+    [
+      bookOnly,
+      debouncedQuery,
+      hideHalted,
+      hotRvol,
+      lowFloat,
+      newsOnly,
+      showMuted,
+      watchlistOnly,
+    ],
   );
 
   const presetStrategyIds = useMemo(
@@ -175,6 +196,7 @@ export function ScannerWorkspace({
 
   const load = useCallback(
     async (opts: { refresh?: boolean } = {}) => {
+      if (activeReplayRef.current) return null;
       const params = new URLSearchParams();
       params.set("system", system);
       params.set("strategies", presetStrategyIds.join(","));
@@ -190,9 +212,13 @@ export function ScannerWorkspace({
       const gen = ++fetchGen.current;
       if (opts.refresh) setRefreshing(true);
       try {
-        const response = await fetch(`/api/scanner?${params.toString()}`, { cache: "no-store" });
-        const body = (await response.json()) as ScannerResponse & { error?: string };
-        if (gen !== fetchGen.current) return null;
+        const response = await fetch(`/api/scanner?${params.toString()}`, {
+          cache: "no-store",
+        });
+        const body = (await response.json()) as ScannerResponse & {
+          error?: string;
+        };
+        if (gen !== fetchGen.current || activeReplayRef.current) return null;
         if (!response.ok) throw new Error(body.error ?? "Scanner unavailable");
         setPayload(body);
         setError(null);
@@ -208,7 +234,9 @@ export function ScannerWorkspace({
             return picked;
           }
           return (
-            presetStrategyIds.find((id) => body.catalog.some((item) => item.id === id)) ??
+            presetStrategyIds.find((id) =>
+              body.catalog.some((item) => item.id === id),
+            ) ??
             body.catalog[0]?.id ??
             ""
           );
@@ -236,22 +264,29 @@ export function ScannerWorkspace({
   );
 
   useEffect(() => {
+    if (activeReplayAt) return;
     let cancelled = false;
-    load().catch((err: unknown) => {
-      if (!cancelled) setError(err instanceof Error ? err.message : "Scanner unavailable");
-    });
+    const timer = window.setTimeout(() => {
+      void load().catch((err: unknown) => {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Scanner unavailable");
+        }
+      });
+    }, 0);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
-  }, [load]);
+  }, [activeReplayAt, load]);
 
   useEffect(() => {
+    if (activeReplayAt) return;
     const seconds = Math.max(payload?.pollSeconds ?? 8, 4);
     const timer = window.setInterval(() => {
       void load().catch(() => undefined);
     }, seconds * 1000);
     return () => window.clearInterval(timer);
-  }, [load, payload?.pollSeconds]);
+  }, [activeReplayAt, load, payload?.pollSeconds]);
 
   useEffect(() => {
     const params = new URLSearchParams(searchParams.toString());
@@ -304,7 +339,8 @@ export function ScannerWorkspace({
   useEffect(() => {
     if (!payload) return;
     if (!primedAlerts.current) {
-      for (const alert of payload.snapshot.alerts) seenAlerts.current.add(alert.id);
+      for (const alert of payload.snapshot.alerts)
+        seenAlerts.current.add(alert.id);
       primedAlerts.current = true;
       return;
     }
@@ -333,10 +369,13 @@ export function ScannerWorkspace({
 
   useEffect(() => {
     if (!followSession || preset === livePreset) return;
-    setUserPresetId(null);
-    setStrategyOverride(null);
-    strategyTouched.current = false;
-    setPreset(livePreset);
+    const timer = window.setTimeout(() => {
+      setUserPresetId(null);
+      setStrategyOverride(null);
+      strategyTouched.current = false;
+      setPreset(livePreset);
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [followSession, livePreset, preset]);
 
   useEffect(() => {
@@ -354,16 +393,30 @@ export function ScannerWorkspace({
       .catch(() => undefined);
   }, [payload]);
 
-  const catalog = (payload?.catalog ?? [])
-    .filter((item) => presetStrategyIds.includes(item.id))
-    .sort((a, b) => presetStrategyIds.indexOf(a.id) - presetStrategyIds.indexOf(b.id));
+  const catalog = useMemo(
+    () =>
+      (payload?.catalog ?? [])
+        .filter((item) => presetStrategyIds.includes(item.id))
+        .sort(
+          (a, b) =>
+            presetStrategyIds.indexOf(a.id) - presetStrategyIds.indexOf(b.id),
+        ),
+    [payload?.catalog, presetStrategyIds],
+  );
   const visibleCatalog = catalog;
-  const lists = payload?.snapshot.lists ?? {};
+  const lists = useMemo(
+    () => payload?.snapshot.lists ?? {},
+    [payload?.snapshot.lists],
+  );
   const activeStrategy =
-    strategyId && (lists[strategyId] || visibleCatalog.some((item) => item.id === strategyId))
+    strategyId &&
+    (lists[strategyId] || visibleCatalog.some((item) => item.id === strategyId))
       ? strategyId
       : visibleCatalog[0]?.id;
-  const rawRows = activeStrategy ? (lists[activeStrategy] ?? []) : [];
+  const rawRows = useMemo(
+    () => (activeStrategy ? (lists[activeStrategy] ?? []) : []),
+    [activeStrategy, lists],
+  );
   const rows = useMemo(
     () => displayRows(rawRows, localFilters, sort, payload?.user.pins ?? []),
     [localFilters, payload?.user.pins, rawRows, sort],
@@ -373,10 +426,19 @@ export function ScannerWorkspace({
     localFilters,
     tapeStrategyOnly ? activeStrategy : null,
   );
-  const glance = summarizeScan(lists, payload?.snapshot.alerts ?? [], presetStrategyIds);
+  const glance = summarizeScan(
+    lists,
+    payload?.snapshot.alerts ?? [],
+    presetStrategyIds,
+  );
   const alertCounts = alertCountByStrategy(payload?.snapshot.alerts ?? []);
-  const activeMeta = visibleCatalog.find((item) => item.id === activeStrategy) ?? null;
-  const { feature, row: selectedRow } = focusFromSnapshot(payload?.snapshot ?? null, selected, rows);
+  const activeMeta =
+    visibleCatalog.find((item) => item.id === activeStrategy) ?? null;
+  const { feature, row: selectedRow } = focusFromSnapshot(
+    payload?.snapshot ?? null,
+    selected,
+    rows,
+  );
 
   useEffect(() => {
     if (!payload) return;
@@ -384,13 +446,20 @@ export function ScannerWorkspace({
     const inFeatures = Boolean(selected && payload.snapshot.features[selected]);
     if (selected && (inRows || inFeatures)) return;
     const next = rows[0]?.ticker ?? alerts[0]?.ticker ?? selected;
-    if (next !== selected) setSelected(next);
+    if (next === selected) return;
+    const timer = window.setTimeout(() => setSelected(next), 0);
+    return () => window.clearTimeout(timer);
   }, [alerts, payload, rows, selected]);
 
   useEffect(() => {
     if (!selected) return;
-    const node = tableRegionRef.current?.querySelector(`[data-ticker="${CSS.escape(selected)}"]`);
-    if (node instanceof HTMLElement && typeof node.scrollIntoView === "function") {
+    const node = tableRegionRef.current?.querySelector(
+      `[data-ticker="${CSS.escape(selected)}"]`,
+    );
+    if (
+      node instanceof HTMLElement &&
+      typeof node.scrollIntoView === "function"
+    ) {
       node.scrollIntoView({ block: "nearest" });
     }
   }, [activeStrategy, selected]);
@@ -416,11 +485,22 @@ export function ScannerWorkspace({
       if (event.key === "]" || event.key === "[") {
         event.preventDefault();
         const ids = visibleCatalog.map((item) => item.id);
-        const next = neighboringStrategy(ids, activeStrategy ?? "", event.key === "]" ? 1 : -1);
+        const next = neighboringStrategy(
+          ids,
+          activeStrategy ?? "",
+          event.key === "]" ? 1 : -1,
+        );
         if (next) selectStrategy(next);
       }
       if (event.key.toLowerCase() === "r" && !event.metaKey && !event.ctrlKey) {
         event.preventDefault();
+        if (activeReplayAt) {
+          replayGen.current += 1;
+          activeReplayRef.current = null;
+          setActiveReplayAt(null);
+          setReplayAt("");
+          return;
+        }
         void load({ refresh: true }).catch((err: unknown) => {
           setError(err instanceof Error ? err.message : "Scanner unavailable");
         });
@@ -432,7 +512,7 @@ export function ScannerWorkspace({
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [activeStrategy, load, rows, selected, visibleCatalog]);
+  }, [activeReplayAt, activeStrategy, load, rows, selected, visibleCatalog]);
 
   function clearUserLayout() {
     setUserPresetId(null);
@@ -447,20 +527,41 @@ export function ScannerWorkspace({
 
   function changeSystem(next: ScannerSystem) {
     clearUserLayout();
+    replayGen.current += 1;
+    activeReplayRef.current = null;
+    setActiveReplayAt(null);
     setSystem(next);
-    setStrategyId(strategyWithHits(builtinLayout(next, preset).strategies, payload?.snapshot.lists ?? {}, ""));
+    setStrategyId(
+      strategyWithHits(
+        builtinLayout(next, preset).strategies,
+        payload?.snapshot.lists ?? {},
+        "",
+      ),
+    );
     setSort({ key: "rank", dir: "asc" });
   }
 
   function changePreset(next: ScannerSessionPreset, follow = false) {
     clearUserLayout();
+    replayGen.current += 1;
+    activeReplayRef.current = null;
+    setActiveReplayAt(null);
     setFollowSession(follow);
     setPreset(next);
-    setStrategyId(strategyWithHits(builtinLayout(system, next).strategies, payload?.snapshot.lists ?? {}, ""));
+    setStrategyId(
+      strategyWithHits(
+        builtinLayout(system, next).strategies,
+        payload?.snapshot.lists ?? {},
+        "",
+      ),
+    );
     setSort({ key: "rank", dir: "asc" });
   }
 
   function applySavedPreset(item: ScannerPreset) {
+    replayGen.current += 1;
+    activeReplayRef.current = null;
+    setActiveReplayAt(null);
     setUserPresetId(item.id);
     setFollowSession(false);
     setSystem(item.system);
@@ -475,6 +576,7 @@ export function ScannerWorkspace({
     setLowFloat(item.layout.filters.maxFloatMm != null);
     setHotRvol(item.layout.filters.minRvol != null);
     setShowMuted(!item.layout.filters.hideMuted);
+    setSort(item.layout.sort);
   }
 
   async function act(action: string, extra: Record<string, string> = {}) {
@@ -518,7 +620,10 @@ export function ScannerWorkspace({
           },
         }),
       });
-      const body = (await response.json()) as { error?: string; preset?: ScannerPreset };
+      const body = (await response.json()) as {
+        error?: string;
+        preset?: ScannerPreset;
+      };
       if (!response.ok || !body.preset) {
         setActionError(body.error ?? "Could not save this layout.");
         return;
@@ -533,60 +638,136 @@ export function ScannerWorkspace({
 
   async function runReplay() {
     if (!replayAt) return;
-    const response = await fetch(
-      `/api/scanner/replay?at=${encodeURIComponent(replayAt)}&system=${system}`,
-    );
-    if (!response.ok) {
-      setError("No scanner history at that timestamp.");
-      return;
+    const requestedAt = replayAt;
+    const requestGen = ++replayGen.current;
+    setActionError(null);
+    try {
+      const response = await fetch(
+        `/api/scanner/replay?at=${encodeURIComponent(requestedAt)}&system=${system}`,
+      );
+      if (requestGen !== replayGen.current) return;
+      if (!response.ok) {
+        setError("No scanner history at that timestamp.");
+        return;
+      }
+      const body = (await response.json()) as {
+        snapshot: ScannerCenterSnapshot;
+      };
+      if (requestGen !== replayGen.current) return;
+      activeReplayRef.current = requestedAt;
+      fetchGen.current += 1;
+      setPayload((current) =>
+        current ? { ...current, snapshot: body.snapshot } : current,
+      );
+      setActiveReplayAt(requestedAt);
+      setLoading(false);
+      setRefreshing(false);
+      setError(null);
+    } catch {
+      if (requestGen === replayGen.current) {
+        setError(
+          "Scanner replay is unavailable. The live snapshot was not replaced.",
+        );
+      }
     }
-    const body = (await response.json()) as { snapshot: ScannerCenterSnapshot };
-    setPayload((current) => (current ? { ...current, snapshot: body.snapshot } : current));
   }
 
   async function toggleAudio() {
-    audioUnlocked.current = true;
+    const nextEnabled = !audioEnabled;
+    setActionError(null);
+    if (nextEnabled) {
+      audioUnlocked.current = true;
+      try {
+        const Ctx =
+          window.AudioContext ||
+          (
+            window as typeof window & {
+              webkitAudioContext?: typeof AudioContext;
+            }
+          ).webkitAudioContext;
+        if (Ctx) void new Ctx().resume();
+      } catch {
+        /* autoplay policy */
+      }
+      if (
+        payload?.user.settings.desktopEnabled &&
+        "Notification" in window &&
+        Notification.permission === "default"
+      ) {
+        void Notification.requestPermission();
+      }
+    }
     try {
-      const Ctx =
-        window.AudioContext ||
-        (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (Ctx) void new Ctx().resume();
+      const response = await fetch("/api/scanner/settings", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          settings: {
+            ...DEFAULT_ALERT_SETTINGS,
+            ...(payload?.user.settings ?? {}),
+            audioEnabled: nextEnabled,
+          },
+        }),
+      });
+      if (!response.ok) {
+        setActionError("Could not persist alert audio.");
+        return;
+      }
+      setPayload((current) =>
+        current
+          ? {
+              ...current,
+              user: {
+                ...current.user,
+                settings: {
+                  ...current.user.settings,
+                  audioEnabled: nextEnabled,
+                },
+              },
+            }
+          : current,
+      );
     } catch {
-      /* autoplay policy */
-    }
-    if ("Notification" in window) void Notification.requestPermission();
-    const response = await fetch("/api/scanner/settings", {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        settings: {
-          ...DEFAULT_ALERT_SETTINGS,
-          ...(payload?.user.settings ?? {}),
-          audioEnabled: !audioEnabled,
-        },
-      }),
-    });
-    if (!response.ok) {
       setActionError("Could not persist alert audio.");
-      return;
     }
-    void load();
+  }
+
+  function returnToLive() {
+    replayGen.current += 1;
+    activeReplayRef.current = null;
+    setActiveReplayAt(null);
+    setReplayAt("");
+    setError(null);
+    setRefreshing(true);
   }
 
   function selectAlert(alert: ScannerAlertEvent) {
     setSelected(alert.ticker);
-    if (presetStrategyIds.includes(alert.strategyId)) setStrategyId(alert.strategyId);
+    if (presetStrategyIds.includes(alert.strategyId))
+      setStrategyId(alert.strategyId);
   }
 
   const savedPresets = payload?.user.presets ?? [];
   const snapshot = payload?.snapshot ?? null;
   const filtersActive = Boolean(
-    query || watchlistOnly || bookOnly || newsOnly || hotRvol || lowFloat || hideHalted || showMuted,
+    query ||
+    watchlistOnly ||
+    bookOnly ||
+    newsOnly ||
+    hotRvol ||
+    lowFloat ||
+    hideHalted ||
+    showMuted,
   );
-  const sessionMismatch = Boolean(snapshot && !presetFitsSession(preset, snapshot.session));
-  const jumpId = rows.length === 0 ? strategyWithHits(presetStrategyIds, lists, "") : "";
+  const sessionMismatch = Boolean(
+    snapshot && !presetFitsSession(preset, snapshot.session),
+  );
+  const jumpId =
+    rows.length === 0 ? strategyWithHits(presetStrategyIds, lists, "") : "";
   const jumpMeta =
-    jumpId && jumpId !== activeStrategy ? (visibleCatalog.find((item) => item.id === jumpId) ?? null) : null;
+    jumpId && jumpId !== activeStrategy
+      ? (visibleCatalog.find((item) => item.id === jumpId) ?? null)
+      : null;
   const jumpHits = jumpId ? (lists[jumpId]?.length ?? 0) : 0;
 
   function clearQuickFilters() {
@@ -611,7 +792,14 @@ export function ScannerWorkspace({
           actions={
             snapshot ? (
               <div className="flex flex-wrap items-center justify-end gap-2">
-                <StatusIndicator kind={freshnessKind(snapshot)} label={freshnessLabel(snapshot)} />
+                {activeReplayAt ? (
+                  <Badge tone="warn">Replay</Badge>
+                ) : (
+                  <StatusIndicator
+                    kind={freshnessKind(snapshot)}
+                    label={freshnessLabel(snapshot)}
+                  />
+                )}
                 {refreshing ? (
                   <Badge tone="info">Refreshing</Badge>
                 ) : (
@@ -619,6 +807,11 @@ export function ScannerWorkspace({
                     As of <ClientMarketTime value={snapshot.asOf} seconds />
                   </span>
                 )}
+                {activeReplayAt ? (
+                  <Button size="sm" onClick={returnToLive}>
+                    Return live
+                  </Button>
+                ) : null}
                 <span className="hidden font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--ib-text-muted)] xl:inline">
                   J/K names · [ ] strategies · S search · R refresh
                 </span>
@@ -665,11 +858,17 @@ export function ScannerWorkspace({
           >
             This session
           </ChipToggle>
-          {(Object.keys(SESSION_PRESET_LABELS) as ScannerSessionPreset[]).map((id) => (
-            <ChipToggle key={id} pressed={preset === id} onClick={() => changePreset(id)}>
-              {SESSION_PRESET_LABELS[id]}
-            </ChipToggle>
-          ))}
+          {(Object.keys(SESSION_PRESET_LABELS) as ScannerSessionPreset[]).map(
+            (id) => (
+              <ChipToggle
+                key={id}
+                pressed={preset === id}
+                onClick={() => changePreset(id)}
+              >
+                {SESSION_PRESET_LABELS[id]}
+              </ChipToggle>
+            ),
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -681,22 +880,40 @@ export function ScannerWorkspace({
             placeholder="Ticker, catalyst, theme"
             className="field-control h-8 min-w-[160px] max-w-[220px] !min-h-8 px-2 text-[12px]"
           />
-          <ChipToggle pressed={watchlistOnly} onClick={() => setWatchlistOnly((value) => !value)}>
+          <ChipToggle
+            pressed={watchlistOnly}
+            onClick={() => setWatchlistOnly((value) => !value)}
+          >
             Watchlists
           </ChipToggle>
-          <ChipToggle pressed={bookOnly} onClick={() => setBookOnly((value) => !value)}>
+          <ChipToggle
+            pressed={bookOnly}
+            onClick={() => setBookOnly((value) => !value)}
+          >
             Book
           </ChipToggle>
-          <ChipToggle pressed={newsOnly} onClick={() => setNewsOnly((value) => !value)}>
+          <ChipToggle
+            pressed={newsOnly}
+            onClick={() => setNewsOnly((value) => !value)}
+          >
             News
           </ChipToggle>
-          <ChipToggle pressed={hotRvol} onClick={() => setHotRvol((value) => !value)}>
+          <ChipToggle
+            pressed={hotRvol}
+            onClick={() => setHotRvol((value) => !value)}
+          >
             RVOL ≥ 2
           </ChipToggle>
-          <ChipToggle pressed={lowFloat} onClick={() => setLowFloat((value) => !value)}>
+          <ChipToggle
+            pressed={lowFloat}
+            onClick={() => setLowFloat((value) => !value)}
+          >
             Float ≤ 20M
           </ChipToggle>
-          <ChipToggle pressed={hideHalted} onClick={() => setHideHalted((value) => !value)}>
+          <ChipToggle
+            pressed={hideHalted}
+            onClick={() => setHideHalted((value) => !value)}
+          >
             Hide halted
           </ChipToggle>
           {filtersActive ? (
@@ -704,8 +921,15 @@ export function ScannerWorkspace({
               Clear
             </ChipToggle>
           ) : null}
-          <Button size="sm" onClick={() => void load({ refresh: true })} disabled={refreshing}>
-            Refresh
+          <Button
+            size="sm"
+            onClick={() => {
+              if (activeReplayAt) returnToLive();
+              else void load({ refresh: true });
+            }}
+            disabled={refreshing}
+          >
+            {activeReplayAt ? "Return live" : "Refresh"}
           </Button>
           <Button size="sm" variant="ghost" onClick={() => void toggleAudio()}>
             Audio {audioEnabled ? "on" : "off"}
@@ -731,7 +955,10 @@ export function ScannerWorkspace({
               >
                 Save layout
               </Button>
-              <ChipToggle pressed={showMuted} onClick={() => setShowMuted((value) => !value)}>
+              <ChipToggle
+                pressed={showMuted}
+                onClick={() => setShowMuted((value) => !value)}
+              >
                 Show muted
               </ChipToggle>
               <label className="text-[11px] text-[var(--ib-text-muted)]">
@@ -744,7 +971,11 @@ export function ScannerWorkspace({
                   className="field-control mt-1 h-8 !min-h-8 px-2 font-mono text-[11px]"
                 />
               </label>
-              <Button size="sm" variant="ghost" onClick={() => void runReplay()}>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => void runReplay()}
+              >
                 Replay
               </Button>
             </div>
@@ -768,32 +999,81 @@ export function ScannerWorkspace({
           </div>
         ) : null}
 
+        {activeReplayAt && snapshot ? (
+          <div
+            role="status"
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[4px] border border-[color-mix(in_oklab,var(--state-warning)_42%,var(--ib-border-strong))] bg-[color-mix(in_oklab,var(--state-warning)_7%,var(--ib-surface-1))] px-3 py-2 text-[11px] text-[var(--ib-text-secondary)]"
+          >
+            <Badge tone="warn">Historical replay</Badge>
+            <span>
+              Snapshot as of <ClientMarketTime value={snapshot.asOf} seconds />.
+              Live polling is paused so this tape cannot be overwritten.
+            </span>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="ml-auto"
+              onClick={returnToLive}
+            >
+              Return to live scanner
+            </Button>
+          </div>
+        ) : null}
+
         {snapshot ? (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--ib-border-subtle)] pb-2 font-mono text-[11px] tabular-nums text-[var(--ib-text-secondary)]">
             <span>
-              <strong className="text-[var(--ib-text-primary)]">{glance.names.toString().padStart(2, "0")}</strong> names
+              <strong className="text-[var(--ib-text-primary)]">
+                {glance.names.toString().padStart(2, "0")}
+              </strong>{" "}
+              names
             </span>
             <span>
-              <strong className="text-[var(--ib-text-primary)]">{glance.hits.toString().padStart(2, "0")}</strong> hits
+              <strong className="text-[var(--ib-text-primary)]">
+                {glance.hits.toString().padStart(2, "0")}
+              </strong>{" "}
+              hits
             </span>
             <span>
-              <strong className="text-[var(--ib-text-primary)]">{glance.alerts.toString().padStart(2, "0")}</strong> alerts
+              <strong className="text-[var(--ib-text-primary)]">
+                {glance.alerts.toString().padStart(2, "0")}
+              </strong>{" "}
+              alerts
             </span>
-            <span className={glance.confirmed ? "text-[var(--market-positive)]" : undefined}>
+            <span
+              className={
+                glance.confirmed ? "text-[var(--market-positive)]" : undefined
+              }
+            >
               {glance.confirmed.toString().padStart(2, "0")} confirmed
             </span>
-            <span className={glance.unexplained ? "text-[var(--state-warning)]" : undefined}>
+            <span
+              className={
+                glance.unexplained ? "text-[var(--state-warning)]" : undefined
+              }
+            >
               {glance.unexplained.toString().padStart(2, "0")} unexplained
             </span>
-            <span className={glance.halted || glance.resumed ? "text-[var(--state-warning)]" : undefined}>
+            <span
+              className={
+                glance.halted || glance.resumed
+                  ? "text-[var(--state-warning)]"
+                  : undefined
+              }
+            >
               {glance.halted.toString().padStart(2, "0")} halted
-              {glance.resumed ? ` · ${glance.resumed.toString().padStart(2, "0")} resumed` : ""}
+              {glance.resumed
+                ? ` · ${glance.resumed.toString().padStart(2, "0")} resumed`
+                : ""}
             </span>
             <span>{glance.book.toString().padStart(2, "0")} book</span>
-            <span>{glance.watchlist.toString().padStart(2, "0")} watchlist</span>
+            <span>
+              {glance.watchlist.toString().padStart(2, "0")} watchlist
+            </span>
             {sessionMismatch ? (
               <span className="text-[var(--state-warning)]">
-                Tape {sessionClockLabel(snapshot.session).toLowerCase()}; {SESSION_PRESET_LABELS[preset]} can be empty.
+                Tape {sessionClockLabel(snapshot.session).toLowerCase()};{" "}
+                {SESSION_PRESET_LABELS[preset]} can be empty.
               </span>
             ) : null}
             {sessionMismatch ? (
@@ -802,13 +1082,21 @@ export function ScannerWorkspace({
               </Button>
             ) : null}
             {snapshot.coverage.coverageNotes.length ? (
-              <span className="min-w-0 truncate text-[var(--ib-text-muted)]">{coverageLine(snapshot)}</span>
+              <span className="min-w-0 truncate text-[var(--ib-text-muted)]">
+                {coverageLine(snapshot)}
+              </span>
             ) : null}
           </div>
         ) : null}
 
-        {error ? <StatePanel kind="error" title="Scanner error" description={error} /> : null}
-        {actionError ? <p className="text-[12px] text-[var(--market-negative)]">{actionError}</p> : null}
+        {error ? (
+          <StatePanel kind="error" title="Scanner error" description={error} />
+        ) : null}
+        {actionError ? (
+          <p className="text-[12px] text-[var(--market-negative)]">
+            {actionError}
+          </p>
+        ) : null}
       </div>
 
       {loading && !payload ? (
@@ -846,7 +1134,8 @@ export function ScannerWorkspace({
                   pressed={item.id === activeStrategy}
                   onClick={() => selectStrategy(item.id)}
                 >
-                  {item.shortTitle} {(lists[item.id]?.length ?? 0).toString().padStart(2, "0")}
+                  {item.shortTitle}{" "}
+                  {(lists[item.id]?.length ?? 0).toString().padStart(2, "0")}
                 </ChipToggle>
               ))}
             </div>
@@ -906,17 +1195,26 @@ export function ScannerWorkspace({
                   activeStrategy={activeStrategy ?? null}
                   mocked={Boolean(snapshot?.mocked)}
                   session={snapshot?.session ?? null}
-                  onPin={() => void act(payload?.user.pins.includes(selected) ? "unpin" : "pin")}
+                  onPin={() =>
+                    void act(
+                      payload?.user.pins.includes(selected) ? "unpin" : "pin",
+                    )
+                  }
                   onMute={() =>
                     void act(
-                      payload && payload.user.mutes.some((mute) => mute.ticker === selected)
+                      payload &&
+                        payload.user.mutes.some(
+                          (mute) => mute.ticker === selected,
+                        )
                         ? "unmute"
                         : "mute",
                       { strategyId: activeStrategy ?? "*" },
                     )
                   }
                   onLoadWatchlists={() => void act("watchlists")}
-                  onAdd={(watchlistId) => void act("add_to_watchlist", { watchlistId })}
+                  onAdd={(watchlistId) =>
+                    void act("add_to_watchlist", { watchlistId })
+                  }
                   onSelectTicker={setSelected}
                 />
               ) : (
@@ -943,7 +1241,10 @@ export function ScannerWorkspace({
           </div>
         </div>
       )}
-      <p className="sr-only">Keyboard: J and K move names, brackets change strategies, S focuses search, R refreshes.</p>
+      <p className="sr-only">
+        Keyboard: J and K move names, brackets change strategies, S focuses
+        search, R refreshes.
+      </p>
     </div>
   );
 }
@@ -962,7 +1263,10 @@ function StrategyList({
   onSelect: (id: string) => void;
 }) {
   return (
-    <nav aria-label="Scanner strategies" className="h-full overflow-y-auto terminal-scroll">
+    <nav
+      aria-label="Scanner strategies"
+      className="h-full overflow-y-auto terminal-scroll"
+    >
       {items.map((item) => {
         const hits = lists[item.id]?.length ?? 0;
         const fired = alertCounts[item.id] ?? 0;
@@ -987,7 +1291,9 @@ function StrategyList({
               <span
                 className={cn(
                   "font-mono text-[12px] tabular-nums",
-                  hits > 0 ? "text-[var(--ib-text-primary)]" : "text-[var(--ib-text-muted)]",
+                  hits > 0
+                    ? "text-[var(--ib-text-primary)]"
+                    : "text-[var(--ib-text-muted)]",
                 )}
               >
                 {hits.toString().padStart(2, "0")}

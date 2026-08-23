@@ -37,31 +37,31 @@ Patient, dependency-ordered walkthrough for standing up IB Market Data backends 
 
 ## A. Prerequisites
 
-| Requirement | Notes |
-| --- | --- |
-| Node.js + npm | Match a current LTS that can run Next.js 16 / the repo’s `engines` if present |
-| Git | Clone this repository |
-| Supabase account | Needed for real auth/DB/storage; **not** required for local demo |
-| Vercel account | Preview + Production hosting and cron |
-| Docker (optional) | For local `supabase start` if you use the CLI locally |
-| Supabase CLI (optional locally; recommended for remote push) | [CLI docs](https://supabase.com/docs/guides/cli) |
-| Owner authority | Ability to create paid plans, verify DNS, and accept vendor terms |
+| Requirement                                                  | Notes                                                                         |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------- |
+| Node.js + npm                                                | Match a current LTS that can run Next.js 16 / the repo’s `engines` if present |
+| Git                                                          | Clone this repository                                                         |
+| Supabase account                                             | Needed for real auth/DB/storage; **not** required for local demo              |
+| Vercel account                                               | Preview + Production hosting and cron                                         |
+| Docker (optional)                                            | For local `supabase start` if you use the CLI locally                         |
+| Supabase CLI (optional locally; recommended for remote push) | [CLI docs](https://supabase.com/docs/guides/cli)                              |
+| Owner authority                                              | Ability to create paid plans, verify DNS, and accept vendor terms             |
 
 **Repo scripts you will use** (from `package.json` + expected ops scripts):
 
-| Script | Purpose |
-| --- | --- |
-| `npm run dev` | Next.js development server |
-| `npm run build` | Production build |
-| `npm run lint` | ESLint |
-| `npm run typecheck` | `tsc --noEmit` |
-| `npm run test` | Vitest |
-| `npm run test:e2e` | Playwright |
-| `npm run test:pdf` | PDF smoke via `scripts/verify-pdf.ts` |
-| `npm run test:market-smoke` | Opt-in live market smoke (`MARKET_DATA_SMOKE=1`) |
-| `npm run seed` | Checklist-only local helper (`scripts/seed-local.ts`) — does **not** write DB rows by itself |
-| `npm run bootstrap:admin` | Service-role bootstrap of admin profile/membership (`scripts/bootstrap-admin.ts`) |
-| `npm run check:env` | Present / missing / invalid env report without printing secret values (`scripts/check-env.ts`) |
+| Script                      | Purpose                                                                                        |
+| --------------------------- | ---------------------------------------------------------------------------------------------- |
+| `npm run dev`               | Next.js development server                                                                     |
+| `npm run build`             | Production build                                                                               |
+| `npm run lint`              | ESLint                                                                                         |
+| `npm run typecheck`         | `tsc --noEmit`                                                                                 |
+| `npm run test`              | Vitest                                                                                         |
+| `npm run test:e2e`          | Playwright                                                                                     |
+| `npm run test:pdf`          | PDF smoke via `scripts/verify-pdf.ts`                                                          |
+| `npm run test:market-smoke` | Opt-in live market smoke (`MARKET_DATA_SMOKE=1`)                                               |
+| `npm run seed`              | Checklist-only local helper (`scripts/seed-local.ts`) — does **not** write DB rows by itself   |
+| `npm run bootstrap:admin`   | Service-role bootstrap of admin profile/membership (`scripts/bootstrap-admin.ts`)              |
+| `npm run check:env`         | Present / missing / invalid env report without printing secret values (`scripts/check-env.ts`) |
 
 There is **no** `supabase/config.toml` required in-repo; migrations and seed live under `supabase/`.
 
@@ -69,31 +69,31 @@ There is **no** `supabase/config.toml` required in-repo; migrations and seed liv
 
 ## B. Ownership matrix
 
-| Area | Owner (typical) | Implementer / ops | Notes |
-| --- | --- | --- | --- |
-| Supabase project + billing | Account owner | Ops | Create project; store URL / keys in Vercel |
-| Auth invitations & member access | Account owner / admin | Ops | Invite-only intended; see [invitations gap](#f-auth-bootstrap-admin-invitations-gap) |
-| Market-data vendor plans & written authorization | Account owner | — | **STOP** — app does not purchase plans |
-| `MARKET_DATA_LICENSE_*` flags | Account owner | Ops sets env after owner approval | Acknowledgement is a **guardrail only**, not a license |
-| AI provider keys (Anthropic / Google) or AI Gateway | Account owner | Ops | At least one for live drafting |
-| Resend + sending domain DNS | Account owner | Ops | **STOP** — DNS / billing |
-| Vercel project, domains, cron | Account owner | Ops | Cron every 5 minutes per `vercel.json` |
-| Production flag cutover (`DEMO_MODE`, mocks) | Account owner + ops | Ops | Production must be mocks/demo **off** |
-| Secret rotation | Ops | Ops | See runbook |
+| Area                                                | Owner (typical)       | Implementer / ops                 | Notes                                                                                |
+| --------------------------------------------------- | --------------------- | --------------------------------- | ------------------------------------------------------------------------------------ |
+| Supabase project + billing                          | Account owner         | Ops                               | Create project; store URL / keys in Vercel                                           |
+| Auth invitations & member access                    | Account owner / admin | Ops                               | Invite-only intended; see [invitations gap](#f-auth-bootstrap-admin-invitations-gap) |
+| Market-data vendor plans & written authorization    | Account owner         | —                                 | **STOP** — app does not purchase plans                                               |
+| `MARKET_DATA_LICENSE_*` flags                       | Account owner         | Ops sets env after owner approval | Acknowledgement is a **guardrail only**, not a license                               |
+| AI provider keys (Anthropic / Google) or AI Gateway | Account owner         | Ops                               | At least one for live drafting                                                       |
+| Resend + sending domain DNS                         | Account owner         | Ops                               | **STOP** — DNS / billing                                                             |
+| Vercel project, domains, cron                       | Account owner         | Ops                               | Cron every 5 minutes per `vercel.json`                                               |
+| Production flag cutover (`DEMO_MODE`, mocks)        | Account owner + ops   | Ops                               | Production must be mocks/demo **off**                                                |
+| Secret rotation                                     | Ops                   | Ops                               | See runbook                                                                          |
 
 ---
 
 ## C. Environment separation (Local / Preview / Production)
 
-| Concern | Local | Preview | Production |
-| --- | --- | --- | --- |
-| `DEMO_MODE` | Often `true` for UI without Supabase | Prefer `false` once Supabase is wired | **Must be `false` / unset** |
-| `ALLOW_MOCK_PROVIDERS` | `true` for fixture providers | Prefer `false` when testing live keys | **Must be `false` / unset** |
-| Supabase | Optional | Required for real auth/DB tests | Required |
-| `CRON_SECRET` | Optional if demo/fixtures allow cron | Set and match caller | **Required** |
-| `NEXT_PUBLIC_APP_URL` | `http://localhost:3000` | Preview HTTPS origin | Production HTTPS origin |
-| Scheduled email | Off / mock outbox | Off until gates pass | **Do not enable until Production launch gates pass** |
-| Market shared realtime | Dev / solo scope only | Smoke with entitled keys | Only after owner checklist + written authorization |
+| Concern                | Local                                | Preview                               | Production                                           |
+| ---------------------- | ------------------------------------ | ------------------------------------- | ---------------------------------------------------- |
+| `DEMO_MODE`            | Often `true` for UI without Supabase | Prefer `false` once Supabase is wired | **Must be `false` / unset**                          |
+| `ALLOW_MOCK_PROVIDERS` | `true` for fixture providers         | Prefer `false` when testing live keys | **Must be `false` / unset**                          |
+| Supabase               | Optional                             | Required for real auth/DB tests       | Required                                             |
+| `CRON_SECRET`          | Optional if demo/fixtures allow cron | Set and match caller                  | **Required**                                         |
+| `NEXT_PUBLIC_APP_URL`  | `http://localhost:3000`              | Preview HTTPS origin                  | Production HTTPS origin                              |
+| Scheduled email        | Off / mock outbox                    | Off until gates pass                  | **Do not enable until Production launch gates pass** |
+| Market shared realtime | Dev / solo scope only                | Smoke with entitled keys              | Only after owner checklist + written authorization   |
 
 Schema source of truth: [`src/lib/env.ts`](../src/lib/env.ts). Template: [`.env.example`](../.env.example).
 
@@ -198,18 +198,18 @@ There are **no** BLS / BEA / Treasury / EIA adapters.
 
 Each vendor account, plan purchase, and domain verification is owner-owned.
 
-| Provider | Env (high level) | Official docs |
-| --- | --- | --- |
-| Alpaca Market Data | `ALPACA_DATA_KEY_ID`, `ALPACA_DATA_SECRET_KEY`, `ALPACA_STOCK_FEED`, optional base URL | [docs.alpaca.markets](https://docs.alpaca.markets/), [alpaca.markets/data](https://alpaca.markets/data) |
-| Massive (formerly Polygon) | `MASSIVE_API_KEY`, optional base URL | [massive.com/docs](https://massive.com/docs/), [pricing](https://massive.com/pricing) |
-| Finnhub | `FINNHUB_API_KEY` | Vendor Finnhub dashboard / docs |
-| Alpha Vantage | `ALPHA_VANTAGE_API_KEY` | [alphavantage.co/support/#api-key](https://www.alphavantage.co/support/#api-key) |
-| FRED | `FRED_API_KEY` | [fred.stlouisfed.org](https://fred.stlouisfed.org/docs/api/api_key.html) |
-| RSS | `NEWS_RSS_FEEDS` (comma-separated allowlisted https URLs) | Publisher feed URLs only |
-| EDGAR | `EDGAR_USER_AGENT` (else derived from app URL) | [SEC fair access](https://www.sec.gov/os/webmaster-faq#developers) |
-| Anthropic | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | [docs.anthropic.com](https://docs.anthropic.com/) |
-| Google AI | `GOOGLE_GENERATIVE_AI_API_KEY`, `GEMINI_MODEL` | [ai.google.dev](https://ai.google.dev/) |
-| Resend | `RESEND_API_KEY`, `EMAIL_FROM` | [resend.com/docs](https://resend.com/docs) |
+| Provider                   | Env (high level)                                                                       | Official docs                                                                                           |
+| -------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Alpaca Market Data         | `ALPACA_DATA_KEY_ID`, `ALPACA_DATA_SECRET_KEY`, `ALPACA_STOCK_FEED`, optional base URL | [docs.alpaca.markets](https://docs.alpaca.markets/), [alpaca.markets/data](https://alpaca.markets/data) |
+| Massive (formerly Polygon) | `MASSIVE_API_KEY`, optional base URL                                                   | [massive.com/docs](https://massive.com/docs/), [pricing](https://massive.com/pricing)                   |
+| Finnhub                    | `FINNHUB_API_KEY`                                                                      | Vendor Finnhub dashboard / docs                                                                         |
+| Alpha Vantage              | `ALPHA_VANTAGE_API_KEY`                                                                | [alphavantage.co/support/#api-key](https://www.alphavantage.co/support/#api-key)                        |
+| FRED                       | `FRED_API_KEY`                                                                         | [fred.stlouisfed.org](https://fred.stlouisfed.org/docs/api/api_key.html)                                |
+| RSS                        | `NEWS_RSS_FEEDS` (comma-separated allowlisted https URLs)                              | Publisher feed URLs only                                                                                |
+| EDGAR                      | `EDGAR_USER_AGENT` (else derived from app URL)                                         | [SEC fair access](https://www.sec.gov/os/webmaster-faq#developers)                                      |
+| Anthropic                  | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`                                                 | [docs.anthropic.com](https://docs.anthropic.com/)                                                       |
+| Google AI                  | `GOOGLE_GENERATIVE_AI_API_KEY`, `GEMINI_MODEL`                                         | [ai.google.dev](https://ai.google.dev/)                                                                 |
+| Resend                     | `RESEND_API_KEY`, `EMAIL_FROM`                                                         | [resend.com/docs](https://resend.com/docs)                                                              |
 
 ### Steps
 
@@ -234,13 +234,13 @@ Shared production real-time is **not** activated by deploy alone.
 
 Refresh cadence (driven by existing `/api/cron/tick`, not a separate cron):
 
-| Band | Env | Default (seconds) |
-| --- | --- | --- |
-| Regular open | `MARKET_DATA_REFRESH_OPEN_SECONDS` | 60 |
-| Extended | `MARKET_DATA_REFRESH_EXTENDED_SECONDS` | 120 |
-| Closed | `MARKET_DATA_REFRESH_CLOSED_SECONDS` | 300 |
-| Stale after | `MARKET_DATA_STALE_AFTER_SECONDS` | 180 |
-| Universe cap | `MARKET_DATA_MAX_UNIVERSE_SIZE` | 80 |
+| Band         | Env                                    | Default (seconds) |
+| ------------ | -------------------------------------- | ----------------- |
+| Regular open | `MARKET_DATA_REFRESH_OPEN_SECONDS`     | 60                |
+| Extended     | `MARKET_DATA_REFRESH_EXTENDED_SECONDS` | 120               |
+| Closed       | `MARKET_DATA_REFRESH_CLOSED_SECONDS`   | 300               |
+| Stale after  | `MARKET_DATA_STALE_AFTER_SECONDS`      | 180               |
+| Universe cap | `MARKET_DATA_MAX_UNIVERSE_SIZE`        | 80                |
 
 Default Alpaca feed is **IEX** (`ALPACA_STOCK_FEED=iex`). Never label IEX as SIP / NBBO / full-market.
 
@@ -252,10 +252,13 @@ Default Alpaca feed is **IEX** (`ALPACA_STOCK_FEED=iex`). Never label IEX as SIP
 
 [`vercel.json`](../vercel.json) registers:
 
-| Path | Schedule |
-| --- | --- |
-| `/api/cron/tick` | `*/5 * * * *` (every 5 minutes) |
-| `/api/cron/worker` | `*/5 * * * *` (every 5 minutes) |
+| Path               | Schedule                                           |
+| ------------------ | -------------------------------------------------- |
+| `/api/cron/tick`   | `*/5 * * * *` (every 5 minutes)                    |
+| `/api/cron/intel`  | `1-59/15 * * * *` (every 15 minutes, after ingest) |
+| `/api/cron/worker` | `2-59/5 * * * *` (every 5 minutes, staggered)      |
+
+The offsets avoid starting ingest, intelligence compilation, and report advancement in the same minute. Scanner refresh remains owned by the separate Supabase `pg_cron` job.
 
 Auth: `Authorization: Bearer $CRON_SECRET` or `x-cron-secret` ([`verifyCronSecret`](../src/lib/api/http.ts)). In production, `CRON_SECRET` must be set; wrong secret → 401.
 
@@ -322,31 +325,31 @@ Vercel project linking, custom domain / DNS, and Production env promotion.
 
 ## Honest gaps and blockers
 
-| Gap | Impact |
-| --- | --- |
-| Demo without Supabase | Fine for UI; not a Production posture |
-| Admin invitations API fixture responses | Real Supabase invite flow incomplete |
-| `npm run seed` checklist-only | DB seed is `supabase/seed.sql` / `db reset` |
-| `MARKET_DATA_LICENSE_ACKNOWLEDGED` | Guardrail only — needs written authorization for shared prod |
-| No BLS/BEA/Treasury/EIA | Macro beyond FRED / calendar placeholders not covered |
-| Production mocks/demo | Forbidden; `mocksAllowed` fail-closed |
-| AI keys optional | Generate brief / worker mock-draft until Anthropic / Gemini / AI Gateway keys are set; prices still live |
+| Gap                                     | Impact                                                                                                   |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Demo without Supabase                   | Fine for UI; not a Production posture                                                                    |
+| Admin invitations API fixture responses | Real Supabase invite flow incomplete                                                                     |
+| `npm run seed` checklist-only           | DB seed is `supabase/seed.sql` / `db reset`                                                              |
+| `MARKET_DATA_LICENSE_ACKNOWLEDGED`      | Guardrail only — needs written authorization for shared prod                                             |
+| No BLS/BEA/Treasury/EIA                 | Macro beyond FRED / calendar placeholders not covered                                                    |
+| Production mocks/demo                   | Forbidden; `mocksAllowed` fail-closed                                                                    |
+| AI keys optional                        | Generate brief / worker mock-draft until Anthropic / Gemini / AI Gateway keys are set; prices still live |
 
 ---
 
 ## Official documentation links
 
-| Service | Link |
-| --- | --- |
-| Supabase | [https://supabase.com/docs](https://supabase.com/docs) |
-| Supabase CLI | [https://supabase.com/docs/guides/cli](https://supabase.com/docs/guides/cli) |
-| Vercel | [https://vercel.com/docs](https://vercel.com/docs) |
-| Vercel Cron | [https://vercel.com/docs/cron-jobs](https://vercel.com/docs/cron-jobs) |
-| Resend | [https://resend.com/docs](https://resend.com/docs) |
-| Anthropic | [https://docs.anthropic.com/](https://docs.anthropic.com/) |
-| Google AI / Gemini | [https://ai.google.dev/](https://ai.google.dev/) |
-| Alpaca docs | [https://docs.alpaca.markets/](https://docs.alpaca.markets/) |
-| Alpaca data plans | [https://alpaca.markets/data](https://alpaca.markets/data) |
-| Massive docs | [https://massive.com/docs/](https://massive.com/docs/) |
-| Massive pricing | [https://massive.com/pricing](https://massive.com/pricing) |
-| FRED API keys | [https://fred.stlouisfed.org/docs/api/api_key.html](https://fred.stlouisfed.org/docs/api/api_key.html) |
+| Service            | Link                                                                                                   |
+| ------------------ | ------------------------------------------------------------------------------------------------------ |
+| Supabase           | [https://supabase.com/docs](https://supabase.com/docs)                                                 |
+| Supabase CLI       | [https://supabase.com/docs/guides/cli](https://supabase.com/docs/guides/cli)                           |
+| Vercel             | [https://vercel.com/docs](https://vercel.com/docs)                                                     |
+| Vercel Cron        | [https://vercel.com/docs/cron-jobs](https://vercel.com/docs/cron-jobs)                                 |
+| Resend             | [https://resend.com/docs](https://resend.com/docs)                                                     |
+| Anthropic          | [https://docs.anthropic.com/](https://docs.anthropic.com/)                                             |
+| Google AI / Gemini | [https://ai.google.dev/](https://ai.google.dev/)                                                       |
+| Alpaca docs        | [https://docs.alpaca.markets/](https://docs.alpaca.markets/)                                           |
+| Alpaca data plans  | [https://alpaca.markets/data](https://alpaca.markets/data)                                             |
+| Massive docs       | [https://massive.com/docs/](https://massive.com/docs/)                                                 |
+| Massive pricing    | [https://massive.com/pricing](https://massive.com/pricing)                                             |
+| FRED API keys      | [https://fred.stlouisfed.org/docs/api/api_key.html](https://fred.stlouisfed.org/docs/api/api_key.html) |

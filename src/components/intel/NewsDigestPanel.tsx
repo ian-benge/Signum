@@ -9,32 +9,37 @@ import { EvidenceChips } from "@/components/intel/EvidenceChips";
 import { GenerationMeta } from "@/components/intel/GenerationMeta";
 import { fetchIntelProgressive } from "@/components/intel/fetch";
 import type { DeskIntelEnvelope, NewsDigest } from "@/lib/desk-intel/types";
+import {
+  newsDigestRequestToSearchParams,
+  type NewsDigestRequest,
+} from "@/lib/intelligence/news-digest-request";
 
-export function NewsDigestPanel({ query }: { query: string }) {
-  const [envelope, setEnvelope] = useState<DeskIntelEnvelope<NewsDigest> | null>(
-    null,
-  );
+export function NewsDigestPanel({ filters }: { filters: NewsDigestRequest }) {
+  const [envelope, setEnvelope] =
+    useState<DeskIntelEnvelope<NewsDigest> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [refining, setRefining] = useState(false);
+  const requestParams = newsDigestRequestToSearchParams(filters).toString();
+  const requestUrl = requestParams
+    ? `/api/intel/digest?${requestParams}`
+    : "/api/intel/digest";
 
   useEffect(() => {
     let cancelled = false;
-    setError(null);
-    setRefining(false);
     const timer = window.setTimeout(async () => {
-      const params = new URLSearchParams();
-      if (query.trim()) params.set("q", query.trim());
       let painted = false;
-      const result = await fetchIntelProgressive<DeskIntelEnvelope<NewsDigest>>({
-        url: `/api/intel/digest?${params.toString()}`,
-        onUpdate: (data, phase) => {
-          if (cancelled) return;
-          painted = true;
-          setEnvelope(data);
-          setRefining(phase === "rules");
+      const result = await fetchIntelProgressive<DeskIntelEnvelope<NewsDigest>>(
+        {
+          url: requestUrl,
+          onUpdate: (data, phase) => {
+            if (cancelled) return;
+            painted = true;
+            setEnvelope(data);
+            setRefining(phase === "rules");
+          },
         },
-      });
+      );
       if (cancelled) return;
       if (!result.ok && !painted) setError(result.error);
       setRefining(false);
@@ -43,14 +48,24 @@ export function NewsDigestPanel({ query }: { query: string }) {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [query, reload]);
+  }, [reload, requestUrl]);
 
   if (error && !envelope) {
     return (
-      <Panel title="What’s material" description="Digest of the current headline set.">
+      <Panel
+        title="What’s material"
+        description="Digest of the filtered headline set."
+      >
         <div className="flex flex-wrap items-center gap-2">
           <p className="text-[12px] text-[var(--ib-text-secondary)]">{error}</p>
-          <Button size="sm" variant="secondary" onClick={() => setReload((value) => value + 1)}>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              setError(null);
+              setReload((value) => value + 1);
+            }}
+          >
             Retry
           </Button>
         </div>
@@ -61,7 +76,9 @@ export function NewsDigestPanel({ query }: { query: string }) {
   if (!envelope) {
     return (
       <Panel title="What’s material">
-        <p className="text-[12px] text-[var(--ib-text-muted)]">Compiling the digest…</p>
+        <p className="text-[12px] text-[var(--ib-text-muted)]">
+          Compiling the digest…
+        </p>
       </Panel>
     );
   }
@@ -69,7 +86,7 @@ export function NewsDigestPanel({ query }: { query: string }) {
   return (
     <Panel
       title="What’s material"
-      description="Digest of the current headline set. Citations only."
+      description="Digest of the filtered headline set. Citations only."
     >
       <div className="space-y-2">
         <GenerationMeta envelope={envelope} refining={refining} />
@@ -96,7 +113,10 @@ export function NewsDigestPanel({ query }: { query: string }) {
               <p className="text-[12px] leading-5 text-[var(--ib-text-secondary)]">
                 {bullet.text}
               </p>
-              <EvidenceChips sourceIds={bullet.sourceIds} sources={envelope.sources} />
+              <EvidenceChips
+                sourceIds={bullet.sourceIds}
+                sources={envelope.sources}
+              />
             </li>
           ))}
         </ul>

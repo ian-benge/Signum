@@ -1,5 +1,9 @@
 import { expect, test } from "@playwright/test";
-import { demoLogin, expectNoPageHorizontalOverflow, openCreateCoverage } from "./helpers";
+import {
+  demoLogin,
+  expectNoPageHorizontalOverflow,
+  openCreateCoverage,
+} from "./helpers";
 
 test.describe("research workspace interactions", () => {
   test("command search navigates by keyboard", async ({ page }) => {
@@ -8,7 +12,9 @@ test.describe("research workspace interactions", () => {
     await page.keyboard.press(
       process.platform === "darwin" ? "Meta+K" : "Control+K",
     );
-    const dialog = page.getByRole("dialog", { name: "Headlines and destinations" });
+    const dialog = page.getByRole("dialog", {
+      name: "Headlines and destinations",
+    });
     await expect(dialog).toBeVisible();
 
     const commandInput = dialog.getByRole("combobox", {
@@ -24,6 +30,41 @@ test.describe("research workspace interactions", () => {
     ).toBeVisible();
   });
 
+  test("ticker command connects the market research workflow", async ({
+    page,
+  }) => {
+    await demoLogin(page, "member");
+    await page.getByRole("button", { name: "Open command search" }).click();
+    const dialog = page.getByRole("dialog", {
+      name: "Headlines and destinations",
+    });
+    const commandInput = dialog.getByRole("combobox", {
+      name: "Search headlines and destinations",
+    });
+    await commandInput.fill("TSLA");
+
+    await expect(
+      dialog.getByRole("option", { name: /Open TSLA market workspace/i }),
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole("option", { name: /Inspect TSLA in Scanner/i }),
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole("option", { name: /Find TSLA in coverage/i }),
+    ).toBeVisible();
+
+    await commandInput.press("Enter");
+    await expect(page).toHaveURL(/\/dashboard\?symbol=TSLA/);
+    await expect(
+      page
+        .locator("#primary-market-chart-panel")
+        .getByText("TSLA", {
+          exact: true,
+        })
+        .first(),
+    ).toBeVisible();
+  });
+
   test("material news search is a first-class workspace", async ({ page }) => {
     await demoLogin(page, "member");
     await page.goto("/news");
@@ -32,14 +73,18 @@ test.describe("research workspace interactions", () => {
     ).toBeVisible();
     const search = page.getByRole("textbox", { name: "Search headlines" });
     await expect(search).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Event feed" })).toBeVisible({
-      timeout: 20_000,
-    });
+    await expect(page.getByRole("heading", { name: "Event feed" })).toBeVisible(
+      {
+        timeout: 20_000,
+      },
+    );
     await search.fill("why is IREN down today");
     await expect(
       page.getByRole("heading", { name: "Why IREN is moving" }),
     ).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByText(/Confirmed company catalyst|Likely catalyst/i).first()).toBeVisible();
+    await expect(
+      page.getByText(/Confirmed company catalyst|Likely catalyst/i).first(),
+    ).toBeVisible();
     await expect(
       page.getByRole("link", { name: /DEMO: IREN Limited files 8-K/i }).first(),
     ).toBeVisible();
@@ -55,7 +100,9 @@ test.describe("research workspace interactions", () => {
     await expect(
       page.getByRole("heading", { name: "Market Overview" }),
     ).toBeVisible();
-    await expect(page.getByText("Pulse history", { exact: true })).toBeVisible();
+    await expect(
+      page.getByText("Pulse history", { exact: true }),
+    ).toBeVisible();
     await expect(
       page.getByRole("heading", { name: "Name in focus" }),
     ).toBeVisible();
@@ -93,6 +140,22 @@ test.describe("research workspace interactions", () => {
     await expect(
       page.getByRole("tab", { name: /Market Tape/ }),
     ).toHaveAttribute("aria-selected", "true");
+  });
+
+  test("ticker deep links resolve the containing coverage collection", async ({
+    page,
+  }) => {
+    await demoLogin(page, "member");
+    await page.goto("/watchlists?ticker=IREN");
+
+    await expect(
+      page.getByRole("tab", { name: /Research Queue/ }),
+    ).toHaveAttribute("aria-selected", "true");
+    await expect(
+      page.getByRole("heading", { name: "IREN", exact: true }),
+    ).toBeVisible();
+    await expect(page).toHaveURL(/listId=wl-research/);
+    await expect(page).toHaveURL(/ticker=IREN/);
   });
 
   test("member can queue a firm-wide brief without opening an unfinished report", async ({
@@ -155,9 +218,7 @@ test.describe("research workspace interactions", () => {
     await expect(
       page.getByText("Shared watchlist accepted and added to this session"),
     ).toBeVisible();
-    await expect(
-      page.getByRole("tab", { name: /E2E coverage/ }),
-    ).toBeVisible();
+    await expect(page.getByRole("tab", { name: /E2E coverage/ })).toBeVisible();
   });
 
   test("member can classify coverage as a sector theme on the boards below", async ({
@@ -176,9 +237,11 @@ test.describe("research workspace interactions", () => {
       page.getByText("Theme accepted and added to this session"),
     ).toBeVisible();
     await expect(
-      page.getByRole("tablist", { name: "Sectors and themes" }).getByRole("tab", {
-        name: /E2E theme basket/,
-      }),
+      page
+        .getByRole("tablist", { name: "Sectors and themes" })
+        .getByRole("tab", {
+          name: /E2E theme basket/,
+        }),
     ).toBeVisible();
     await expect(
       page.getByRole("list", { name: "Sector heatmap" }).getByRole("button", {
@@ -194,12 +257,22 @@ test.describe("research workspace interactions", () => {
     await demoLogin(page, "member");
     await page.goto("/positions");
 
-    await expect(page.getByRole("heading", { name: "Positions", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Positions", exact: true }),
+    ).toBeVisible();
     await expect(page.getByText("Book snapshot")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Connect brokerage" })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Import past trades" })).toHaveCount(0);
-    await expect(page.getByText("Brokerage sync needs SnapTrade keys")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Add position" })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Connect brokerage" }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Import past trades" }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByText("Brokerage sync needs SnapTrade keys"),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Add position" }),
+    ).toBeVisible();
     await expect(page.getByText("$175,000.00")).toBeVisible();
     await expect(
       page.getByRole("tab", { name: /Demo Member/ }),
@@ -229,9 +302,7 @@ test.describe("research workspace interactions", () => {
     await expect(
       page.getByRole("navigation", { name: "Past positions pages" }),
     ).toBeVisible();
-    await expect(
-      page.getByLabel("Past positions per page"),
-    ).toHaveValue("50");
+    await expect(page.getByLabel("Past positions per page")).toHaveValue("50");
     await expect(
       page.getByRole("region", { name: "Past positions table" }),
     ).toContainText("−$122.00");
@@ -247,9 +318,9 @@ test.describe("research workspace interactions", () => {
     await expect(
       page.getByRole("navigation", { name: "Entries and exits pages" }),
     ).toBeVisible();
-    await expect(
-      page.getByLabel("Entries and exits per page"),
-    ).toHaveValue("10");
+    await expect(page.getByLabel("Entries and exits per page")).toHaveValue(
+      "10",
+    );
     await expect(page.getByText(/Mock data/i).first()).toBeVisible();
 
     await page.getByRole("button", { name: "Add position" }).click();
@@ -272,7 +343,9 @@ test.describe("research workspace interactions", () => {
     await expect(iefInspector).toBeVisible();
     await iefInspector.getByRole("button", { name: "Close position" }).click();
     await iefInspector.getByLabel("Quantity to close").fill("10");
-    await iefInspector.getByRole("button", { name: "Confirm partial close" }).click();
+    await iefInspector
+      .getByRole("button", { name: "Confirm partial close" })
+      .click();
     await expect(page.getByText(/Closed 10 of 40/)).toBeVisible();
     await expect(
       page.getByRole("region", { name: "Positions table", exact: true }),
@@ -286,7 +359,9 @@ test.describe("research workspace interactions", () => {
     await expect(inspector).toBeVisible();
     await expect(inspector.getByText("Since entry")).toBeVisible();
     await expect(inspector.getByText("Realized")).toBeVisible();
-    await expect(inspector.getByText("Daily series unavailable")).toHaveCount(0);
+    await expect(inspector.getByText("Daily series unavailable")).toHaveCount(
+      0,
+    );
     await expect(inspector.getByText(/AAPL daily/i)).toBeVisible();
     await inspector.getByRole("button", { name: "Collapse row" }).click();
     await expect(inspector).toBeHidden();
@@ -311,6 +386,21 @@ test.describe("research workspace interactions", () => {
       page.getByRole("region", { name: "Entries and exits" }),
     ).toContainText("NVDA");
     await expect(page.getByText("View only").first()).toBeVisible();
+  });
+
+  test("position ticker links preserve and reveal book context", async ({
+    page,
+  }) => {
+    await demoLogin(page, "member");
+    await page.goto("/positions?ticker=AAPL");
+
+    await expect(page.getByLabel("Filter positions")).toHaveValue("AAPL");
+    await expect(
+      page.getByRole("region", { name: /AAPL lot blotter/i }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("region", { name: "Positions table", exact: true }),
+    ).toContainText("AAPL");
   });
 
   test("member can submit a proposal for admin review", async ({ page }) => {

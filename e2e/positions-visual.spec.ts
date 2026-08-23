@@ -76,6 +76,11 @@ test.describe("positions visual", () => {
     });
     await page.getByRole("tab", { name: /Demo Admin/ }).click();
     await expect(
+      page.getByRole("button", {
+        name: "Turn off email notifications for trades in this account",
+      }),
+    ).toBeVisible();
+    await expect(
       page.getByRole("region", { name: "Positions table", exact: true }),
     ).toContainText("NVDA");
     await expect(

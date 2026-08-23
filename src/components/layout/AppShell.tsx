@@ -252,25 +252,46 @@ export function AppShell({
       icon: item.icon,
     }));
     const q = query.trim();
-    for (const hit of q.length < 2 ? [] : newsHits) {
-      rows.push({
-        key: hit.id,
-        label: hit.title,
-        description: hit.meta,
-        href: hit.href,
-        icon: Newspaper,
-      });
-    }
     if (q.length >= 2) {
       const tickerLike = /^[A-Za-z][A-Za-z0-9.]{0,5}$/.test(q);
       if (tickerLike) {
         const symbol = q.toUpperCase();
+        rows.push({
+          key: "market-workspace",
+          label: `Open ${symbol} market workspace`,
+          description: "Price chart, tape context, catalysts, and coverage",
+          href: `/dashboard?symbol=${encodeURIComponent(symbol)}`,
+          icon: BarChart3,
+        });
         rows.push({
           key: "why-moving",
           label: `Why is ${symbol} moving?`,
           description: "Evidence-backed tape explanation",
           href: `/news?q=${encodeURIComponent(`why is ${symbol} moving today`)}`,
           icon: Activity,
+        });
+        rows.push({
+          key: "scan-symbol",
+          label: `Inspect ${symbol} in Scanner`,
+          description: "Open the ranked scanner and event detail",
+          href: `/scanner?ticker=${encodeURIComponent(symbol)}`,
+          icon: ScanSearch,
+        });
+        rows.push({
+          key: "coverage-symbol",
+          label: `Find ${symbol} in coverage`,
+          description: "Open shared watchlists and sector context",
+          href: `/watchlists?ticker=${encodeURIComponent(symbol)}`,
+          icon: Layers3,
+        });
+      }
+      for (const hit of newsHits) {
+        rows.push({
+          key: hit.id,
+          label: hit.title,
+          description: hit.meta,
+          href: hit.href,
+          icon: Newspaper,
         });
       }
       rows.push({
@@ -367,7 +388,11 @@ export function AppShell({
         );
         if (!response.ok || cancelled) return;
         const body = (await response.json()) as {
-          events?: Array<{ id: string; title: string; eventTypeLabel?: string }>;
+          events?: Array<{
+            id: string;
+            title: string;
+            eventTypeLabel?: string;
+          }>;
         };
         if (cancelled) return;
         setNewsHits(
@@ -519,7 +544,7 @@ export function AppShell({
         <main
           id="main-content"
           tabIndex={-1}
-          className="relative mx-auto w-full max-w-[1720px] px-3 py-4 pb-24 sm:px-4 sm:py-5 lg:px-5 lg:pb-8 xl:px-6"
+          className="relative mx-auto w-full max-w-[1720px] px-3 py-4 pb-[calc(7rem+env(safe-area-inset-bottom))] sm:px-4 sm:py-5 lg:px-5 lg:pb-14 xl:px-6"
         >
           <Suspense fallback={null}>
             <PageTransitionOverlay />
@@ -664,8 +689,7 @@ export function AppShell({
                     event.preventDefault();
                     setCommandIndex(
                       (current) =>
-                        (current - 1 + commandRows.length) %
-                        commandRows.length,
+                        (current - 1 + commandRows.length) % commandRows.length,
                     );
                   }
                   if (

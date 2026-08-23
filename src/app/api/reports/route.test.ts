@@ -29,6 +29,7 @@ vi.mock("@/lib/auth/authorize", () => ({
   requirePermission: vi.fn(async () => ({
     email: "member@example.com",
     role: "member",
+    firmId: "a0000000-0000-4000-8000-000000000001",
   })),
 }));
 
@@ -43,7 +44,8 @@ vi.mock("@/lib/reports/run-on-demand", () => ({
 }));
 
 vi.mock("@/lib/scheduling/chicago-schedule", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/scheduling/chicago-schedule")>();
+  const actual =
+    await importOriginal<typeof import("@/lib/scheduling/chicago-schedule")>();
   return {
     ...actual,
     onDemandBriefsAllowed: () => flags.sessionOpen,
@@ -58,7 +60,10 @@ vi.mock("@/lib/reports/live-reports", () => ({
   getLiveReportPdf: liveReports.pdf,
 }));
 
-import { GET as getReports, POST as createReport } from "@/app/api/reports/route";
+import {
+  GET as getReports,
+  POST as createReport,
+} from "@/app/api/reports/route";
 import { GET as getReport } from "@/app/api/reports/[id]/route";
 
 describe("POST /api/reports", () => {

@@ -2,6 +2,12 @@ import { createHash } from "node:crypto";
 import type { SessionUser } from "@/lib/auth/session";
 import type { Env } from "@/lib/env";
 import { getEnv } from "@/lib/env";
+import {
+  newsDigestRequestIdentity,
+  normalizeNewsDigestRequest,
+  type NewsDigestRequest,
+} from "@/lib/intelligence/news-digest-request";
+import { parseTimeWindow } from "@/lib/intelligence/search-parse";
 import { searchIntelligence } from "@/lib/intelligence/service";
 import { inferUsEquitySession } from "@/lib/market-data/us-session";
 import { evidenceHash } from "./evidence";
@@ -104,7 +110,8 @@ export async function getSessionBrief(
   options: GenerateOptions & { ingest?: boolean } = {},
 ): Promise<DeskIntelEnvelope<SessionBrief>> {
   const env = options.env ?? getEnv();
-  const pack = options.pack ?? (await loadDeskPack(user, { ingest: options.ingest }, env));
+  const pack =
+    options.pack ?? (await loadDeskPack(user, { ingest: options.ingest }, env));
   return cachedOrGenerate({
     user,
     kind: "session_brief",
@@ -145,15 +152,16 @@ export async function getMoveNarratives(
   options: GenerateOptions = {},
 ): Promise<DeskIntelEnvelope<MoveNarrative>[]> {
   const env = options.env ?? getEnv();
-  const unique = [...new Set(tickers.map((ticker) => ticker.toUpperCase()))].slice(
-    0,
-    8,
-  );
+  const unique = [
+    ...new Set(tickers.map((ticker) => ticker.toUpperCase())),
+  ].slice(0, 8);
   const pack =
     options.pack ??
     (await loadDeskPack(user, { priorityTickers: unique }, env));
   return Promise.all(
-    unique.map((ticker) => getMoveNarrative(user, ticker, { ...options, pack })),
+    unique.map((ticker) =>
+      getMoveNarrative(user, ticker, { ...options, pack }),
+    ),
   );
 }
 
@@ -163,8 +171,7 @@ export async function getBookRisk(
 ): Promise<DeskIntelEnvelope<BookRisk>> {
   const env = options.env ?? getEnv();
   const pack =
-    options.pack ??
-    (await loadDeskPack(user, { includePositions: true }, env));
+    options.pack ?? (await loadDeskPack(user, { includePositions: true }, env));
   return cachedOrGenerate({
     user,
     kind: "book_risk",
@@ -179,24 +186,60 @@ export async function getBookRisk(
 
 export async function getNewsDigest(
   user: SessionUser,
-  query = "",
+  request: NewsDigestRequest,
   options: GenerateOptions = {},
 ): Promise<DeskIntelEnvelope<NewsDigest>> {
   const env = options.env ?? getEnv();
   const session = inferUsEquitySession();
-  const subject = query.trim() ? query.trim().slice(0, 80) : "digest";
-  const search = query.trim()
-    ? await searchIntelligence(env, query, { query, limit: 24 }, {
-        quotes: undefined,
-        session,
-        ingest: false,
-      })
-    : null;
-  const pack = await loadDeskPack(
-    user,
-    { events: search?.events },
+  const filters = normalizeNewsDigestRequest(request);
+  const range = filters.window ? parseTimeWindow(filters.window) : null;
+  const subject = (
+    filters.query ||
+    filters.tickers.join(",") ||
+    filters.themes.join(",") ||
+    filters.eventTypes.join(",") ||
+    (filters.materialOnly ? "material" : filters.window || "digest")
+  ).slice(0, 80);
+  const search = await searchIntelligence(
     env,
+    filters.query,
+    {
+      query: filters.query,
+      tickers: filters.tickers.length ? filters.tickers : undefined,
+      eventTypes: filters.eventTypes.length ? filters.eventTypes : undefined,
+      themes: filters.themes.length ? filters.themes : undefined,
+      materialOnly: filters.materialOnly,
+      since: range?.start,
+      until: range?.end,
+      limit: 24,
+    },
+    {
+      quotes: undefined,
+      session,
+      ingest: false,
+    },
   );
+  const rawPack = await loadDeskPack(user, { events: search.events }, env);
+  const relevantTickers = new Set([
+    ...filters.tickers,
+    ...rawPack.events.flatMap((event) => event.tickers),
+  ]);
+  const moves = rawPack.moves.filter((move) =>
+    relevantTickers.has(move.ticker),
+  );
+  const pack = {
+    ...rawPack,
+    moves,
+    attributionByTicker: Object.fromEntries(
+      Object.entries(rawPack.attributionByTicker).filter(([ticker]) =>
+        relevantTickers.has(ticker),
+      ),
+    ),
+    identity: {
+      evidence: rawPack.identity,
+      digestRequest: newsDigestRequestIdentity(filters),
+    },
+  };
   return cachedOrGenerate({
     user,
     kind: "news_digest",

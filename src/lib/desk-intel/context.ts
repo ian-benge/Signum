@@ -3,7 +3,10 @@ import type { Env } from "@/lib/env";
 import { getEnv } from "@/lib/env";
 import { attributeMoves } from "@/lib/intelligence/attribution";
 import { peerMapFrom } from "@/lib/intelligence/coverage-graph";
-import { focusAttributionWindow, hydrateFocusEvidence } from "@/lib/intelligence/focus";
+import {
+  focusAttributionWindow,
+  hydrateFocusEvidence,
+} from "@/lib/intelligence/focus";
 import {
   coverageFromCollections,
   getIntelligenceBundle,
@@ -15,7 +18,10 @@ import { inferUsEquitySession } from "@/lib/market-data/us-session";
 import { loadOpenPositionTickers } from "@/lib/positions/store";
 import { buildPositionsSnapshot } from "@/lib/positions/service";
 import type { NormalizedCalendarEvent } from "@/lib/providers/types";
-import { listStoredSectors, listStoredWatchlists } from "@/lib/watchlists/store";
+import {
+  listStoredSectors,
+  listStoredWatchlists,
+} from "@/lib/watchlists/store";
 import { buildEvidencePack } from "./evidence";
 import type { EvidencePack, EvidencePosition } from "./types";
 
@@ -62,7 +68,9 @@ export async function loadDeskPack(
   const coverageTickers = coverage.map((row) => row.ticker);
   const session = inferUsEquitySession();
   const priorityTickers = [
-    ...new Set((options.priorityTickers ?? []).map((ticker) => ticker.toUpperCase())),
+    ...new Set(
+      (options.priorityTickers ?? []).map((ticker) => ticker.toUpperCase()),
+    ),
   ];
   let quotes = options.quotes?.length
     ? options.quotes
@@ -78,7 +86,9 @@ export async function loadDeskPack(
       force: options.force === true,
     }),
     loadOpenPositionTickers(user.firmId).catch(() => [] as string[]),
-    loadDashboardCatalystCalendar(env).catch(() => [] as NormalizedCalendarEvent[]),
+    loadDashboardCatalystCalendar(env).catch(
+      () => [] as NormalizedCalendarEvent[],
+    ),
   ]);
   let positions: EvidencePosition[] = [];
   let ownerLocked = false;
@@ -143,7 +153,10 @@ export async function loadDeskPack(
       new Date(),
       peerMapFrom(links),
       new Map(
-        links.map((row) => [row.ticker, [...row.themeNames, ...row.sectorNames]]),
+        links.map((row) => [
+          row.ticker,
+          [...row.themeNames, ...row.sectorNames],
+        ]),
       ),
       {
         window: focusAttributionWindow({
@@ -158,7 +171,9 @@ export async function loadDeskPack(
       events: hydrated.events,
       moves: [
         ...focusMoves,
-        ...packBundle.moves.filter((move) => !priorityTickers.includes(move.ticker)),
+        ...packBundle.moves.filter(
+          (move) => !priorityTickers.includes(move.ticker),
+        ),
       ],
     };
   }
@@ -175,18 +190,24 @@ export async function loadDeskPack(
   });
 }
 
-export async function loadCronDeskPack(env: Env = getEnv()): Promise<EvidencePack> {
+export async function loadCronDeskPack(
+  env: Env = getEnv(),
+): Promise<EvidencePack> {
   const session = inferUsEquitySession();
   const quotes = quotesFromMarketCache();
   const [bundle, inBookTickers, calendar] = await Promise.all([
     getIntelligenceBundle(env, {
-      force: true,
       quotes,
       session,
-      ingest: true,
+      // The five-minute tick owns provider ingest and persistence. The desk
+      // compiler consumes that durable snapshot so its quarter-hour cadence
+      // cannot duplicate paid news requests in a separate function instance.
+      ingest: false,
     }),
     loadOpenPositionTickers(env.FIRM_ID).catch(() => [] as string[]),
-    loadDashboardCatalystCalendar(env).catch(() => [] as NormalizedCalendarEvent[]),
+    loadDashboardCatalystCalendar(env).catch(
+      () => [] as NormalizedCalendarEvent[],
+    ),
   ]);
   return buildEvidencePack({
     bundle,

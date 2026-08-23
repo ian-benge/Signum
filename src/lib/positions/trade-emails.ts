@@ -126,22 +126,48 @@ export async function loadOwnerTradeEmailsById(
   }
 }
 
-export async function setViewerTradeEmails(
+export function canSetAccountTradeEmails(
+  ownerId: string,
+  viewerId: string,
+  teamIds: Iterable<string>,
+): boolean {
+  if (!ownerId || ownerId === UNASSIGNED_OWNER_ID) return false;
+  if (ownerId === viewerId) return true;
+  for (const id of teamIds) {
+    if (id === ownerId) return true;
+  }
+  return false;
+}
+
+export async function setOwnerTradeEmails(
   user: SessionUser,
+  ownerId: string,
   enabled: boolean,
 ): Promise<boolean> {
+  if (!ownerId || ownerId === UNASSIGNED_OWNER_ID) {
+    throw new PositionBookError(
+      "Unassigned books do not have trade email settings.",
+      400,
+    );
+  }
   if (usesFixtures(user)) {
-    setDemoOwnerTradeEmails(user.id, enabled);
+    setDemoOwnerTradeEmails(ownerId, enabled);
     return enabled;
   }
   if (canCreateAdminClient()) {
     const { data, error } = await createAdminClient()
       .from("profiles")
       .update({ position_trade_emails: enabled })
-      .eq("id", user.id)
+      .eq("id", ownerId)
       .select("position_trade_emails")
       .maybeSingle();
     return persistedFlag(data, error);
+  }
+  if (ownerId !== user.id) {
+    throw new PositionBookError(
+      "Updating another account's trade emails requires a connected service role.",
+      503,
+    );
   }
   if (!canCreateServerClient()) {
     throw new PositionBookError(
@@ -157,4 +183,11 @@ export async function setViewerTradeEmails(
     .select("position_trade_emails")
     .maybeSingle();
   return persistedFlag(data, error);
+}
+
+export async function setViewerTradeEmails(
+  user: SessionUser,
+  enabled: boolean,
+): Promise<boolean> {
+  return setOwnerTradeEmails(user, user.id, enabled);
 }

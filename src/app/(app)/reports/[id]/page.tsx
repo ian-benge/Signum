@@ -2,20 +2,30 @@ import { notFound } from "next/navigation";
 import { ReportReader } from "@/components/reports/ReportReader";
 import { formatEdition } from "@/components/reports/report-format";
 import { StatePanel } from "@/components/ui/StatePanel";
+import { requirePermission } from "@/lib/auth/authorize";
 import { isDemoAuthEnabled } from "@/lib/auth/demo";
-import { getFixtureReport } from "@/lib/fixtures/reports";
-import { getLiveReport, isLiveReportsAvailable } from "@/lib/reports/live-reports";
+import { getFixtureReport, listFixtureReports } from "@/lib/fixtures/reports";
+import {
+  getLiveReport,
+  isLiveReportsAvailable,
+  listLiveReports,
+} from "@/lib/reports/live-reports";
+import { resolveFirmId } from "@/lib/reports/run-on-demand";
+
+export const dynamic = "force-dynamic";
 
 export async function generateMetadata({
   params,
 }: {
   params: Promise<{ id: string }>;
 }) {
+  const user = await requirePermission("viewReports");
   const { id } = await params;
+  const firmId = resolveFirmId(user.firmId);
   const report = isDemoAuthEnabled()
     ? getFixtureReport(id)
     : isLiveReportsAvailable()
-      ? await getLiveReport(id)
+      ? await getLiveReport(id, firmId)
       : null;
   return {
     title: report
@@ -29,11 +39,15 @@ export default async function ReportDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
+  const user = await requirePermission("viewReports");
   const { id } = await params;
   if (isDemoAuthEnabled()) {
     const report = getFixtureReport(id);
     if (!report) notFound();
-    return <ReportReader report={report} />;
+    const sameDayEditions = listFixtureReports().filter(
+      (row) => row.tradingDate === report.tradingDate && row.id !== report.id,
+    );
+    return <ReportReader report={report} sameDayEditions={sameDayEditions} />;
   }
   if (!isLiveReportsAvailable()) {
     return (
@@ -44,8 +58,18 @@ export default async function ReportDetailPage({
       />
     );
   }
-  const report = await getLiveReport(id);
+  const firmId = resolveFirmId(user.firmId);
+  const report = await getLiveReport(id, firmId);
   if (!report) notFound();
+  const sameDayEditions = (
+    await listLiveReports(
+      {
+        from: report.tradingDate,
+        to: report.tradingDate,
+      },
+      firmId,
+    ).catch(() => [])
+  ).filter((row) => row.id !== report.id);
 
-  return <ReportReader report={report} />;
+  return <ReportReader report={report} sameDayEditions={sameDayEditions} />;
 }

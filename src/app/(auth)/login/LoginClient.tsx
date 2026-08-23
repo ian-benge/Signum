@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { AccessFrame } from "@/components/ui/AccessFrame";
+import { sanitizeAuthenticatedDestination } from "@/lib/navigation/auth-destination";
 import { canCreateBrowserClient, createClient } from "@/lib/supabase/client";
 
 type Message = {
@@ -12,43 +13,6 @@ type Message = {
 };
 
 type PendingAction = "password" | "admin" | "member" | null;
-
-const ALLOWED_DESTINATIONS = [
-  "/dashboard",
-  "/news",
-  "/archive",
-  "/reports",
-  "/watchlists",
-  "/positions",
-  "/proposals",
-  "/admin",
-  "/settings",
-] as const;
-
-function sanitizeNextPath(value: string | null): string {
-  if (
-    !value ||
-    !value.startsWith("/") ||
-    value.startsWith("//") ||
-    value.includes("\\")
-  ) {
-    return "/dashboard";
-  }
-
-  try {
-    const base = "https://ib-market-data.invalid";
-    const parsed = new URL(value, base);
-    const allowed = ALLOWED_DESTINATIONS.some(
-      (path) =>
-        parsed.pathname === path || parsed.pathname.startsWith(`${path}/`),
-    );
-
-    if (parsed.origin !== base || !allowed) return "/dashboard";
-    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
-  } catch {
-    return "/dashboard";
-  }
-}
 
 const inputClassName =
   "mt-1.5 h-11 w-full rounded-[4px] border border-[var(--border)] bg-[var(--background)] px-3 text-sm text-[var(--fg)] placeholder:text-[var(--muted)] focus:border-[var(--accent)]";
@@ -60,7 +24,7 @@ export default function LoginClient({
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const nextPath = sanitizeNextPath(searchParams.get("next"));
+  const nextPath = sanitizeAuthenticatedDestination(searchParams.get("next"));
   const invited = searchParams.has("invited");
   const passwordAvailable = canCreateBrowserClient();
   const [email, setEmail] = useState("");

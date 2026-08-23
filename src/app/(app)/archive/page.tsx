@@ -5,6 +5,7 @@ import {
 import { ArchiveResults } from "@/components/reports/ArchiveResults";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { StatePanel } from "@/components/ui/StatePanel";
+import { requirePermission } from "@/lib/auth/authorize";
 import { isDemoAuthEnabled } from "@/lib/auth/demo";
 import { listFixtureReports } from "@/lib/fixtures/reports";
 import { normalizeReportEdition } from "@/lib/reports/editions";
@@ -12,10 +13,12 @@ import {
   isLiveReportsAvailable,
   listLiveReports,
 } from "@/lib/reports/live-reports";
+import { resolveFirmId } from "@/lib/reports/run-on-demand";
 
 export const metadata = {
   title: "Research Archive",
 };
+export const dynamic = "force-dynamic";
 
 type RawArchiveSearchParams = {
   q?: string | string[];
@@ -33,6 +36,7 @@ export default async function ArchivePage({
 }: {
   searchParams: Promise<RawArchiveSearchParams>;
 }) {
+  const user = await requirePermission("viewReports");
   const raw = await searchParams;
   const filters: ArchiveFilterValues = {
     q: firstValue(raw.q),
@@ -61,7 +65,7 @@ export default async function ArchivePage({
 
   const reports = demoMode
     ? listFixtureReports(filters)
-    : await listLiveReports(filters);
+    : await listLiveReports(filters, resolveFirmId(user.firmId));
   const hasFilters = Boolean(
     filters.q?.trim() || filters.edition || filters.from || filters.to,
   );

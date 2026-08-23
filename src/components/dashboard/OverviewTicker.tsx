@@ -44,7 +44,9 @@ function PrintChip({
 }) {
   const chip = (
     <>
-      <span className="font-semibold tracking-wide text-[var(--ib-text-primary)]">{item.label}</span>
+      <span className="font-semibold tracking-wide text-[var(--ib-text-primary)]">
+        {item.label}
+      </span>
       <span className={cn("tabular-nums", marketToneClass(item.changePercent))}>
         {formatSignedPercent(item.changePercent)}
       </span>
@@ -120,7 +122,9 @@ function Track({
               ) : null}
               <PrintChip
                 item={item}
-                selected={Boolean(item.ticker && selectedSymbol === item.ticker)}
+                selected={Boolean(
+                  item.ticker && selectedSymbol === item.ticker,
+                )}
                 clone={clone}
                 onSelectSymbol={onSelectSymbol}
                 onSelectTheme={onSelectTheme}
@@ -156,13 +160,17 @@ function TickerRow({
         )}
       >
         {reducedMotion ? (
-          <div className="flex w-max min-w-full items-center">{renderTrack()}</div>
+          <div className="flex w-max min-w-full items-center">
+            {renderTrack()}
+          </div>
         ) : (
           <div
             className="ib-ticker-track"
             style={{ ["--ib-ticker-duration" as string]: `${duration}s` }}
           >
-            <div className="flex min-w-[50vw] items-center">{renderTrack()}</div>
+            <div className="flex min-w-[50vw] items-center">
+              {renderTrack()}
+            </div>
             <div aria-hidden="true" className="flex min-w-[50vw] items-center">
               {renderTrack(true)}
             </div>
@@ -204,7 +212,7 @@ export function OverviewTicker({
 
   return (
     <div
-      className="pointer-events-none fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-30 overflow-hidden lg:bottom-0"
+      className="pointer-events-none fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-30 overflow-hidden lg:bottom-0 lg:left-[216px]"
       data-testid="overview-ticker"
     >
       <div

@@ -6,11 +6,14 @@ import {
 } from "@/lib/api/http";
 import { requirePermission } from "@/lib/auth/authorize";
 import { PositionBookError } from "@/lib/positions/books";
-import { canEditPositionBook, UNASSIGNED_OWNER_ID } from "@/lib/positions/owners";
+import { UNASSIGNED_OWNER_ID } from "@/lib/positions/owners";
 import { PositionTradeEmailsSchema } from "@/lib/positions/schemas";
 import { buildPositionsSnapshot } from "@/lib/positions/service";
-import { resolvePersistenceMode } from "@/lib/positions/store";
-import { setViewerTradeEmails } from "@/lib/positions/trade-emails";
+import { listPositionOwners, resolvePersistenceMode } from "@/lib/positions/store";
+import {
+  canSetAccountTradeEmails,
+  setOwnerTradeEmails,
+} from "@/lib/positions/trade-emails";
 
 export async function PATCH(request: Request) {
   try {
@@ -33,20 +36,25 @@ export async function PATCH(request: Request) {
     }
 
     const ownerId = parsed.data.ownerId ?? user.id;
-    if (ownerId === UNASSIGNED_OWNER_ID || ownerId !== user.id) {
-      return jsonError(
-        "You can only change trade emails for your own account.",
-        403,
-      );
+    if (ownerId === UNASSIGNED_OWNER_ID) {
+      return jsonError("Unassigned books do not have trade email settings.", 400);
     }
-    if (!canEditPositionBook(user, ownerId)) {
-      return jsonError(
-        "You can only change trade emails for your own account.",
-        403,
-      );
+    const team = await listPositionOwners(user);
+    if (
+      !canSetAccountTradeEmails(
+        ownerId,
+        user.id,
+        team.map((member) => member.id),
+      )
+    ) {
+      return jsonError("That account is not on this desk.", 404);
     }
 
-    const tradeEmails = await setViewerTradeEmails(user, parsed.data.enabled);
+    const tradeEmails = await setOwnerTradeEmails(
+      user,
+      ownerId,
+      parsed.data.enabled,
+    );
     const snapshot = await buildPositionsSnapshot({
       user,
       includeClosed: true,

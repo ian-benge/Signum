@@ -23,12 +23,14 @@ function chicagoLocal(date: string, hour: number, minute: number): Date {
 }
 
 describe("vercel cron contract", () => {
-  it("keeps tick and worker on Hobby-safe daily UTC schedules", () => {
+  it("keeps report work and desk intelligence on their production cadences", () => {
     const crons = loadVercelCrons();
-    const byPath = Object.fromEntries(crons.map((row) => [row.path, row.schedule]));
-    expect(byPath["/api/cron/tick"]).toBe("0 14 * * *");
-    expect(byPath["/api/cron/worker"]).toBe("5 14 * * *");
-    expect(byPath["/api/cron/intel"]).toBeUndefined();
+    const byPath = Object.fromEntries(
+      crons.map((row) => [row.path, row.schedule]),
+    );
+    expect(byPath["/api/cron/tick"]).toBe("*/5 * * * *");
+    expect(byPath["/api/cron/worker"]).toBe("2-59/5 * * * *");
+    expect(byPath["/api/cron/intel"]).toBe("1-59/15 * * * *");
     expect(byPath["/api/cron/brokerage"]).toBeUndefined();
   });
 
@@ -45,7 +47,11 @@ describe("vercel cron contract", () => {
     ] as const;
 
     for (const sample of samples) {
-      const justAfter = chicagoLocal(sample.date, sample.hour, sample.minute + 2);
+      const justAfter = chicagoLocal(
+        sample.date,
+        sample.hour,
+        sample.minute + 2,
+      );
       const due = getDueEditions(justAfter, 15);
       expect(due.map((row) => row.edition)).toContain(sample.edition);
     }

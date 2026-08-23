@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { UNASSIGNED_OWNER_ID } from "./owners";
 import {
+  canSetAccountTradeEmails,
   demoOwnerTradeEmails,
   isMissingTradeEmailsColumn,
   resetDemoTradeEmails,
   setDemoOwnerTradeEmails,
+  setOwnerTradeEmails,
   setViewerTradeEmails,
 } from "./trade-emails";
 import type { SessionUser } from "@/lib/auth/session";
@@ -49,6 +52,27 @@ describe("trade email preference", () => {
     expect(demoOwnerTradeEmails("demo-member")).toBe(false);
     expect(demoOwnerTradeEmails("demo-admin")).toBe(true);
     setDemoOwnerTradeEmails("demo-member", true);
+    expect(demoOwnerTradeEmails("demo-member")).toBe(true);
+  });
+
+  it("lets a teammate mute trade emails on another desk account", async () => {
+    expect(
+      canSetAccountTradeEmails("demo-admin", "demo-member", [
+        "demo-member",
+        "demo-admin",
+      ]),
+    ).toBe(true);
+    expect(
+      canSetAccountTradeEmails(UNASSIGNED_OWNER_ID, "demo-member", [
+        "demo-member",
+      ]),
+    ).toBe(false);
+    expect(
+      canSetAccountTradeEmails("stranger", "demo-member", ["demo-member"]),
+    ).toBe(false);
+
+    await setOwnerTradeEmails(demoUser, "demo-admin", false);
+    expect(demoOwnerTradeEmails("demo-admin")).toBe(false);
     expect(demoOwnerTradeEmails("demo-member")).toBe(true);
   });
 });

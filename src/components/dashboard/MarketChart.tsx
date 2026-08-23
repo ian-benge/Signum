@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, BarChart3, RefreshCw } from "lucide-react";
+import { AlertTriangle, BarChart3, ChevronDown, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MarketChartCanvas } from "@/components/dashboard/chart/MarketChartCanvas";
 import { MarketChartToolbar } from "@/components/dashboard/chart/MarketChartToolbar";
@@ -38,6 +38,7 @@ import { cn } from "@/lib/utils/cn";
 import { isExtendedHoursSession } from "@/lib/market-data/us-session";
 
 type ChartState =
+  | "idle"
   | "mock"
   | "loading"
   | "realtime"
@@ -58,6 +59,7 @@ type BarsResponse = {
 };
 
 function statusKind(state: ChartState): StatusKind {
+  if (state === "idle") return "neutral";
   if (state === "mock") return "mock";
   if (state === "loading") return "running";
   if (state === "realtime") return "realtime";
@@ -68,6 +70,7 @@ function statusKind(state: ChartState): StatusKind {
 
 function statusLabel(state: ChartState) {
   const labels: Record<ChartState, string> = {
+    idle: "On demand",
     mock: "Mock history",
     loading: "Loading history",
     realtime: "Real-time",
@@ -96,6 +99,7 @@ export function MarketChart({
   mode,
   initialState,
   marketSession,
+  defaultOpen = true,
 }: {
   initialSeries: Record<string, NormalizedBar[]>;
   initialSymbol: string;
@@ -106,6 +110,7 @@ export function MarketChart({
   mode: "mock" | "provider" | "unavailable";
   initialState?: ChartState;
   marketSession?: string | null;
+  defaultOpen?: boolean;
 }) {
   const [internalSymbol, setInternalSymbol] = useState(initialSymbol);
   const symbol = controlledSymbol ?? internalSymbol;
@@ -133,24 +138,38 @@ export function MarketChart({
   const [compareSymbol, setCompareSymbol] = useState<string | null>(null);
   const [symbolQuery, setSymbolQuery] = useState(initialSymbol);
   const [state, setState] = useState<ChartState>(
-    () => initialState ?? (mode === "mock" ? "mock" : "loading"),
+    () =>
+      initialState ??
+      (mode === "unavailable"
+        ? "unavailable"
+        : mode === "mock"
+          ? defaultOpen
+            ? "mock"
+            : "idle"
+          : defaultOpen
+            ? "loading"
+            : "idle"),
   );
   const [message, setMessage] = useState<string | null>(null);
   const [historyLabel, setHistoryLabel] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [fitNonce, setFitNonce] = useState(0);
-  const [panelOpen, setPanelOpen] = useState(true);
+  const [panelOpen, setPanelOpen] = useState(defaultOpen);
 
   const loadedKeys = useRef(
     new Set(Object.keys(hydrateInitialSeries(initialSeries))),
   );
   const retriedThinKeys = useRef(new Set<string>());
   const seriesRef = useRef(series);
-  seriesRef.current = series;
   const fitFn = useRef<(() => void) | null>(null);
   const chartMounted = useRef(false);
   const prevSymbolRef = useRef(symbol);
   const spec = CHART_RANGES[range];
+  const displayedState = mode === "unavailable" ? "unavailable" : state;
+
+  useEffect(() => {
+    seriesRef.current = series;
+  }, [series]);
 
   useEffect(() => {
     if (userToggledExtended.current) return;
@@ -166,10 +185,24 @@ export function MarketChart({
     }
     if (prevSymbolRef.current === symbol) return;
     prevSymbolRef.current = symbol;
+    setActiveIndex(null);
+    setMessage(null);
     setSymbolQuery(symbol);
     setPanelOpen(true);
     setFitNonce((value) => value + 1);
-  }, [symbol]);
+    const nextKey = seriesKey(symbol, interval);
+    setState(
+      mode === "unavailable"
+        ? "unavailable"
+        : loadedKeys.current.has(nextKey)
+          ? mode === "mock"
+            ? "mock"
+            : "delayed"
+          : mode === "mock"
+            ? "mock"
+            : "loading",
+    );
+  }, [interval, mode, symbol]);
 
   const loadBars = useCallback(
     async (
@@ -189,7 +222,9 @@ export function MarketChart({
       );
       const payload = (await response.json()) as BarsResponse;
       if (!response.ok) {
-        const error = new Error(payload.error ?? "Price history could not be loaded.");
+        const error = new Error(
+          payload.error ?? "Price history could not be loaded.",
+        );
         (error as Error & { status?: number }).status = response.status;
         throw error;
       }
@@ -207,6 +242,7 @@ export function MarketChart({
 
   useEffect(() => {
     const key = seriesKey(symbol, interval);
+    if (mode === "unavailable" || !panelOpen) return;
     const existing = seriesRef.current[key];
     const thinIntraday =
       interval !== "1d" &&
@@ -222,7 +258,6 @@ export function MarketChart({
       }
     }
     const controller = new AbortController();
-    setState((current) => (mode === "mock" ? current : "loading"));
     void loadBars(symbol, interval, range, controller.signal)
       .then((payload) => {
         if (!payload) return;
@@ -234,7 +269,8 @@ export function MarketChart({
         else setState("delayed");
       })
       .catch((error: unknown) => {
-        if (error instanceof DOMException && error.name === "AbortError") return;
+        if (error instanceof DOMException && error.name === "AbortError")
+          return;
         const status = (error as { status?: number }).status;
         if (status === 403) setState("entitlement");
         else if (status === 429) setState("rate-limited");
@@ -246,7 +282,7 @@ export function MarketChart({
         );
       });
     return () => controller.abort();
-  }, [interval, loadBars, mode, range, symbol]);
+  }, [interval, loadBars, mode, panelOpen, range, symbol]);
 
   useEffect(() => {
     if (!compareSymbol || compareSymbol === symbol) return;
@@ -284,16 +320,6 @@ export function MarketChart({
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [interval, loadBars, mode, panelOpen, range, symbol]);
-
-  useEffect(() => {
-    setActiveIndex(null);
-    setMessage(null);
-    setSymbolQuery(symbol);
-    const nextKey = seriesKey(symbol, interval);
-    if (!loadedKeys.current.has(nextKey) && mode !== "mock") {
-      setState("loading");
-    }
-  }, [interval, mode, symbol]);
 
   const availableSymbols = useMemo(() => {
     const known = symbolsFromSeries(series);
@@ -345,13 +371,17 @@ export function MarketChart({
     setPriceLines([]);
     const nextKey = seriesKey(ticker, interval);
     setState(
-      loadedKeys.current.has(nextKey)
-        ? mode === "mock"
-          ? "mock"
-          : "delayed"
-        : mode === "mock"
-          ? "mock"
-          : "loading",
+      mode === "unavailable"
+        ? "unavailable"
+        : loadedKeys.current.has(nextKey)
+          ? mode === "mock"
+            ? "mock"
+            : "delayed"
+          : mode === "mock"
+            ? "mock"
+            : panelOpen
+              ? "loading"
+              : "idle",
     );
     if (onSymbolChange) onSymbolChange(ticker);
     else {
@@ -367,32 +397,65 @@ export function MarketChart({
     setActiveIndex(null);
     setPriceLines([]);
     const nextKey = seriesKey(symbol, CHART_RANGES[next].interval);
-    if (!loadedKeys.current.has(nextKey) && mode !== "mock") setState("loading");
+    if (mode === "unavailable") setState("unavailable");
+    else if (!loadedKeys.current.has(nextKey) && mode !== "mock") {
+      setState(panelOpen ? "loading" : "idle");
+    }
   }
 
   function selectInterval(next: ChartInterval) {
     setInterval(next);
     setActiveIndex(null);
     const nextKey = seriesKey(symbol, next);
-    if (!loadedKeys.current.has(nextKey) && mode !== "mock") setState("loading");
+    if (mode === "unavailable") setState("unavailable");
+    else if (!loadedKeys.current.has(nextKey) && mode !== "mock") {
+      setState(panelOpen ? "loading" : "idle");
+    }
+  }
+
+  function togglePanel() {
+    const nextOpen = !panelOpen;
+    const nextKey = seriesKey(symbol, interval);
+    setPanelOpen(nextOpen);
+    setActiveIndex(null);
+    setMessage(null);
+    setState(
+      mode === "unavailable"
+        ? "unavailable"
+        : loadedKeys.current.has(nextKey)
+          ? mode === "mock"
+            ? "mock"
+            : state
+          : mode === "mock"
+            ? nextOpen
+              ? "mock"
+              : "idle"
+            : nextOpen
+              ? "loading"
+              : "idle",
+    );
   }
 
   return (
     <section
       id="primary-market-chart-panel"
-      className="min-w-0 rounded-[6px] border border-[var(--ib-border-subtle)] bg-[var(--ib-surface-1)]"
+      aria-labelledby="primary-market-chart-title"
+      className="min-w-0 scroll-mt-[11.5rem] rounded-[6px] border border-[var(--ib-border-subtle)] bg-[var(--ib-surface-1)]"
     >
       <div>
         <div className="flex items-start gap-2 px-3 py-2 sm:px-4">
           <div className="flex min-w-0 flex-1 flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--ib-text-muted)]">
+                <h2
+                  id="primary-market-chart-title"
+                  className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--ib-text-muted)]"
+                >
                   Primary market chart
                 </h2>
                 <StatusIndicator
-                  kind={statusKind(state)}
-                  label={statusLabel(state)}
+                  kind={statusKind(displayedState)}
+                  label={statusLabel(displayedState)}
                 />
               </div>
               <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -421,10 +484,30 @@ export function MarketChart({
               <p>{intervalLabel(interval)} · America/Chicago</p>
               <p>As of {formatMarketDateTime(asOf, { seconds: true })}</p>
             </div>
+            <button
+              type="button"
+              aria-expanded={panelOpen}
+              aria-controls="primary-market-chart-body"
+              onClick={togglePanel}
+              className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-[4px] border border-[var(--ib-border-control)] bg-[var(--ib-surface-2)] px-2.5 text-[12px] font-medium text-[var(--ib-text-secondary)] hover:bg-[var(--ib-surface-hover)] hover:text-[var(--ib-text-primary)] max-sm:min-h-11"
+            >
+              {panelOpen ? "Collapse chart" : "Open chart"}
+              <ChevronDown
+                aria-hidden="true"
+                className={cn(
+                  "size-3.5 transition-transform",
+                  panelOpen && "rotate-180",
+                )}
+              />
+            </button>
           </div>
         </div>
 
-        <div className="border-t border-[var(--ib-border-subtle)]">
+        <div
+          id="primary-market-chart-body"
+          hidden={!panelOpen}
+          className="border-t border-[var(--ib-border-subtle)]"
+        >
           <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 sm:px-4">
             <div
               role="tablist"
@@ -500,7 +583,9 @@ export function MarketChart({
               setFitNonce((value) => value + 1);
             }}
             onFullscreen={() => {
-              const node = document.getElementById("primary-market-chart-panel");
+              const node = document.getElementById(
+                "primary-market-chart-panel",
+              );
               if (!node) return;
               if (document.fullscreenElement) void document.exitFullscreen();
               else void node.requestFullscreen();
@@ -590,19 +675,19 @@ export function MarketChart({
             ) : null}
 
             {panelOpen &&
-            (state === "loading" ||
-              state === "empty" ||
-              state === "unavailable" ||
-              state === "rate-limited" ||
-              state === "entitlement") ? (
+            (displayedState === "loading" ||
+              displayedState === "empty" ||
+              displayedState === "unavailable" ||
+              displayedState === "rate-limited" ||
+              displayedState === "entitlement") ? (
               <div className="absolute inset-0 grid place-items-center bg-[color-mix(in_oklab,var(--ib-surface-inset)_88%,transparent)] p-5 text-center">
                 <div className="max-w-sm">
-                  {state === "loading" ? (
+                  {displayedState === "loading" ? (
                     <RefreshCw
                       aria-hidden="true"
                       className="mx-auto size-5 animate-spin text-[var(--state-info)]"
                     />
-                  ) : state === "empty" ? (
+                  ) : displayedState === "empty" ? (
                     <BarChart3
                       aria-hidden="true"
                       className="mx-auto size-5 text-[var(--ib-text-muted)]"
@@ -614,13 +699,15 @@ export function MarketChart({
                     />
                   )}
                   <p className="mt-2 text-[13px] font-medium text-[var(--ib-text-primary)]">
-                    {statusLabel(state)}
+                    {statusLabel(displayedState)}
                   </p>
                   <p className="mt-1 text-xs leading-5 text-[var(--ib-text-secondary)]">
                     {message ??
-                      (state === "empty"
+                      (displayedState === "empty"
                         ? "No bars are available for this symbol in the selected range. The current quote is not plotted as history."
-                        : "Historical chart data is being requested through the configured provider path.")}
+                        : displayedState === "unavailable"
+                          ? "Historical chart data is unavailable. No fallback values are plotted."
+                          : "Historical chart data is being requested through the configured provider path.")}
                   </p>
                 </div>
               </div>
@@ -628,8 +715,8 @@ export function MarketChart({
           </div>
 
           <p className="border-t border-[var(--ib-border-subtle)] px-3 py-1.5 font-mono text-[10px] text-[var(--ib-text-muted)] sm:px-4">
-            Scroll to zoom · drag to pan · drag the scale to resize · Shift+scroll
-            for time · click with the line tool to pin a price
+            Scroll to zoom · drag to pan · drag the scale to resize ·
+            Shift+scroll for time · click with the line tool to pin a price
           </p>
 
           <details className="border-t border-[var(--ib-border-subtle)] bg-[var(--ib-surface-1)]">
@@ -683,6 +770,17 @@ export function MarketChart({
             </div>
           </details>
         </div>
+        {!panelOpen ? (
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-[var(--ib-border-subtle)] px-3 py-2 sm:px-4">
+            <p className="text-[11px] leading-4 text-[var(--ib-text-secondary)]">
+              Open the workstation for price history, indicators, comparison,
+              volume, and an accessible OHLCV table.
+            </p>
+            <p className="font-mono text-[9px] uppercase tracking-[0.08em] text-[var(--ib-text-muted)]">
+              Current quotes are never substituted for history
+            </p>
+          </div>
+        ) : null}
       </div>
     </section>
   );

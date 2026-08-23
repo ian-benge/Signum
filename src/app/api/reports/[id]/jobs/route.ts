@@ -6,14 +6,18 @@ import {
 } from "@/lib/api/http";
 import { requirePermission } from "@/lib/auth/authorize";
 import { getFixtureReport } from "@/lib/fixtures/reports";
-import { getLiveReportJob, isLiveReportsAvailable } from "@/lib/reports/live-reports";
+import {
+  getLiveReportJob,
+  isLiveReportsAvailable,
+} from "@/lib/reports/live-reports";
+import { resolveFirmId } from "@/lib/reports/run-on-demand";
 
 export async function GET(
   _request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    await requirePermission("viewReports");
+    const user = await requirePermission("viewReports");
     const { id } = await context.params;
     if (fixturesEnabled()) {
       const report = getFixtureReport(id);
@@ -33,7 +37,7 @@ export async function GET(
         503,
       );
     }
-    const job = await getLiveReportJob(id);
+    const job = await getLiveReportJob(id, resolveFirmId(user.firmId));
     if (!job) return jsonError("Report not found", 404);
     return jsonOk(job);
   } catch (error) {

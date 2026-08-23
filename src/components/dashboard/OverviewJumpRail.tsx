@@ -3,6 +3,7 @@
 import { cn } from "@/lib/utils/cn";
 
 const JUMPS = [
+  { href: "#primary-market-chart-panel", label: "Chart" },
   { href: "#market-pulse", label: "Pulse" },
   { href: "#book-impact", label: "Book" },
   { href: "#name-in-focus", label: "Focus" },

@@ -33,7 +33,8 @@ import {
 } from "@/lib/utils/format";
 
 const MarketChart = dynamic(
-  () => import("@/components/dashboard/MarketChart").then((mod) => mod.MarketChart),
+  () =>
+    import("@/components/dashboard/MarketChart").then((mod) => mod.MarketChart),
   {
     ssr: false,
     loading: () => <Skeleton className="h-[280px] w-full" />,
@@ -81,7 +82,10 @@ export function ScannerFocus({
   const name = feature?.name ?? row?.name;
   const whyHref = `/news?q=${encodeURIComponent(`why is ${ticker} moving today`)}`;
   const halt = haltMark(feature?.haltStatus ?? row?.haltStatus);
-  const haltReason = usefulHaltReason(feature?.haltReason ?? row?.haltReason, ticker);
+  const haltReason = usefulHaltReason(
+    feature?.haltReason ?? row?.haltReason,
+    ticker,
+  );
   const spread = row?.spreadFraction ?? feature?.spreadFraction;
   const related = (explanation?.relatedTickers ?? []).filter(
     (symbol) => symbol.toUpperCase() !== ticker.toUpperCase(),
@@ -99,10 +103,18 @@ export function ScannerFocus({
           </p>
         </div>
         <div className="flex flex-wrap justify-end gap-1">
-          <Button size="sm" variant={pinned ? "secondary" : "ghost"} onClick={onPin}>
+          <Button
+            size="sm"
+            variant={pinned ? "secondary" : "ghost"}
+            onClick={onPin}
+          >
             {pinned ? "Pinned" : "Pin"}
           </Button>
-          <Button size="sm" variant={muted ? "secondary" : "ghost"} onClick={onMute}>
+          <Button
+            size="sm"
+            variant={muted ? "secondary" : "ghost"}
+            onClick={onMute}
+          >
             {muted ? "Muted" : "Mute"}
           </Button>
         </div>
@@ -118,8 +130,14 @@ export function ScannerFocus({
           </p>
         </div>
         <div className="flex flex-wrap gap-1.5">
-          <Badge tone={catalystTone(feature?.catalystKind ?? row?.catalystKind ?? "unexplained")}>
-            {catalystLabel(feature?.catalystKind ?? row?.catalystKind ?? "unexplained")}
+          <Badge
+            tone={catalystTone(
+              feature?.catalystKind ?? row?.catalystKind ?? "unexplained",
+            )}
+          >
+            {catalystLabel(
+              feature?.catalystKind ?? row?.catalystKind ?? "unexplained",
+            )}
           </Badge>
           <Badge tone="neutral">{formatRelativeVolume(rvol)} RVOL</Badge>
           {(feature?.newsFreshness ?? row?.newsFreshness) &&
@@ -136,18 +154,29 @@ export function ScannerFocus({
             </Badge>
           ) : null}
           {wideSpread(spread) ? (
-            <Badge tone="warn">Spread {((spread ?? 0) * 100).toFixed(1)}%</Badge>
+            <Badge tone="warn">
+              Spread {((spread ?? 0) * 100).toFixed(1)}%
+            </Badge>
           ) : null}
-          {feature?.formerRunner ? <Badge tone="warn">Former runner</Badge> : null}
-          {feature?.offeringRisk ? <Badge tone="warn">Offering risk</Badge> : null}
-          {feature?.inPosition || row?.inPosition ? <Badge tone="brand">Book</Badge> : null}
-          {feature?.inWatchlist || row?.inWatchlist ? <Badge tone="info">Watchlist</Badge> : null}
+          {feature?.formerRunner ? (
+            <Badge tone="warn">Former runner</Badge>
+          ) : null}
+          {feature?.offeringRisk ? (
+            <Badge tone="warn">Offering risk</Badge>
+          ) : null}
+          {feature?.inPosition || row?.inPosition ? (
+            <Badge tone="brand">Book</Badge>
+          ) : null}
+          {feature?.inWatchlist || row?.inWatchlist ? (
+            <Badge tone="info">Watchlist</Badge>
+          ) : null}
         </div>
 
         <p className="font-mono text-[11px] text-[var(--ib-text-muted)]">
           Float {formatFloatShares(row?.floatShares ?? feature?.floatShares)}
           {" · "}
-          $Vol {formatCompactCurrency(row?.dollarVolume ?? feature?.dollarVolume)}
+          $Vol{" "}
+          {formatCompactCurrency(row?.dollarVolume ?? feature?.dollarVolume)}
           {" · "}
           Spread{" "}
           {(row?.spreadFraction ?? feature?.spreadFraction) != null
@@ -160,25 +189,36 @@ export function ScannerFocus({
         {explanation ? (
           <div className="space-y-2 text-[12px] leading-5 text-[var(--ib-text-secondary)]">
             {haltReason ? (
-              <p className="font-mono text-[11px] text-[var(--state-warning)]">{haltReason}</p>
+              <p className="font-mono text-[11px] text-[var(--state-warning)]">
+                {haltReason}
+              </p>
             ) : null}
-            <p className="text-[13px] text-[var(--ib-text-primary)]">{explanation.headline}</p>
+            <p className="text-[13px] text-[var(--ib-text-primary)]">
+              {explanation.headline}
+            </p>
             <p>{explanation.detail}</p>
             <p>
-              <span className="font-medium text-[var(--ib-text-primary)]">Why now. </span>
+              <span className="font-medium text-[var(--ib-text-primary)]">
+                Why now.{" "}
+              </span>
               {explanation.whyNow}
             </p>
             <p>
-              <span className="font-medium text-[var(--ib-text-primary)]">Confirmation. </span>
+              <span className="font-medium text-[var(--ib-text-primary)]">
+                Confirmation.{" "}
+              </span>
               {explanation.confirmation}
             </p>
             <p>
-              <span className="font-medium text-[var(--ib-text-primary)]">Invalidation. </span>
+              <span className="font-medium text-[var(--ib-text-primary)]">
+                Invalidation.{" "}
+              </span>
               {explanation.invalidation}
             </p>
             {explanation.unresolved ? (
               <p className="text-[var(--state-warning)]">
-                Unresolved — competing explanations listed, no invented catalyst.
+                Unresolved — competing explanations listed, no invented
+                catalyst.
               </p>
             ) : null}
             {explanation.competing.length ? (
@@ -234,7 +274,11 @@ export function ScannerFocus({
 
         {row ? (
           <div className="grid grid-cols-2 gap-3">
-            <ScoreList title="Opportunity" score={row.opportunity} tone="opportunity" />
+            <ScoreList
+              title="Opportunity"
+              score={row.opportunity}
+              tone="opportunity"
+            />
             <ScoreList title="Risk" score={row.risk} tone="risk" />
           </div>
         ) : null}
@@ -244,44 +288,50 @@ export function ScannerFocus({
             Position facts
           </summary>
           <dl className="grid grid-cols-2 gap-x-3 gap-y-1 border-t border-[var(--ib-border-subtle)] px-3 py-2 font-mono text-[11px] text-[var(--ib-text-secondary)]">
-          <dt>Float</dt>
-          <dd>{formatFloatShares(row?.floatShares ?? feature?.floatShares)}</dd>
-          <dt>Float rotation</dt>
-          <dd>
-            {row?.floatRotation != null
-              ? `${row.floatRotation.toFixed(2)}×`
-              : feature?.floatRotation != null
-                ? `${feature.floatRotation.toFixed(2)}×`
+            <dt>Float</dt>
+            <dd>
+              {formatFloatShares(row?.floatShares ?? feature?.floatShares)}
+            </dd>
+            <dt>Float rotation</dt>
+            <dd>
+              {row?.floatRotation != null
+                ? `${row.floatRotation.toFixed(2)}×`
+                : feature?.floatRotation != null
+                  ? `${feature.floatRotation.toFixed(2)}×`
+                  : "—"}
+            </dd>
+            <dt>Dollar volume</dt>
+            <dd>
+              {formatCompactCurrency(
+                row?.dollarVolume ?? feature?.dollarVolume,
+              )}
+            </dd>
+            <dt>Volume</dt>
+            <dd>{formatVolume(row?.volume ?? feature?.volume)}</dd>
+            <dt>VWAP</dt>
+            <dd>{formatPrice(row?.vwap ?? feature?.vwap)}</dd>
+            <dt>ATR</dt>
+            <dd>{formatPrice(row?.atr ?? feature?.atr)}</dd>
+            <dt>Spread</dt>
+            <dd>
+              {(row?.spreadFraction ?? feature?.spreadFraction) != null
+                ? `${((row?.spreadFraction ?? feature?.spreadFraction)! * 100).toFixed(2)}%`
                 : "—"}
-          </dd>
-          <dt>Dollar volume</dt>
-          <dd>{formatCompactCurrency(row?.dollarVolume ?? feature?.dollarVolume)}</dd>
-          <dt>Volume</dt>
-          <dd>{formatVolume(row?.volume ?? feature?.volume)}</dd>
-          <dt>VWAP</dt>
-          <dd>{formatPrice(row?.vwap ?? feature?.vwap)}</dd>
-          <dt>ATR</dt>
-          <dd>{formatPrice(row?.atr ?? feature?.atr)}</dd>
-          <dt>Spread</dt>
-          <dd>
-            {(row?.spreadFraction ?? feature?.spreadFraction) != null
-              ? `${((row?.spreadFraction ?? feature?.spreadFraction)! * 100).toFixed(2)}%`
-              : "—"}
-          </dd>
-          <dt>Short interest</dt>
-          <dd>
-            {(row?.shortInterestPct ?? feature?.shortInterestPct) != null
-              ? `${(row?.shortInterestPct ?? feature?.shortInterestPct)!.toFixed(1)}%`
-              : "—"}
-          </dd>
-          <dt>52-week high</dt>
-          <dd>{formatPrice(row?.week52High ?? feature?.week52High)}</dd>
-          <dt>Halt</dt>
-          <dd title={haltReason ?? undefined}>
-            {halt ?? row?.haltStatus ?? feature?.haltStatus ?? "unknown"}
-            {haltReason ? ` · ${haltReason}` : ""}
-          </dd>
-        </dl>
+            </dd>
+            <dt>Short interest</dt>
+            <dd>
+              {(row?.shortInterestPct ?? feature?.shortInterestPct) != null
+                ? `${(row?.shortInterestPct ?? feature?.shortInterestPct)!.toFixed(1)}%`
+                : "—"}
+            </dd>
+            <dt>52-week high</dt>
+            <dd>{formatPrice(row?.week52High ?? feature?.week52High)}</dd>
+            <dt>Halt</dt>
+            <dd title={haltReason ?? undefined}>
+              {halt ?? row?.haltStatus ?? feature?.haltStatus ?? "unknown"}
+              {haltReason ? ` · ${haltReason}` : ""}
+            </dd>
+          </dl>
         </details>
 
         {feature?.themes.length || feature?.watchlistNames.length ? (
@@ -292,7 +342,10 @@ export function ScannerFocus({
               </Badge>
             ))}
             {feature.themes.map((theme) => (
-              <Link key={theme} href={`/news?theme=${encodeURIComponent(theme)}`}>
+              <Link
+                key={theme}
+                href={`/news?theme=${encodeURIComponent(theme)}`}
+              >
                 <Badge tone="neutral">{theme}</Badge>
               </Link>
             ))}
@@ -304,7 +357,9 @@ export function ScannerFocus({
             {!feature.dataQuality.float
               ? "Float unavailable — float-gated scanners fail closed. "
               : null}
-            {!feature.dataQuality.news ? "No qualifying headline in the news window. " : null}
+            {!feature.dataQuality.news
+              ? "No qualifying headline in the news window. "
+              : null}
             {!feature.dataQuality.bars
               ? "Intraday bars unavailable — velocity and HOD acceleration are incomplete. "
               : null}
@@ -315,7 +370,10 @@ export function ScannerFocus({
         ) : null}
 
         <div className="flex flex-wrap gap-1.5">
-          <Link href={whyHref} className={buttonStyles({ variant: "ghost", size: "sm" })}>
+          <Link
+            href={whyHref}
+            className={buttonStyles({ variant: "ghost", size: "sm" })}
+          >
             Material News
           </Link>
           <Link
@@ -331,7 +389,10 @@ export function ScannerFocus({
             Coverage
           </Link>
           {row?.inPosition || feature?.inPosition ? (
-            <Link href="/positions" className={buttonStyles({ variant: "ghost", size: "sm" })}>
+            <Link
+              href={`/positions?ticker=${encodeURIComponent(ticker)}`}
+              className={buttonStyles({ variant: "ghost", size: "sm" })}
+            >
               Positions
             </Link>
           ) : null}
@@ -342,24 +403,28 @@ export function ScannerFocus({
             Add to watchlist
           </summary>
           <div className="space-y-2 border-t border-[var(--ib-border-subtle)] px-3 py-2">
-          <div className="flex items-center justify-end">
-            <Button size="sm" variant="ghost" onClick={onLoadWatchlists}>
-              {watchlists.length ? "Refresh lists" : "Load lists"}
-            </Button>
-          </div>
-          {watchlists.length ? (
-            <div className="flex flex-wrap gap-1.5">
-              {watchlists.map((list) => (
-                <Button key={list.id} size="sm" onClick={() => onAdd(list.id)}>
-                  {list.name}
-                </Button>
-              ))}
+            <div className="flex items-center justify-end">
+              <Button size="sm" variant="ghost" onClick={onLoadWatchlists}>
+                {watchlists.length ? "Refresh lists" : "Load lists"}
+              </Button>
             </div>
-          ) : (
-            <p className="text-[11px] text-[var(--ib-text-muted)]">
-              Load shared lists to drop this name into coverage.
-            </p>
-          )}
+            {watchlists.length ? (
+              <div className="flex flex-wrap gap-1.5">
+                {watchlists.map((list) => (
+                  <Button
+                    key={list.id}
+                    size="sm"
+                    onClick={() => onAdd(list.id)}
+                  >
+                    {list.name}
+                  </Button>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[11px] text-[var(--ib-text-muted)]">
+                Load shared lists to drop this name into coverage.
+              </p>
+            )}
           </div>
         </details>
 
@@ -405,7 +470,9 @@ function ScoreList({
         {title}{" "}
         <span
           className={
-            tone === "opportunity" ? "text-[var(--market-positive)]" : "text-[var(--state-warning)]"
+            tone === "opportunity"
+              ? "text-[var(--market-positive)]"
+              : "text-[var(--state-warning)]"
           }
         >
           {score.total.toFixed(0)}
@@ -413,12 +480,19 @@ function ScoreList({
       </p>
       <ul className="space-y-1">
         {score.factors.slice(0, 4).map((factor) => (
-          <li key={factor.id} className="flex items-start justify-between gap-2 text-[11px]">
+          <li
+            key={factor.id}
+            className="flex items-start justify-between gap-2 text-[11px]"
+          >
             <span className="text-[var(--ib-text-secondary)]">
               {factor.label}
-              <span className="ml-1 text-[var(--ib-text-muted)]">{factor.note}</span>
+              <span className="ml-1 text-[var(--ib-text-muted)]">
+                {factor.note}
+              </span>
             </span>
-            <span className="shrink-0 font-mono">{factor.contribution.toFixed(1)}</span>
+            <span className="shrink-0 font-mono">
+              {factor.contribution.toFixed(1)}
+            </span>
           </li>
         ))}
       </ul>

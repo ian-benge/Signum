@@ -13,7 +13,11 @@ import { ChipToggle } from "@/components/ui/ChipToggle";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Panel } from "@/components/ui/Panel";
 import { StatePanel } from "@/components/ui/StatePanel";
-import { EVENT_TYPES, EVENT_TYPE_LABELS, type EventType } from "@/lib/intelligence/types";
+import {
+  EVENT_TYPES,
+  EVENT_TYPE_LABELS,
+  type EventType,
+} from "@/lib/intelligence/types";
 import type {
   IntelligenceEvent,
   MoveExplanation,
@@ -22,7 +26,14 @@ import type {
   SourceStatus,
 } from "@/lib/intelligence/types";
 import { THEMES } from "@/lib/intelligence/themes";
-import { parseTickerList, queryIsTickerOnly } from "@/lib/intelligence/ticker-suggest";
+import {
+  newsDigestRequestToSearchParams,
+  normalizeNewsDigestRequest,
+} from "@/lib/intelligence/news-digest-request";
+import {
+  parseTickerList,
+  queryIsTickerOnly,
+} from "@/lib/intelligence/ticker-suggest";
 
 const RECENT_KEY = "ib-news-recent-searches";
 
@@ -44,7 +55,12 @@ const TYPE_CHIPS: EventType[] = [
   "cyber",
 ];
 
-type SavedSearch = { id: string; name: string; query: string; filters: Record<string, unknown> };
+type SavedSearch = {
+  id: string;
+  name: string;
+  query: string;
+  filters: Record<string, unknown>;
+};
 
 type NewsPayload = {
   query: string;
@@ -61,7 +77,9 @@ type NewsPayload = {
 
 function asEventType(value?: string): EventType | "" {
   if (!value) return "";
-  return (EVENT_TYPES as readonly string[]).includes(value) ? (value as EventType) : "";
+  return (EVENT_TYPES as readonly string[]).includes(value)
+    ? (value as EventType)
+    : "";
 }
 
 function readRecent(): string[] {
@@ -69,7 +87,9 @@ function readRecent(): string[] {
     const raw = localStorage.getItem(RECENT_KEY);
     const parsed = raw ? (JSON.parse(raw) as unknown) : [];
     return Array.isArray(parsed)
-      ? parsed.filter((row): row is string => typeof row === "string").slice(0, 8)
+      ? parsed
+          .filter((row): row is string => typeof row === "string")
+          .slice(0, 8)
       : [];
   } catch {
     return [];
@@ -77,7 +97,10 @@ function readRecent(): string[] {
 }
 
 function writeRecent(query: string) {
-  const next = [query, ...readRecent().filter((row) => row !== query)].slice(0, 8);
+  const next = [query, ...readRecent().filter((row) => row !== query)].slice(
+    0,
+    8,
+  );
   localStorage.setItem(RECENT_KEY, JSON.stringify(next));
 }
 
@@ -99,13 +122,14 @@ function buildParams(input: {
   window: string;
   ask?: string;
 }) {
-  const params = new URLSearchParams();
-  if (input.query.trim()) params.set("q", input.query.trim());
-  if (input.tickers.length) params.set("ticker", input.tickers.join(","));
-  if (input.eventType) params.set("type", input.eventType);
-  if (input.theme) params.set("theme", input.theme);
-  if (input.materialOnly) params.set("material", "1");
-  if (input.window) params.set("window", input.window);
+  const params = newsDigestRequestToSearchParams({
+    query: input.query,
+    tickers: input.tickers,
+    eventTypes: input.eventType ? [input.eventType] : [],
+    themes: input.theme ? [input.theme] : [],
+    materialOnly: input.materialOnly,
+    window: input.window,
+  });
   if (input.ask?.trim()) params.set("ask", input.ask.trim());
   return params;
 }
@@ -130,8 +154,12 @@ export function NewsWorkspace({
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState(initialQuery);
-  const [tickers, setTickers] = useState<string[]>(() => parseTickerParam(initialTicker));
-  const [eventType, setEventType] = useState<EventType | "">(asEventType(initialEventType));
+  const [tickers, setTickers] = useState<string[]>(() =>
+    parseTickerParam(initialTicker),
+  );
+  const [eventType, setEventType] = useState<EventType | "">(
+    asEventType(initialEventType),
+  );
   const [theme, setTheme] = useState(initialTheme);
   const [materialOnly, setMaterialOnly] = useState(initialMaterial);
   const [windowFilter, setWindowFilter] = useState(initialWindow);
@@ -147,8 +175,10 @@ export function NewsWorkspace({
   const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
-    setRecent(readRecent());
-    requestAnimationFrame(() => inputRef.current?.focus());
+    const frame = requestAnimationFrame(() => {
+      setRecent(readRecent());
+      inputRef.current?.focus();
+    });
     void fetch("/api/news/saved", { cache: "no-store" })
       .then(async (response) => {
         if (!response.ok) return;
@@ -162,6 +192,7 @@ export function NewsWorkspace({
       .catch(() => {
         setCanSave(false);
       });
+    return () => cancelAnimationFrame(frame);
   }, []);
 
   useEffect(() => {
@@ -207,15 +238,28 @@ export function NewsWorkspace({
       }
     }
 
-    const timer = window.setTimeout(() => {
-      router.replace(nextPath, { scroll: false });
-      void load();
-    }, query ? 180 : 0);
+    const timer = window.setTimeout(
+      () => {
+        router.replace(nextPath, { scroll: false });
+        void load();
+      },
+      query ? 180 : 0,
+    );
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [eventType, initialAsk, materialOnly, query, reloadNonce, router, theme, tickers, windowFilter]);
+  }, [
+    eventType,
+    initialAsk,
+    materialOnly,
+    query,
+    reloadNonce,
+    router,
+    theme,
+    tickers,
+    windowFilter,
+  ]);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -239,7 +283,10 @@ export function NewsWorkspace({
   }, [payload?.events.length]);
 
   const coverage = useMemo(
-    () => new Set((payload?.coverageTickers ?? []).map((symbol) => symbol.toUpperCase())),
+    () =>
+      new Set(
+        (payload?.coverageTickers ?? []).map((symbol) => symbol.toUpperCase()),
+      ),
     [payload?.coverageTickers],
   );
   const focusTicker =
@@ -257,11 +304,25 @@ export function NewsWorkspace({
   const hasFilters = Boolean(
     tickers.length || eventType || theme || materialOnly || windowFilter,
   );
+  const digestRequest = useMemo(
+    () =>
+      normalizeNewsDigestRequest({
+        query,
+        tickers,
+        eventTypes: eventType ? [eventType] : [],
+        themes: theme ? [theme] : [],
+        materialOnly,
+        window: windowFilter,
+      }),
+    [eventType, materialOnly, query, theme, tickers, windowFilter],
+  );
 
   function addTicker(symbol: string) {
     const next = symbol.trim().toUpperCase();
     if (!next) return;
-    setTickers((current) => (current.includes(next) ? current : [...current, next]));
+    setTickers((current) =>
+      current.includes(next) ? current : [...current, next],
+    );
   }
 
   function removeTicker(symbol: string) {
@@ -277,7 +338,12 @@ export function NewsWorkspace({
   }
 
   async function saveCurrent() {
-    const name = (query.trim() || tickers.join(" ") || theme || "Untitled search").slice(0, 80);
+    const name = (
+      query.trim() ||
+      tickers.join(" ") ||
+      theme ||
+      "Untitled search"
+    ).slice(0, 80);
     if (!query.trim() && !tickers.length && !theme && !eventType) return;
     setSaveError(null);
     try {
@@ -296,14 +362,19 @@ export function NewsWorkspace({
           },
         }),
       });
-      const body = (await response.json()) as { search?: SavedSearch; error?: string };
+      const body = (await response.json()) as {
+        search?: SavedSearch;
+        error?: string;
+      };
       if (!response.ok || !body.search) {
         setSaveError(body.error ?? "Could not save this search.");
         return;
       }
       setSaved((current) => [
         body.search!,
-        ...current.filter((row) => row.id !== body.search!.id && row.name !== body.search!.name),
+        ...current.filter(
+          (row) => row.id !== body.search!.id && row.name !== body.search!.name,
+        ),
       ]);
     } catch {
       setSaveError("Could not save this search.");
@@ -312,9 +383,12 @@ export function NewsWorkspace({
 
   async function removeSaved(id: string) {
     try {
-      const response = await fetch(`/api/news/saved?id=${encodeURIComponent(id)}`, {
-        method: "DELETE",
-      });
+      const response = await fetch(
+        `/api/news/saved?id=${encodeURIComponent(id)}`,
+        {
+          method: "DELETE",
+        },
+      );
       if (!response.ok) return;
       setSaved((current) => current.filter((row) => row.id !== id));
     } catch {
@@ -325,8 +399,14 @@ export function NewsWorkspace({
   function applySaved(row: SavedSearch) {
     setQuery(row.query);
     const filters = row.filters ?? {};
-    setTickers(typeof filters.ticker === "string" ? parseTickerParam(filters.ticker) : []);
-    setEventType(asEventType(typeof filters.type === "string" ? filters.type : ""));
+    setTickers(
+      typeof filters.ticker === "string"
+        ? parseTickerParam(filters.ticker)
+        : [],
+    );
+    setEventType(
+      asEventType(typeof filters.type === "string" ? filters.type : ""),
+    );
     setTheme(typeof filters.theme === "string" ? filters.theme : "");
     setMaterialOnly(filters.material === true || filters.material === "1");
     setWindowFilter(typeof filters.window === "string" ? filters.window : "");
@@ -369,7 +449,7 @@ export function NewsWorkspace({
               setTickers((current) => [...new Set([...current, ...next])]);
               setQuery("");
             }}
-            placeholder='Question or keywords — “why is IREN down today”, “AI power contracts this week”'
+            placeholder="Question or keywords — “why is IREN down today”, “AI power contracts this week”"
             className="field-control h-11 min-w-0 flex-1 text-sm"
           />
           {canSave ? (
@@ -385,7 +465,9 @@ export function NewsWorkspace({
           ) : null}
         </div>
         {saveError ? (
-          <p className="text-[12px] text-[var(--market-negative)]">{saveError}</p>
+          <p className="text-[12px] text-[var(--market-negative)]">
+            {saveError}
+          </p>
         ) : null}
         {loading && tickers.length ? (
           <p
@@ -419,7 +501,8 @@ export function NewsWorkspace({
             ) : null}
             {windowFilter ? (
               <span className="rounded-[3px] border border-[var(--ib-border-subtle)] px-2 py-1 text-[11px] text-[var(--ib-text-secondary)]">
-                {TIME_WINDOWS.find((row) => row.id === windowFilter)?.label ?? windowFilter}
+                {TIME_WINDOWS.find((row) => row.id === windowFilter)?.label ??
+                  windowFilter}
               </span>
             ) : null}
             {theme ? (
@@ -473,7 +556,10 @@ export function NewsWorkspace({
                 {EVENT_TYPE_LABELS[type]}
               </ChipToggle>
             ))}
-            <ChipToggle pressed={materialOnly} onClick={() => setMaterialOnly((value) => !value)}>
+            <ChipToggle
+              pressed={materialOnly}
+              onClick={() => setMaterialOnly((value) => !value)}
+            >
               Material
             </ChipToggle>
           </div>
@@ -481,7 +567,10 @@ export function NewsWorkspace({
             <span className="w-12 shrink-0 font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--ib-text-muted)]">
               Theme
             </span>
-            <ChipToggle pressed={showThemes} onClick={() => setShowThemes((value) => !value)}>
+            <ChipToggle
+              pressed={showThemes}
+              onClick={() => setShowThemes((value) => !value)}
+            >
               {showThemes ? "Hide" : "Show themes"}
             </ChipToggle>
             {theme && !showThemes ? (
@@ -517,7 +606,9 @@ export function NewsWorkspace({
                 className="rounded-[3px] border border-[var(--ib-border-subtle)] px-2 py-1 text-[11px] text-[var(--ib-text-secondary)] hover:text-[var(--ib-text-primary)]"
                 onClick={() => {
                   if (queryIsTickerOnly(item)) {
-                    setTickers((current) => [...new Set([...current, ...parseTickerList(item)])]);
+                    setTickers((current) => [
+                      ...new Set([...current, ...parseTickerList(item)]),
+                    ]);
                     return;
                   }
                   setQuery(item);
@@ -562,15 +653,16 @@ export function NewsWorkspace({
           <DeskAsk initialQuestion={initialAsk} compact />
         </div>
         <p className="font-mono text-[10px] text-[var(--ib-text-muted)]">
-          Enter a ticker to pin it · j / k inspect clusters · Ctrl+K command palette
+          Enter a ticker to pin it · j / k inspect clusters · Ctrl+K command
+          palette
         </p>
       </Panel>
 
       {payload?.stale ? (
         <Panel variant="critical" title="Stale coverage">
           <p className="text-[12px] text-[var(--ib-text-secondary)]">
-            Headline intelligence is serving a prior snapshot because a live source refresh failed.
-            Treat timestamps and attribution as delayed.
+            Headline intelligence is serving a prior snapshot because a live
+            source refresh failed. Treat timestamps and attribution as delayed.
           </p>
         </Panel>
       ) : null}
@@ -601,12 +693,15 @@ export function NewsWorkspace({
             {why.changePercent != null ? (
               <p className="font-mono text-[11px] text-[var(--ib-text-muted)]">
                 {why.direction} {why.changePercent.toFixed(2)}%
-                {why.relativeVolume != null ? ` · RVOL ${why.relativeVolume.toFixed(2)}×` : ""}
+                {why.relativeVolume != null
+                  ? ` · RVOL ${why.relativeVolume.toFixed(2)}×`
+                  : ""}
                 {why.session ? ` · ${why.session}` : ""}
               </p>
             ) : (
               <p className="text-[11px] text-[var(--ib-text-muted)]">
-                No live quote was available for this ticker in the current cache.
+                No live quote was available for this ticker in the current
+                cache.
               </p>
             )}
             {why.relatedTickers.length ? (
@@ -615,13 +710,20 @@ export function NewsWorkspace({
               </p>
             ) : null}
             {why.coverageGap ? (
-              <p className="text-[12px] text-[var(--ib-text-muted)]">{why.coverageGap}</p>
+              <p className="text-[12px] text-[var(--ib-text-muted)]">
+                {why.coverageGap}
+              </p>
             ) : null}
           </div>
         </Panel>
       ) : null}
 
-      {!error ? <NewsDigestPanel query={payload?.query ?? initialQuery} /> : null}
+      {!error ? (
+        <NewsDigestPanel
+          key={newsDigestRequestToSearchParams(digestRequest).toString()}
+          filters={digestRequest}
+        />
+      ) : null}
 
       {error ? (
         <StatePanel
@@ -629,7 +731,11 @@ export function NewsWorkspace({
           title="Headline search unavailable"
           description={error}
           actions={
-            <Button size="sm" variant="secondary" onClick={() => setReloadNonce((value) => value + 1)}>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setReloadNonce((value) => value + 1)}
+            >
               Retry search
             </Button>
           }
@@ -689,12 +795,17 @@ export function NewsWorkspace({
             {(payload?.sources ?? []).length ? (
               <ul className="divide-y divide-[var(--ib-border-subtle)]">
                 {(payload?.sources ?? []).map((source) => (
-                  <li key={source.id} className="flex items-start justify-between gap-2 px-3 py-2">
+                  <li
+                    key={source.id}
+                    className="flex items-start justify-between gap-2 px-3 py-2"
+                  >
                     <div>
                       <p className="text-[12px] font-medium text-[var(--ib-text-primary)]">
                         {source.label}
                       </p>
-                      <p className="text-[11px] text-[var(--ib-text-muted)]">{source.note}</p>
+                      <p className="text-[11px] text-[var(--ib-text-muted)]">
+                        {source.note}
+                      </p>
                     </div>
                     <Badge
                       tone={
@@ -716,10 +827,11 @@ export function NewsWorkspace({
               </p>
             )}
             <p className="border-t border-[var(--ib-border-subtle)] px-3 py-2 text-[10px] leading-4 text-[var(--ib-text-muted)]">
-              Search chips use America/Chicago for Today and 4:00 a.m. / 4:00 p.m. ET for
-              premarket / after-hours. Why-moving during regular hours uses that same Chicago
-              day; premarket, overnight, and weekend/closed Why start at the last completed
-              4:00 p.m. ET regular close. Percentages shown with headlines are the current
+              Search chips use America/Chicago for Today and 4:00 a.m. / 4:00
+              p.m. ET for premarket / after-hours. Why-moving during regular
+              hours uses that same Chicago day; premarket, overnight, and
+              weekend/closed Why start at the last completed 4:00 p.m. ET
+              regular close. Percentages shown with headlines are the current
               quote, not the print at headline time.
             </p>
           </Panel>
@@ -747,7 +859,8 @@ export function NewsWorkspace({
               </Button>
             </div>
             <p className="mt-2 text-[11px] text-[var(--ib-text-muted)]">
-              Deep links keep ticker, chart, and coverage context. Stale or empty sources stay labeled.
+              Deep links keep ticker, chart, and coverage context. Stale or
+              empty sources stay labeled.
             </p>
           </Panel>
         </div>
