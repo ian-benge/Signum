@@ -22,7 +22,7 @@ export function resetDemoTradeEmails(): void {
 }
 
 export function demoOwnerTradeEmails(ownerId: string): boolean {
-  return demoFlags.get(ownerId) !== false;
+  return demoFlags.get(ownerId) === true;
 }
 
 export function setDemoOwnerTradeEmails(ownerId: string, enabled: boolean): void {
@@ -30,7 +30,7 @@ export function setDemoOwnerTradeEmails(ownerId: string, enabled: boolean): void
 }
 
 function asEnabled(value: unknown): boolean {
-  return value !== false;
+  return value === true;
 }
 
 type FlagError = { code?: string; message?: string } | null;
@@ -46,17 +46,17 @@ export function isMissingTradeEmailsColumn(error: FlagError): boolean {
   );
 }
 
-function failOpen(ownerId: string, error: FlagError): true {
-  console.error("[positions] trade-emails lookup failed; sending desk email", {
+function failClosed(ownerId: string, error: FlagError): false {
+  console.error("[positions] trade-emails lookup failed; not sending desk email", {
     ownerId,
     code: error?.code ?? "no-row",
     message: error?.message ?? "profile not found",
   });
-  return true;
+  return false;
 }
 
 function readFlag(ownerId: string, data: FlagRow, error: FlagError): boolean {
-  if (error || !data) return failOpen(ownerId, error);
+  if (error || !data) return failClosed(ownerId, error);
   return asEnabled(data.position_trade_emails);
 }
 
@@ -80,7 +80,7 @@ export async function ownerTradeEmailsEnabled(
   user: SessionUser,
   ownerId: string,
 ): Promise<boolean> {
-  if (!ownerId || ownerId === UNASSIGNED_OWNER_ID) return true;
+  if (!ownerId || ownerId === UNASSIGNED_OWNER_ID) return false;
   if (usesFixtures(user)) {
     return demoOwnerTradeEmails(ownerId);
   }
@@ -93,7 +93,7 @@ export async function ownerTradeEmailsEnabled(
         .maybeSingle();
       return readFlag(ownerId, data, error);
     }
-    if (!canCreateServerClient() || !user.firmId) return true;
+    if (!canCreateServerClient() || !user.firmId) return false;
     const supabase = await createClient();
     const { data, error } = await supabase
       .from("profiles")
@@ -102,17 +102,17 @@ export async function ownerTradeEmailsEnabled(
       .maybeSingle();
     return readFlag(ownerId, data, error);
   } catch (error) {
-    console.error("[positions] trade-emails lookup threw; sending desk email", error);
-    return true;
+    console.error("[positions] trade-emails lookup threw; not sending desk email", error);
+    return false;
   }
 }
 
 export async function loadOwnerTradeEmailsById(
   ownerId: string | null | undefined,
 ): Promise<boolean> {
-  if (!ownerId || ownerId === UNASSIGNED_OWNER_ID) return true;
+  if (!ownerId || ownerId === UNASSIGNED_OWNER_ID) return false;
   if (demoFlags.has(ownerId)) return demoOwnerTradeEmails(ownerId);
-  if (!canCreateAdminClient()) return true;
+  if (!canCreateAdminClient()) return false;
   try {
     const { data, error } = await createAdminClient()
       .from("profiles")
@@ -121,8 +121,8 @@ export async function loadOwnerTradeEmailsById(
       .maybeSingle();
     return readFlag(ownerId, data, error);
   } catch (error) {
-    console.error("[positions] trade-emails lookup threw; sending desk email", error);
-    return true;
+    console.error("[positions] trade-emails lookup threw; not sending desk email", error);
+    return false;
   }
 }
 

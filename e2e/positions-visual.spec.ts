@@ -13,7 +13,7 @@ test.describe("positions visual", () => {
     await expect(page.getByRole("tab", { name: /^Main/ })).toBeVisible();
     await expect(
       page.getByRole("button", {
-        name: "Turn off email notifications for trades in this account",
+        name: "Turn on email notifications for trades in this account",
       }),
     ).toBeVisible();
     await expect(page.getByRole("tab", { name: /^IRA/ })).toBeVisible();
@@ -77,7 +77,7 @@ test.describe("positions visual", () => {
     await page.getByRole("tab", { name: /Demo Admin/ }).click();
     await expect(
       page.getByRole("button", {
-        name: "Turn off email notifications for trades in this account",
+        name: "Turn on email notifications for trades in this account",
       }),
     ).toBeVisible();
     await expect(

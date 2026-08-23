@@ -438,7 +438,7 @@ export function PositionsWorkspace({
   }
 
   async function handleTradeEmails(enabled: boolean) {
-    const previous = snapshot.tradeEmails !== false;
+    const previous = snapshot.tradeEmails === true;
     setSavingTradeEmails(true);
     setFeedback(null);
     setSnapshot((current) => ({ ...current, tradeEmails: enabled }));
@@ -1211,7 +1211,7 @@ export function PositionsWorkspace({
                 <PositionsValuePrivacyToggle />
                 {snapshot.ownerId !== UNASSIGNED_OWNER_ID ? (
                   <TradeEmailsToggle
-                    enabled={snapshot.tradeEmails !== false}
+                    enabled={snapshot.tradeEmails === true}
                     busy={savingTradeEmails}
                     onToggle={(next) => {
                       void handleTradeEmails(next);

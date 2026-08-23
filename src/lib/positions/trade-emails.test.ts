@@ -25,8 +25,9 @@ const demoUser: SessionUser = {
 };
 
 describe("trade email preference", () => {
-  it("defaults to sending desk email", () => {
-    expect(demoOwnerTradeEmails("demo-member")).toBe(true);
+  it("defaults to not sending desk email", () => {
+    expect(demoOwnerTradeEmails("demo-member")).toBe(false);
+    expect(demoOwnerTradeEmails("demo-admin")).toBe(false);
   });
 
   it("detects a missing preference column so the toggle can fail closed", () => {
@@ -47,12 +48,14 @@ describe("trade email preference", () => {
     );
   });
 
-  it("persists a demo mute on the member account", async () => {
+  it("persists a demo opt-in on the member account without enabling others", async () => {
+    setDemoOwnerTradeEmails("demo-admin", true);
+    await setViewerTradeEmails(demoUser, true);
+    expect(demoOwnerTradeEmails("demo-member")).toBe(true);
+    expect(demoOwnerTradeEmails("demo-admin")).toBe(true);
     await setViewerTradeEmails(demoUser, false);
     expect(demoOwnerTradeEmails("demo-member")).toBe(false);
     expect(demoOwnerTradeEmails("demo-admin")).toBe(true);
-    setDemoOwnerTradeEmails("demo-member", true);
-    expect(demoOwnerTradeEmails("demo-member")).toBe(true);
   });
 
   it("lets a teammate mute trade emails on another desk account", async () => {
@@ -71,6 +74,10 @@ describe("trade email preference", () => {
       canSetAccountTradeEmails("stranger", "demo-member", ["demo-member"]),
     ).toBe(false);
 
+    setDemoOwnerTradeEmails("demo-member", true);
+    await setOwnerTradeEmails(demoUser, "demo-admin", true);
+    expect(demoOwnerTradeEmails("demo-admin")).toBe(true);
+    expect(demoOwnerTradeEmails("demo-member")).toBe(true);
     await setOwnerTradeEmails(demoUser, "demo-admin", false);
     expect(demoOwnerTradeEmails("demo-admin")).toBe(false);
     expect(demoOwnerTradeEmails("demo-member")).toBe(true);
