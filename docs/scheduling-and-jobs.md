@@ -20,15 +20,15 @@ On NYSE **early-close** days (1:00 p.m. ET calendar in [`nyse-early-close.ts`](.
 
 ## UTC cron tick
 
-Vercel Cron hits (GET, which the routes accept and treat as POST):
+Canonical polls are Supabase `pg_cron` + `pg_net` (Hobby Vercel cannot run sub-daily crons):
 
-- `/api/cron/tick` every 5 minutes  
-- `/api/cron/worker` every 5 minutes  
-- `/api/cron/intel` every 15 minutes  
+- `/api/cron/tick` every 5 minutes (`ingest-tick`)
+- `/api/cron/worker` every 5 minutes, staggered (`report-worker`)
+- `/api/cron/intel` every 15 minutes (`desk-intel`)
 
-See [`vercel.json`](../vercel.json). Auth: `Authorization: Bearer $CRON_SECRET` or `x-cron-secret` header ([`verifyCronSecret`](../src/lib/api/http.ts)).
+[`vercel.json`](../vercel.json) keeps a once-daily backup of those same paths. Auth: `Authorization: Bearer $CRON_SECRET`, `x-cron-secret`, or the Vault `brokerage_cron_secret` token used by pg_cron.
 
-Brokerage holdings sync is **not** a Vercel cron. The canonical clock is Supabase `pg_cron` (`brokerage-holdings-sync`, 10s) calling `/api/cron/brokerage`. Do not add that path to `vercel.json`.
+Brokerage holdings sync is **not** a Vercel cron. The canonical clock is Supabase `pg_cron` (`brokerage-holdings-sync`) calling `/api/cron/brokerage`. Do not add that path to `vercel.json`.
 
 The tick computes **due** work in Chicago time; the 5-minute UTC cadence is only the polling interval.
 

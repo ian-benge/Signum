@@ -23,15 +23,39 @@ function chicagoLocal(date: string, hour: number, minute: number): Date {
 }
 
 describe("vercel cron contract", () => {
-  it("keeps report work and desk intelligence on their production cadences", () => {
+  it("keeps Vercel crons Hobby-legal (once per day) and leaves frequent polls to pg_cron", () => {
     const crons = loadVercelCrons();
     const byPath = Object.fromEntries(
       crons.map((row) => [row.path, row.schedule]),
     );
-    expect(byPath["/api/cron/tick"]).toBe("*/5 * * * *");
-    expect(byPath["/api/cron/worker"]).toBe("2-59/5 * * * *");
-    expect(byPath["/api/cron/intel"]).toBe("1-59/15 * * * *");
+    expect(byPath["/api/cron/tick"]).toBe("0 14 * * *");
+    expect(byPath["/api/cron/worker"]).toBe("5 14 * * *");
+    expect(byPath["/api/cron/intel"]).toBe("10 14 * * *");
     expect(byPath["/api/cron/brokerage"]).toBeUndefined();
+    expect(byPath["/api/cron/scanner"]).toBeUndefined();
+
+    for (const schedule of Object.values(byPath)) {
+      expect(schedule.includes("*/") || /-\d+\//.test(schedule)).toBe(false);
+    }
+  });
+
+  it("schedules ingest, worker, and intel on pg_cron", () => {
+    const sql = readFileSync(
+      resolve(
+        process.cwd(),
+        "supabase/migrations/20260823154500_ingest_intel_pg_cron.sql",
+      ),
+      "utf8",
+    );
+    expect(sql).toContain("'ingest-tick'");
+    expect(sql).toContain("'*/5 * * * *'");
+    expect(sql).toContain("'report-worker'");
+    expect(sql).toContain("'2-59/5 * * * *'");
+    expect(sql).toContain("'desk-intel'");
+    expect(sql).toContain("'1-59/15 * * * *'");
+    expect(sql).toContain("/api/cron/tick");
+    expect(sql).toContain("/api/cron/worker");
+    expect(sql).toContain("/api/cron/intel");
   });
 
   it("5-minute poll lands inside each Chicago edition grace window, including DST", () => {

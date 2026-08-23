@@ -2,15 +2,15 @@
   "crons": [
     {
       "path": "/api/cron/tick",
-      "schedule": "*/5 * * * *"
+      "schedule": "0 14 * * *"
     },
     {
       "path": "/api/cron/worker",
-      "schedule": "2-59/5 * * * *"
+      "schedule": "5 14 * * *"
     },
     {
       "path": "/api/cron/intel",
-      "schedule": "1-59/15 * * * *"
+      "schedule": "10 14 * * *"
     }
   ]
 }

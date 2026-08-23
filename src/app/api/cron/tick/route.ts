@@ -2,9 +2,9 @@ import {
   handleRouteError,
   jsonOk,
   fixturesEnabled,
-  verifyCronSecret,
   jsonError,
 } from "@/lib/api/http";
+import { authorizeScheduledCron } from "@/lib/brokerage/cron-auth";
 import { getEnv } from "@/lib/env";
 import {
   runMarketDataRefresh,
@@ -24,7 +24,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    if (!verifyCronSecret(request)) {
+    if (!(await authorizeScheduledCron(request))) {
       return jsonError("Unauthorized", 401);
     }
 

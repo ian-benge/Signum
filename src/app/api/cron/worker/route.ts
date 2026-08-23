@@ -3,8 +3,8 @@ import {
   jsonError,
   jsonOk,
   fixturesEnabled,
-  verifyCronSecret,
 } from "@/lib/api/http";
+import { authorizeScheduledCron } from "@/lib/brokerage/cron-auth";
 import { advanceActiveReportRuns } from "@/lib/reports/enqueue";
 
 export async function GET(request: Request) {
@@ -13,7 +13,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    if (!verifyCronSecret(request)) {
+    if (!(await authorizeScheduledCron(request))) {
       return jsonError("Unauthorized", 401);
     }
 

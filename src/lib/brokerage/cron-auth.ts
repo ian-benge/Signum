@@ -17,3 +17,6 @@ export async function authorizeBrokerageCron(request: Request): Promise<boolean>
   });
   return !error && data === true;
 }
+
+/** Vercel CRON_SECRET or the Vault token pg_cron sends for scheduled app jobs. */
+export const authorizeScheduledCron = authorizeBrokerageCron;

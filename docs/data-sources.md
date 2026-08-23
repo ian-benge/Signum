@@ -165,7 +165,7 @@ Mock limitations: two demo 8-K / 10-Q rows.
 | **Models**  | `DESK_INTEL_MODEL_FAST` (default `google/gemini-3.7-flash`) and `DESK_INTEL_MODEL_STRONG` (default `anthropic/claude-sonnet-5`)                                                                                                                                                                                             |
 | **Honesty** | Generated text cannot invent prices, events, or citations. Unknown attribution is never sent to the model for a causal story. Failed grounding falls back to the rules compilation                                                                                                                                          |
 | **Cache**   | `desk_intelligence_briefs` keyed by firm + kind + subject + evidence hash. `ai_usage_events` records provider/model/latency                                                                                                                                                                                                 |
-| **Cron**    | `/api/cron/tick` refreshes tape/news and enqueues editions every 5 minutes; staggered `/api/cron/worker` advances report jobs every 5 minutes. `/api/cron/intel` consumes the persisted headline snapshot every 15 minutes for session/book briefs. Scanner and brokerage sync use their dedicated Supabase `pg_cron` jobs. |
+| **Cron**    | Supabase `pg_cron` hits `/api/cron/tick` every 5 minutes, staggered `/api/cron/worker` every 5 minutes, and `/api/cron/intel` every 15 minutes. Vercel Hobby only runs a daily backup of those same paths. Scanner and brokerage sync use their dedicated `pg_cron` jobs. |
 
 ## Resend (email)
 

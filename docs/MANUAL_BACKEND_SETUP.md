@@ -77,7 +77,7 @@ There is **no** `supabase/config.toml` required in-repo; migrations and seed liv
 | `MARKET_DATA_LICENSE_*` flags                       | Account owner         | Ops sets env after owner approval | Acknowledgement is a **guardrail only**, not a license                               |
 | AI provider keys (Anthropic / Google) or AI Gateway | Account owner         | Ops                               | At least one for live drafting                                                       |
 | Resend + sending domain DNS                         | Account owner         | Ops                               | **STOP** — DNS / billing                                                             |
-| Vercel project, domains, cron                       | Account owner         | Ops                               | Cron every 5 minutes per `vercel.json`                                               |
+| Vercel project, domains, cron                       | Account owner         | Ops                               | Hobby: daily Vercel backup. 5-minute ingest is Supabase `pg_cron`                    |
 | Production flag cutover (`DEMO_MODE`, mocks)        | Account owner + ops   | Ops                               | Production must be mocks/demo **off**                                                |
 | Secret rotation                                     | Ops                   | Ops                               | See runbook                                                                          |
 
@@ -250,15 +250,15 @@ Default Alpaca feed is **IEX** (`ALPACA_STOCK_FEED=iex`). Never label IEX as SIP
 
 ## I. Vercel (Preview then Production) and cron
 
-[`vercel.json`](../vercel.json) registers:
+Vercel Hobby only allows **daily** cron jobs. [`vercel.json`](../vercel.json) therefore registers a once-a-day backup:
 
-| Path               | Schedule                                           |
-| ------------------ | -------------------------------------------------- |
-| `/api/cron/tick`   | `*/5 * * * *` (every 5 minutes)                    |
-| `/api/cron/intel`  | `1-59/15 * * * *` (every 15 minutes, after ingest) |
-| `/api/cron/worker` | `2-59/5 * * * *` (every 5 minutes, staggered)      |
+| Path               | Vercel (Hobby backup) | Canonical clock                                      |
+| ------------------ | --------------------- | ---------------------------------------------------- |
+| `/api/cron/tick`   | `0 14 * * *`          | Supabase `pg_cron` `ingest-tick` `*/5 * * * *`       |
+| `/api/cron/worker` | `5 14 * * *`          | Supabase `pg_cron` `report-worker` `2-59/5 * * * *`  |
+| `/api/cron/intel`  | `10 14 * * *`         | Supabase `pg_cron` `desk-intel` `1-59/15 * * * *`    |
 
-The offsets avoid starting ingest, intelligence compilation, and report advancement in the same minute. Scanner refresh remains owned by the separate Supabase `pg_cron` job.
+The pg_cron offsets avoid starting ingest, intelligence compilation, and report advancement in the same minute. Scanner and brokerage remain on their dedicated Supabase `pg_cron` jobs. Do not put `*/5` schedules in `vercel.json` while the project is on Hobby — deploys fail.
 
 Auth: `Authorization: Bearer $CRON_SECRET` or `x-cron-secret` ([`verifyCronSecret`](../src/lib/api/http.ts)). In production, `CRON_SECRET` must be set; wrong secret → 401.
 
