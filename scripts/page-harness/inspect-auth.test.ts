@@ -34,7 +34,7 @@ describe("demo auth and route verification", () => {
         requestedRoute: "/settings",
         finalUrl: "http://127.0.0.1:3200/login?next=/settings",
         expectedOrigin: "http://127.0.0.1:3200",
-        title: "Sign in · IB Market Data",
+        title: "Sign in · Signum",
         bodyText: "The demo session could not be started. Check the local server and try again.",
         headings: ["h1: Sign in"],
       }),
@@ -86,7 +86,7 @@ describe("demo auth and route verification", () => {
       requestedRoute: "/settings",
       finalUrl: "http://127.0.0.1:3200/settings",
       expectedOrigin: "http://127.0.0.1:3200",
-      title: "Settings · IB Market Data",
+      title: "Settings · Signum",
       bodyText:
         "MOCK WORKSPACE member@demo.local Settings Appearance Teammate book access Lock my book",
       headings: ["h1: Settings", "h2: Appearance"],

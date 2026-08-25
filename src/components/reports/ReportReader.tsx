@@ -252,7 +252,7 @@ export function ReportReader({
           <header className="px-5 py-6 sm:px-8 sm:py-8 lg:px-12 lg:py-10">
             <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--ib-maroon-650)]">
               <FileText aria-hidden="true" className="size-3.5" />
-              IB Market Data · Research Archive
+              Signum · Research Archive
             </div>
             <h1 className="mt-4 max-w-2xl font-[family-name:var(--font-display)] text-2xl font-semibold leading-tight tracking-[-0.02em] text-[var(--report-ink)] sm:text-3xl">
               {formatEdition(report.edition)} market brief

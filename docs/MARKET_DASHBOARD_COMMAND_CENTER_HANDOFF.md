@@ -4,7 +4,7 @@
 
 **Date of this report:** 2026-08-16 (Sunday; US cash equity session **closed** for live clocks)
 
-**Product:** IB Market Data — private research workspace. Display name is IB Market Data. Do not imply Interactive Brokers, IBKR adapters, SIP internals, VIX futures, or a cash Treasury curve.
+**Product:** Signum — private research workspace. Display name is Signum. Tagline: See the signal. Do not imply Interactive Brokers, IBKR adapters, SIP internals, VIX futures, or a cash Treasury curve.
 
 **Hosted Supabase:** `grelplmmgywqoliqzrfi` (`grelplmmgywqoliqzrfi.supabase.co`)
 

@@ -16,6 +16,7 @@ import {
   PriorEditionAuditSchema,
 } from "@/lib/ai/schemas";
 import { EDITORIAL_MANDATE, PROMPT_VERSIONS } from "@/lib/ai/prompt-versions";
+import { BRAND } from "@/lib/brand";
 import { applyModelDraft } from "@/lib/desk-intel/report-merge";
 import { demoMarketSnapshot } from "@/lib/fixtures/demo-market";
 import { demoNewsItems } from "@/lib/fixtures/demo-news";
@@ -604,7 +605,7 @@ export class ReportPipeline {
     const document = buildReportDocument({
       edition: ctx.input.edition,
       tradingDate: ctx.input.tradingDate,
-      firmName: ctx.input.firmName ?? "IB Market Data",
+      firmName: ctx.input.firmName ?? BRAND.name,
       market: detected.market,
       news: detected.news,
       isDemo: ctx.input.useFixtures ?? false,
@@ -826,7 +827,7 @@ export class ReportPipeline {
       reportId: ctx.run.id,
       edition: ctx.input.edition,
       tradingDate: ctx.input.tradingDate,
-      subject: `IB Market Data — ${drafted.document.title}`,
+      subject: `${BRAND.name} — ${drafted.document.title}`,
       headlineSummary: drafted.document.executiveSummary,
       recipients,
       archiveUrl,

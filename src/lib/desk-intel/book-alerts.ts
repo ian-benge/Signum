@@ -49,7 +49,7 @@ export function buildBookAlertMessage(input: {
   const whyUrl = `${input.appUrl.replace(/\/$/, "")}/news?q=${encodeURIComponent(`why is ${input.ticker} moving today`)}`;
   const bookUrl = `${input.appUrl.replace(/\/$/, "")}/positions`;
   const html = `<div style="font-family:'IBM Plex Sans',Segoe UI,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.45;color:#18181b">
-  <p style="margin:0 0 6px;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#71717a">IB Market Data · Desk intelligence</p>
+  <p style="margin:0 0 6px;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#71717a">Signum · Desk intelligence</p>
   <p style="margin:0 0 16px">${escapeHtml(input.ticker)} is in the book and ${escapeHtml(pct)} with no verified catalyst in the current evidence window.</p>
   <p style="margin:0 0 16px;color:#52525b">${escapeHtml(input.note)}</p>
   <p style="margin:0 0 16px"><a href="${escapeHtml(whyUrl)}">Why is ${escapeHtml(input.ticker)} moving?</a> · <a href="${escapeHtml(bookUrl)}">Open blotter</a></p>

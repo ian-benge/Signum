@@ -105,7 +105,7 @@ export default function LoginClient({
     <AccessFrame
       eyebrow="Secure workspace"
       title="Sign in"
-      description="Invite-only access for authorized IB Market Data team members."
+      description="Invite-only access for authorized Signum team members."
       titleId="sign-in-title"
     >
       <div className="space-y-4">

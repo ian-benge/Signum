@@ -183,7 +183,7 @@ const baseInput = {
   tradingDate: "2026-08-10",
   document,
   archivePath:
-    "reports/2026-08-10/midday/IB_Market_Data_2026-08-10_Midday.pdf",
+    "reports/2026-08-10/midday/Signum_2026-08-10_Midday.pdf",
   status: "completed" as const,
 };
 

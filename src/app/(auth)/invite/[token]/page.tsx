@@ -6,7 +6,7 @@ import { isDemoAuthEnabled } from "@/lib/auth/demo";
 
 export const metadata = {
   title: "Team invitation",
-  description: "Accept an invitation to the IB Market Data workspace.",
+  description: "Accept an invitation to the Signum workspace.",
 };
 
 type InviteState = "ready" | "invalid" | "expired" | "accepted";
@@ -31,7 +31,7 @@ export default async function InvitePage({
     <AccessFrame
       eyebrow="Team access"
       title="Team invitation"
-      description="Complete your invite to join the private IB Market Data workspace."
+      description="Complete your invite to join the private Signum workspace."
       titleId="invitation-title"
     >
       <div>

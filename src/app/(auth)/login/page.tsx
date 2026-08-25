@@ -5,7 +5,7 @@ import LoginClient from "./LoginClient";
 
 export const metadata = {
   title: "Sign in",
-  description: "Invite-only access to IB Market Data.",
+  description: "Invite-only access to Signum.",
 };
 
 export default function LoginRoute() {

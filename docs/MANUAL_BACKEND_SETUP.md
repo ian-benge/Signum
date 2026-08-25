@@ -1,6 +1,6 @@
 # Manual backend setup (owner guide)
 
-Patient, dependency-ordered walkthrough for standing up IB Market Data backends against **this repository**. Read code-backed facts here; do not invent vendor entitlements or treat env flags as licenses.
+Patient, dependency-ordered walkthrough for standing up Signum backends against **this repository**. Read code-backed facts here; do not invent vendor entitlements or treat env flags as licenses.
 
 **Canonical for owner setup.** Shorter pointers live in [`deployment.md`](./deployment.md). Variable inventory: [`ENVIRONMENT_VARIABLES.md`](./ENVIRONMENT_VARIABLES.md). Checkbox tracker: [`BACKEND_SETUP_CHECKLIST.md`](./BACKEND_SETUP_CHECKLIST.md). Production cutover: [`PRODUCTION_LAUNCH_RUNBOOK.md`](./PRODUCTION_LAUNCH_RUNBOOK.md). Market-data licensing: [`owner-market-data-checklist.md`](./owner-market-data-checklist.md).
 

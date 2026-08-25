@@ -6,7 +6,7 @@ export default function NotFound() {
       code="404"
       eyebrow="Navigation"
       title="Page not found"
-      description="The requested IB Market Data destination does not exist or is no longer available."
+      description="The requested Signum destination does not exist or is no longer available."
       actions={
         <>
           <EdgeActionLink href="/dashboard" variant="primary">

@@ -361,7 +361,7 @@ describe("page harness orchestrator", () => {
                 route: options.route,
                 baseUrl: options.baseUrl,
                 role: "member",
-                title: "Sign in · IB Market Data",
+                title: "Sign in · Signum",
                 finalUrl: `${options.baseUrl}/login?next=/settings`,
                 finalPathname: "/login",
                 headings: ["h1: Sign in"],
@@ -564,7 +564,7 @@ describe("page harness orchestrator", () => {
                 return sampleInspect({
                   route: options.route,
                   baseUrl: options.baseUrl,
-                  title: "Sign in · IB Market Data",
+                  title: "Sign in · Signum",
                   finalUrl: `${options.baseUrl}/login?next=${options.route}`,
                   finalPathname: "/login",
                   headings: ["h1: Sign in"],

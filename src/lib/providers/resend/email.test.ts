@@ -3,7 +3,7 @@ import type { Resend } from "resend";
 import { ResendEmailProvider } from "@/lib/providers/resend/email";
 
 describe("ResendEmailProvider", () => {
-  it("uses IB Market Data branding in the email footer and PDF filename", async () => {
+  it("uses Signum branding in the email footer and PDF filename", async () => {
     const send = vi.fn().mockResolvedValue({
       data: { id: "email-1" },
       error: null,
@@ -11,7 +11,7 @@ describe("ResendEmailProvider", () => {
     const client = { emails: { send } } as unknown as Resend;
     const provider = new ResendEmailProvider({
       apiKey: "test-key",
-      from: "IB Market Data <reports@example.com>",
+      from: "Signum <reports@example.com>",
       client,
     });
 
@@ -19,7 +19,7 @@ describe("ResendEmailProvider", () => {
       reportId: "report-1",
       edition: "close_postmarket",
       tradingDate: "2026-08-10",
-      subject: "IB Market Data — Close Market Intelligence — 2026-08-10",
+      subject: "Signum — Close Market Intelligence — 2026-08-10",
       recipients: [
         {
           userId: "user-1",
@@ -40,11 +40,11 @@ describe("ResendEmailProvider", () => {
       attachments?: Array<{ filename: string }>;
     };
     expect(message.subject).toBe(
-      "IB Market Data — Close Market Intelligence — 2026-08-10",
+      "Signum — Close Market Intelligence — 2026-08-10",
     );
-    expect(message.html).toContain(">IB Market Data</p>");
+    expect(message.html).toContain(">Signum</p>");
     expect(message.attachments?.[0]?.filename).toBe(
-      "IB_Market_Data_2026-08-10_Close_Postmarket.pdf",
+      "Signum_2026-08-10_Close_Postmarket.pdf",
     );
   });
 
@@ -56,12 +56,12 @@ describe("ResendEmailProvider", () => {
     const client = { emails: { send } } as unknown as Resend;
     const provider = new ResendEmailProvider({
       apiKey: "test-key",
-      from: "IB Market Data <reports@example.com>",
+      from: "Signum <reports@example.com>",
       client,
     });
 
     const result = await provider.sendTransactional({
-      subject: "IB Market Data — Opened LONG 100 AAPL",
+      subject: "Signum — Opened LONG 100 AAPL",
       html: "<p>Opened</p>",
       text: "Opened",
       recipients: [
@@ -74,7 +74,7 @@ describe("ResendEmailProvider", () => {
     expect(result.succeeded).toBe(2);
     expect(send).toHaveBeenCalledTimes(2);
     expect(send.mock.calls[0]![0]).toMatchObject({
-      subject: "IB Market Data — Opened LONG 100 AAPL",
+      subject: "Signum — Opened LONG 100 AAPL",
       html: "<p>Opened</p>",
       text: "Opened",
       to: "a@example.com",
@@ -95,12 +95,12 @@ describe("ResendEmailProvider", () => {
     const client = { emails: { send } } as unknown as Resend;
     const provider = new ResendEmailProvider({
       apiKey: "test-key",
-      from: "IB Market Data <reports@example.com>",
+      from: "Signum <reports@example.com>",
       client,
     });
 
     const result = await provider.sendTransactional({
-      subject: "IB Market Data — Closed LONG 50 AAPL",
+      subject: "Signum — Closed LONG 50 AAPL",
       html: "<p>Closed</p>",
       recipients: [
         { userId: "user-1", email: "bad@example.com" },

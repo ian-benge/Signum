@@ -1,4 +1,6 @@
-# IB Market Data
+# Signum
+
+**See the signal.**
 
 Private market-intelligence workspace for scheduled briefings (premarket / midday / Close / Postmarket in **America/Chicago**), a market overview, research archive, shared watchlists, proposals, and Data Operations. Built with Next.js App Router, Supabase, and replaceable provider adapters.
 

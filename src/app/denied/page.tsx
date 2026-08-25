@@ -3,7 +3,7 @@ import { EdgeActionLink, StateScreen } from "@/components/ui/AccessFrame";
 export const metadata = {
   title: "Access denied",
   description:
-    "This account does not have access to the requested IB Market Data resource.",
+    "This account does not have access to the requested Signum resource.",
 };
 
 export default function DeniedPage() {

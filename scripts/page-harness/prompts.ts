@@ -7,7 +7,7 @@ import { reviewerPromptOps } from "./contract-ops";
 
 export type RoleName = "planner" | "builder" | "evaluator" | "skeptic";
 
-const SHARED_PRODUCT = `You are working in IB Market Data, a private market-intelligence workspace (Next.js App Router, Tailwind 4, Supabase adapters, Playwright demo e2e).
+const SHARED_PRODUCT = `You are working in Signum, a private market-intelligence workspace (Next.js App Router, Tailwind 4, Supabase adapters, Playwright demo e2e).
 
 Hard rules:
 - Truth before polish. Never hide mock, delayed, stale, or fixture state.

@@ -117,14 +117,14 @@ describe("ReportPipeline", () => {
 
     expect(result.delivery).toBeDefined();
     expect(result.archivePath).toContain("2026-08-10/close_postmarket/");
-    expect(result.archivePath).toContain("IB_Market_Data_2026-08-10_Close_Postmarket.pdf");
+    expect(result.archivePath).toContain("Signum_2026-08-10_Close_Postmarket.pdf");
     expect(result.document?.watchlistTickers?.length).toBeGreaterThan(0);
     expect(result.document?.watchlistTickers).toEqual(
       expect.arrayContaining(["SPY", "QQQ", "TLT"]),
     );
     expect(sendReport).toHaveBeenCalledWith(
       expect.objectContaining({
-        subject: `IB Market Data — ${result.document!.title}`,
+        subject: `Signum — ${result.document!.title}`,
       }),
     );
   });
@@ -199,7 +199,7 @@ describe("ReportPipeline", () => {
         edition: "midday",
         tradingDate: "2026-08-10",
         status: "completed",
-        archivePath: expect.stringContaining("IB_Market_Data_2026-08-10_Midday.pdf"),
+        archivePath: expect.stringContaining("Signum_2026-08-10_Midday.pdf"),
       }),
     );
     expect(result.reportId).toBe("rpt-live-1");
@@ -237,7 +237,7 @@ describe("ReportPipeline", () => {
 
     const first = await pipeline.run(input);
     expect(first.run.status).toBe("completed");
-    expect(first.document?.firmName).toBe("IB Market Data");
+    expect(first.document?.firmName).toBe("Signum");
 
     const second = await pipeline.run(input);
     expect(second.run.id).toBe(first.run.id);
@@ -317,12 +317,12 @@ describe("quality gate + content builder", () => {
     expect(blocking).toEqual([]);
     expect(quality.ok).toBe(true);
     expect(quality.severity).not.toBe("blocking");
-    expect(document.firmName).toBe("IB Market Data");
+    expect(document.firmName).toBe("Signum");
   });
 
   it("brands deterministic demo report fixtures", () => {
-    expect(DEMO_REPORT_NOTE).toContain("IB Market Data");
-    expect(demoReportDocument("close_postmarket").firmName).toBe("IB Market Data (DEMO)");
+    expect(DEMO_REPORT_NOTE).toContain("Signum");
+    expect(demoReportDocument("close_postmarket").firmName).toBe("Signum (DEMO)");
   });
 
   it("flags duplicate movers as blocking", () => {

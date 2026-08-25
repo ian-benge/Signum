@@ -1,32 +1,23 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { BrandMark } from "@/components/brand/BrandMark";
+import { BRAND } from "@/lib/brand";
 import { cn } from "@/lib/utils/cn";
 
 const actionBase =
   "inline-flex h-11 items-center justify-center rounded-[4px] border px-4 text-sm font-medium transition-colors";
 
 export function ProductIdentity({
-  context = "Private market intelligence",
+  context = BRAND.tagline,
 }: {
   context?: string;
 }) {
   return (
-    <div className="flex items-center gap-3" aria-label="IB Market Data">
-      <span
-        aria-hidden="true"
-        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[4px] border border-[color-mix(in_oklab,var(--accent)_72%,white)] bg-[var(--accent)] font-mono text-sm font-semibold tracking-[-0.04em] text-[var(--accent-fg)]"
-      >
-        IB
-      </span>
-      <span className="min-w-0">
-        <span className="block text-base font-semibold tracking-[-0.01em] text-[var(--fg)]">
-          IB Market Data
-        </span>
-        <span className="block text-[11px] uppercase tracking-[0.08em] text-[var(--muted)]">
-          {context}
-        </span>
-      </span>
-    </div>
+    <BrandMark
+      size="lg"
+      subtitle={context}
+      className="[&>span:last-child>span:first-child]:text-base"
+    />
   );
 }
 

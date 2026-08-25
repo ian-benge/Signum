@@ -41,7 +41,7 @@ import {
   validateResume,
 } from "./resume";
 
-const HELP = `Page Improvement Harness v2 — IB Market Data
+const HELP = `Page Improvement Harness v2 — Signum
 
 Usage:
   npm run page:improve -- <route> [options]

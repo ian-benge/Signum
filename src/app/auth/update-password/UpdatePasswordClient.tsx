@@ -75,7 +75,7 @@ export default function UpdatePasswordClient() {
     <AccessFrame
       eyebrow="Account recovery"
       title="Set a new password"
-      description="Choose a password for your IB Market Data account. Keep this tab on localhost while the local app is running."
+      description="Choose a password for your Signum account. Keep this tab on localhost while the local app is running."
       titleId="update-password-title"
     >
       {!canCreateBrowserClient() ? (

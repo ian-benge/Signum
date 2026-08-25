@@ -1,10 +1,14 @@
-# IB Market Data Design System
+# Signum Design System
 
 ## Purpose
 
-This document is the implementation contract for the IB Market Data interface. It translates the product brief and the current UI audit into one visual, interaction, data-display, and accessibility system.
+This document is the implementation contract for the Signum interface. It translates the product brief and the current UI audit into one visual, interaction, data-display, and accessibility system.
 
-IB Market Data is a private market-intelligence workspace. It should feel precise, fast, restrained, and proprietary. It is not a public marketing site, a brokerage terminal, a retail trading application, or a visual imitation of another financial product.
+Signum is a private market-intelligence workspace. The name is Latin for “sign, signal, indication, or mark.” The product detects, connects, and clarifies the signals that move markets. It should feel precise, vigilant, evidence-backed, and proprietary — not a public marketing site, a brokerage terminal, a retail trading application, or a visual imitation of another financial product.
+
+Preferred tagline: **See the signal.** Supporting lines may include “Market intelligence, clarified.”, “Signals behind the market.”, “From information to conviction.”, and “Discern what moves markets.”
+
+Do not use literal Roman imagery (columns, laurel, Trajan-style display type) or cliché financial branding (bulls, tickers-as-logos, gold-foil luxury). Identity is built around signal detection, convergence, filtering, intelligence, and clarity.
 
 The authenticated product is dark-first, with an optional light theme and system preference under Settings. Long-form report reading may use a light document canvas within the shell. The system favors alignment, dividers, tables, and structured inspection over decorative cards.
 
@@ -13,7 +17,7 @@ The authenticated product is dark-first, with an optional light theme and system
 1. **Truth before polish.** Freshness, coverage, provider, latency, session, entitlement, and mock state are never hidden to make a surface appear live.
 2. **Dense, not crowded.** The first viewport prioritizes market state and what changed. Containers exist only where they define a real task or analytical boundary.
 3. **Capability creates the high-tech feel.** Search, keyboard access, stable tables, precise charts, and visible system state matter more than decorative effects.
-4. **Identity is distinct from financial meaning.** Maroon communicates IB Market Data identity, selection, and primary action. Green and red communicate positive and negative financial movement; they are not general brand accents.
+4. **Identity is distinct from financial meaning.** Oxblood maroon communicates Signum identity, selection, and primary action. Green and coral-red communicate positive and negative financial movement; they are not general brand accents.
 5. **State never depends on color alone.** Signs, arrows, icons, labels, shape, or position accompany every semantic color.
 6. **Refreshes preserve context.** Current values, chart range, sort order, filters, selection, expansion, and scroll position remain stable during background updates.
 7. **One system across every route.** Authentication, market surfaces, reports, watchlists, proposals, administration, and edge states share the same tokens and primitives.
@@ -22,11 +26,12 @@ The authenticated product is dark-first, with an optional light theme and system
 
 ### Name and mark
 
-- Display name: **IB Market Data**.
-- The primary mark is an original, text-based `IB` monogram paired with the full product name.
-- The full name must appear beside the monogram in the expanded desktop navigation and in authentication contexts. A collapsed rail may show only the monogram when an accessible label and tooltip preserve the name.
-- Do not use logos, typography, layouts, or wording that imply affiliation with Interactive Brokers, Texas A&M, or another institution.
-- Existing route paths, API names, environment variables, database identifiers, package names, and persisted domain values are not renamed for branding.
+- Display name: **Signum**.
+- Tagline: **See the signal.**
+- The primary mark is an original geometric aperture: a rounded square containing a circle (detection field) with a single vertical indication (the isolated signal). A thin leading tick on the left edge is part of the mark, not a separate decoration.
+- The wordmark **Signum** must appear beside the mark in the expanded desktop navigation and in authentication contexts. A collapsed rail may show only the mark when an accessible label and tooltip preserve the name.
+- Do not use the letters `IB`, Interactive Brokers, Texas A&M, or any other institution’s marks, type, or layout.
+- Existing route paths, API names, environment variables, database identifiers, package names, and persisted domain values are not renamed for branding. CSS identity tokens use `--signum-*`; `--ib-maroon-*` remains as a compatibility alias.
 
 ### Product language
 
@@ -52,38 +57,47 @@ All component color must resolve through semantic custom properties. Raw color v
 ```css
 :root {
   /* Brand identity */
-  --ib-maroon-950: #260012;
-  --ib-maroon-900: #3c001c;
-  --ib-maroon-800: #500000;
-  --ib-maroon-650: #732f2f;
-  --ib-maroon-500: #9a4d5b;
-  --ib-maroon-300: #d7a6af;
+  --signum-950: #16050a;
+  --signum-900: #2c0a14;
+  --signum-800: #6b1c32;
+  --signum-650: #8e2d45;
+  --signum-500: #b8546c;
+  --signum-300: #e0b0ba;
+  --signum-accent: #e0b0ba;
+
+  /* Compatibility aliases */
+  --ib-maroon-950: var(--signum-950);
+  --ib-maroon-900: var(--signum-900);
+  --ib-maroon-800: var(--signum-800);
+  --ib-maroon-650: var(--signum-650);
+  --ib-maroon-500: var(--signum-500);
+  --ib-maroon-300: var(--signum-300);
 
   /* Dark workspace */
-  --ib-canvas: #08090b;
-  --ib-surface-1: #0d1013;
-  --ib-surface-2: #12161a;
-  --ib-surface-3: #181d22;
-  --ib-surface-inset: #090c0f;
-  --ib-surface-hover: #171c21;
-  --ib-surface-selected: #21151a;
+  --ib-canvas: #0b0a0c;
+  --ib-surface-1: #121014;
+  --ib-surface-2: #18151a;
+  --ib-surface-3: #1f1b21;
+  --ib-surface-inset: #0e0c10;
+  --ib-surface-hover: #1c181e;
+  --ib-surface-selected: #26151c;
 
   /* Boundaries */
-  --ib-border-subtle: #23292f;
-  --ib-border-strong: #353d45;
-  --ib-border-control: #59636d;
-  --ib-focus: #d7a6af;
+  --ib-border-subtle: #2c272c;
+  --ib-border-strong: #403a40;
+  --ib-border-control: #625a62;
+  --ib-focus: var(--signum-300);
 
   /* Text */
-  --ib-text-primary: #f3f4f4;
-  --ib-text-secondary: #b5bbc1;
-  --ib-text-muted: #7e8790;
-  --ib-text-inverse: #111315;
+  --ib-text-primary: #f4f2f3;
+  --ib-text-secondary: #b7b1b4;
+  --ib-text-muted: #827c81;
+  --ib-text-inverse: #120e10;
   --ib-warm-neutral: #d6d3c4;
 
   /* Financial meaning */
-  --market-positive: #42b883;
-  --market-negative: #e06666;
+  --market-positive: #3db87a;
+  --market-negative: #e07058;
   --market-unchanged: #9aa3ab;
 
   /* Non-directional information */
@@ -93,7 +107,7 @@ All component color must resolve through semantic custom properties. Raw color v
   --state-mock: #b7addb;
 
   /* Comparison series */
-  --series-1: #d7a6af;
+  --series-1: var(--signum-300);
   --series-2: #68a4d8;
   --series-3: #d7a84b;
   --series-4: #8e83c8;
@@ -131,11 +145,12 @@ Temporary compatibility aliases may map the old token names to the new system wh
 
 ### Color usage rules
 
-- `--ib-maroon-800` is for the brand mark, primary actions, selected navigation, and controlled emphasis.
-- Small active text, focus rings, and thin active indicators use the lighter `--ib-maroon-300` or `--ib-maroon-500` because deep maroon is not visible enough on dark surfaces.
-- Green and red are reserved for signed market movement. A confirmed system failure may use the negative red only when an explicit failure label and icon are also present; routine workflow success should use a neutral check or informational treatment rather than an `up` color.
+- `--signum-800` (aliased as `--ib-maroon-800`) is for the brand mark, primary actions, selected navigation, and controlled emphasis.
+- Small active text, focus rings, and thin active indicators use the lighter `--signum-300` or `--signum-500` because deep maroon is not visible enough on dark surfaces.
+- The mark’s luminous edge uses `--signum-accent`, which stays dusty rose in both themes. Light theme darkens `--signum-300` so links stay readable on paper.
+- Green and coral-red are reserved for signed market movement. A confirmed system failure may use the negative red only when an explicit failure label and icon are also present; routine workflow success should use a neutral check or informational treatment rather than an `up` color.
 - Warning amber does not mean negative performance. It denotes stale, delayed, partial, degraded, or attention-required state.
-- Mock data uses its own violet-neutral token, never maroon and never the real-time information treatment.
+- Mock data uses its own violet-neutral token, never brand maroon and never the real-time information treatment.
 - Input boundaries use `--ib-border-control`; subtle panel dividers are not strong enough to identify controls.
 - The large blue radial gradient from the previous interface is removed. The canvas may use an extremely faint grid or noise treatment only on otherwise empty shell backgrounds.
 
@@ -345,7 +360,7 @@ Use one focused, locally rendered chart library capable of performant financial 
 - Persist symbol, range, interval, comparison series, and zoom state through polling. URL parameters are preferred for shareable analytical state.
 - Update or append observations instead of recreating the chart instance on every refresh.
 - No smoothed curves that imply unobserved values. Area fill remains at or below 10% opacity.
-- Comparison series use `--series-1` through `--series-5`; maroon is not used where it could be mistaken for loss.
+- Comparison series use `--series-1` through `--series-5`; brand maroon is not used where it could be mistaken for loss.
 - Every important chart has a concise accessible summary and a table alternative or data-view action.
 
 ### Chart states
@@ -493,7 +508,7 @@ Motion explains state; it does not decorate the terminal.
 
 ## Route-specific application
 
-- **Authentication and invitations:** full IB Market Data mark/name, invite-only language, focused dark form, deliberate invalid/expired/accepted/loading states, and no raw invitation token presentation.
+- **Authentication and invitations:** full Signum mark/name, invite-only language, focused dark form, deliberate invalid/expired/accepted/loading states, and no raw invitation token presentation.
 - **Market Overview:** command-center hierarchy, primary chart, sortable movers, material news, catalyst radar, persistent trust state, and research desk.
 - **Research Archive:** search is primary; compact report table exposes edition, generated/completed time, status, and supported actions; no-results and failure states are explicit.
 - **Report detail:** light editorial canvas in the dark shell, metadata and job state, citations and caveats, sticky outline where useful, and a correctly styled PDF link rather than nested controls.

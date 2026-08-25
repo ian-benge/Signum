@@ -11,7 +11,7 @@ import {
 } from "@/lib/reports/content-builder";
 
 export const DEMO_REPORT_NOTE =
-  "IB Market Data DEMO report — assembled from demo market/news fixtures only.";
+  "Signum DEMO report — assembled from demo market/news fixtures only.";
 
 export function demoReportDocument(
   edition: ReportEdition,
@@ -28,7 +28,7 @@ export function demoReportDocument(
   return buildReportDocument({
     edition,
     tradingDate,
-    firmName: "IB Market Data (DEMO)",
+    firmName: "Signum (DEMO)",
     market,
     news,
     isDemo: true,

@@ -1,6 +1,6 @@
 # Supabase
 
-Postgres schema, RLS policies, full-text search, and seed data for IB Market Data.
+Postgres schema, RLS policies, full-text search, and seed data for Signum.
 
 Hosted project: `grelplmmgywqoliqzrfi` (`grelplmmgywqoliqzrfi.supabase.co`).
 

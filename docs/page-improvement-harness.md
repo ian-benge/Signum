@@ -1,6 +1,6 @@
 # Page Improvement Harness v2
 
-Deterministic TypeScript orchestration for aggressive, evidence-driven improvement of one IB Market Data page at a time. Agents provide judgment. TypeScript owns sequencing, permissions, validation, budgets, checkpoints, evidence freshness, and completion.
+Deterministic TypeScript orchestration for aggressive, evidence-driven improvement of one Signum page at a time. Agents provide judgment. TypeScript owns sequencing, permissions, validation, budgets, checkpoints, evidence freshness, and completion.
 
 This is not a Next.js app. It is a developer CLI in `scripts/page-harness/`, the same pattern as `scripts/capture-ui.ts`.
 

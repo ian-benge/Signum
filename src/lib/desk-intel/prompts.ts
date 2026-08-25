@@ -11,7 +11,7 @@ export const DESK_INTEL_PROMPT_VERSIONS = {
 
 export const GROUNDED_SYSTEM = `${EDITORIAL_MANDATE}
 
-You are producing live desk intelligence for IB Market Data, not a chatbot transcript.
+You are producing live desk intelligence for Signum, not a chatbot transcript.
 Rules:
 - Use only the evidence JSON. If a fact is missing, say it is unavailable.
 - Never invent prices, percents, volumes, timestamps, tickers, filings, or URLs.

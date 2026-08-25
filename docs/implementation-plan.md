@@ -1,4 +1,4 @@
-# Implementation Plan — IB Market Data
+# Implementation Plan — Signum
 
 ## Repository audit (2026-08-10)
 

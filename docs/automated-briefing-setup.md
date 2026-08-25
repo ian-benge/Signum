@@ -12,7 +12,7 @@ On each valid U.S. equity trading day (weekdays minus the static NYSE holiday se
 
 Do not expect a 15:30 close mail or a later fourth postmarket mail. Earnings “postmarket / AMC” on the dashboard is session timing, not a briefing edition.
 
-Filenames: `IB_Market_Data_YYYY-MM-DD_{Premarket|Midday|Close_Postmarket}.pdf`.
+Filenames: `Signum_YYYY-MM-DD_{Premarket|Midday|Close_Postmarket}.pdf`.
 
 ## Fixture / demo mode (no live email)
 
@@ -46,7 +46,7 @@ Disable demo fixtures (Supabase URL + anon set; `DEMO_MODE` / mocks off as you i
 1. Sign in as a firm member with `generateOnDemandReport`.
 2. Dashboard → **Generate brief** → queue Close / Postmarket (or any edition).
 3. Job runs to `completed` or `partial` (or inspect `report_runs` / worker if you enqueue via cron instead).
-4. Confirm a PDF object in Storage at `reports/{tradingDate}/{edition}/IB_Market_Data_…pdf`.
+4. Confirm a PDF object in Storage at `reports/{tradingDate}/{edition}/Signum_…pdf`.
 5. Confirm a `reports` row (and `report_files`) for that run.
 6. Open **Research Archive** — the brief is listed; **Open research** loads `/reports/{id}`.
 7. **Download PDF** returns `application/pdf`.

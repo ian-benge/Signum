@@ -3,6 +3,7 @@ import type { AiProvider } from "@/lib/providers/interfaces";
 import type { AiResult, AiStructuredRequest } from "@/lib/providers/types";
 import { extractJsonPayload, schemaHint } from "@/lib/ai/json-parse";
 import { promptVersionFor } from "@/lib/ai/prompt-versions";
+import { BRAND } from "@/lib/brand";
 import { getEnv } from "@/lib/env";
 import {
   DEFAULT_GATEWAY_FALLBACKS,
@@ -45,7 +46,7 @@ export class GatewayAiProvider implements AiProvider {
       providerOptions: {
         gateway: {
           models: DEFAULT_GATEWAY_FALLBACKS.filter((id) => id !== model),
-          tags: ["app:ib-market-data", `task:${request.task}`],
+          tags: [BRAND.aiAppTag, `task:${request.task}`],
         },
       },
     });

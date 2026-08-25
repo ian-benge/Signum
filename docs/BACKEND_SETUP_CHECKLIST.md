@@ -1,6 +1,6 @@
 # Backend setup checklist
 
-Owner/ops tracker for IB Market Data backend stand-up. Status starts as **pending**. Update Status / Evidence / Notes as you complete each row. Do not store secret values in Evidence — record “set in Vercel Preview”, screenshot names, ticket IDs, or command exit codes only.
+Owner/ops tracker for Signum backend stand-up. Status starts as **pending**. Update Status / Evidence / Notes as you complete each row. Do not store secret values in Evidence — record “set in Vercel Preview”, screenshot names, ticket IDs, or command exit codes only.
 
 Canonical walkthrough: [`MANUAL_BACKEND_SETUP.md`](./MANUAL_BACKEND_SETUP.md). Env inventory: [`ENVIRONMENT_VARIABLES.md`](./ENVIRONMENT_VARIABLES.md). Production cutover: [`PRODUCTION_LAUNCH_RUNBOOK.md`](./PRODUCTION_LAUNCH_RUNBOOK.md). Market licensing: [`owner-market-data-checklist.md`](./owner-market-data-checklist.md).
 

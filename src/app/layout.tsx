@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { QueryProvider } from "@/components/providers/QueryProvider";
 import { ThemeProvider } from "@/components/providers/ThemeProvider";
+import { BRAND } from "@/lib/brand";
 import { THEME_BOOTSTRAP_SCRIPT } from "@/lib/theme";
 import "@fontsource/ibm-plex-sans/latin-400.css";
 import "@fontsource/ibm-plex-sans/latin-500.css";
@@ -12,12 +13,22 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: {
-    default: "IB Market Data",
-    template: "%s · IB Market Data",
+    default: BRAND.name,
+    template: `%s · ${BRAND.name}`,
   },
-  description:
-    "Private market intelligence for the team — market state, catalysts, and firm-wide research.",
-  applicationName: "IB Market Data",
+  description: BRAND.description,
+  applicationName: BRAND.name,
+  openGraph: {
+    title: BRAND.name,
+    description: BRAND.description,
+    siteName: BRAND.name,
+    type: "website",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: BRAND.name,
+    description: BRAND.tagline,
+  },
 };
 
 export default function RootLayout({

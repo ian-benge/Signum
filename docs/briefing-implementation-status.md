@@ -28,7 +28,7 @@ Single source of truth: [`src/lib/reports/editions.ts`](../src/lib/reports/editi
 - Prior-edition thesis audit (`CONFIRMED` / `PENDING` / `WEAKENED` / `INVALIDATED` / `TARGET_REACHED`); ids never dropped
 - Combined Close / Postmarket sections (regular recap, changes since midday, first-hour AH, trade-book, next session)
 - Quality gate: prior trail, quiet-AH sentence, options language, edition enum
-- PDF/email filename `IB_Market_Data_YYYY-MM-DD_Close_Postmarket.pdf`
+- PDF/email filename `Signum_YYYY-MM-DD_Close_Postmarket.pdf`
 - Archive filter, on-demand radios, admin schedule table, dashboard next-brief, report-reader same-day nav
 - Fixtures: `rpt-demo-003` is `close_postmarket`; midday includes Changes Since Premarket
 

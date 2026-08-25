@@ -1,4 +1,5 @@
 import { formatMove, percentChange } from "@/lib/domain/market-math";
+import { BRAND } from "@/lib/brand";
 import type {
   NormalizedBreadth,
   NormalizedMover,
@@ -628,7 +629,7 @@ export function buildReportDocument(
     edition: input.edition,
     tradingDate: input.tradingDate,
     dataCutoff: input.market.asOf,
-    firmName: input.firmName ?? "IB Market Data",
+    firmName: input.firmName ?? BRAND.name,
     executiveSummary,
     executiveBullets,
     sections,

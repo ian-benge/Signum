@@ -7,6 +7,7 @@ import {
   Text,
   View,
 } from "@react-pdf/renderer";
+import { BRAND_COLORS } from "@/lib/brand";
 import type { ReportDocumentModel } from "@/lib/reports/content-builder";
 import { editionLabel } from "@/lib/reports/editions";
 import { formatPrice, formatSignedPct, sleeveRows } from "@/lib/reports/analytics";
@@ -21,7 +22,8 @@ import { formatMarketDateTime } from "@/lib/utils/format";
 
 const colors = {
   navy: "#0B1F33",
-  maroon: "#500000",
+  signal: BRAND_COLORS.markFill,
+  signalLight: BRAND_COLORS.markAccent,
   slate: "#334155",
   muted: "#64748B",
   line: "#C9C5BB",
@@ -44,12 +46,12 @@ const styles = StyleSheet.create({
     backgroundColor: colors.white,
   },
   coverBanner: {
-    backgroundColor: colors.navy,
+    backgroundColor: colors.signal,
     padding: 16,
     marginBottom: 12,
   },
   coverBrand: {
-    color: "#D7A6AF",
+    color: colors.signalLight,
     fontSize: 8,
     letterSpacing: 1.4,
     textTransform: "uppercase",
@@ -76,7 +78,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.inset,
     padding: 8,
     borderLeftWidth: 2,
-    borderLeftColor: colors.maroon,
+    borderLeftColor: colors.signal,
   },
   kpiLabel: {
     fontSize: 7,
@@ -189,12 +191,12 @@ const styles = StyleSheet.create({
     padding: 8,
     backgroundColor: colors.paper,
     borderLeftWidth: 2,
-    borderLeftColor: colors.maroon,
+    borderLeftColor: colors.signal,
   },
   chainK: {
     fontSize: 6.5,
     fontFamily: "Helvetica-Bold",
-    color: colors.maroon,
+    color: colors.signal,
     textTransform: "uppercase",
     marginTop: 3,
   },
@@ -234,7 +236,7 @@ const styles = StyleSheet.create({
     fontFamily: "Helvetica-Bold",
   },
   sourceLink: {
-    color: colors.maroon,
+    color: colors.signal,
     fontSize: 8,
     marginBottom: 2,
     textDecoration: "underline",

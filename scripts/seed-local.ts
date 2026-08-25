@@ -11,7 +11,7 @@ async function main() {
   resetEnvCache();
   const env = getEnv();
 
-  console.log("IB Market Data local seed helper");
+  console.log("Signum local seed helper");
   console.log("─────────────────────");
   console.log(`NODE_ENV=${env.NODE_ENV}`);
   console.log(`DEMO_MODE=${env.DEMO_MODE}`);

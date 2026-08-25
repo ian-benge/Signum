@@ -6,6 +6,7 @@ import type {
   ReportEmailRequest,
   TransactionalEmailRequest,
 } from "@/lib/providers/types";
+import { brandEmailFooterHtml } from "@/lib/brand";
 import { reportPdfFilename } from "@/lib/reports/filenames";
 
 export type ResendEmailOptions = {
@@ -49,7 +50,7 @@ export class ResendEmailProvider implements EmailProvider {
         ? `<p>Data cutoff: ${escapeHtml(request.dataCutoff)}</p>`
         : "",
       `<p><a href="${escapeHtml(request.archiveUrl)}">Open archive report</a></p>`,
-      `<p style="color:#666;font-size:12px">IB Market Data</p>`,
+      brandEmailFooterHtml(),
     ].join("\n");
 
     return this.sendHtmlMail({

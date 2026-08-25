@@ -1,5 +1,5 @@
-import type { Env } from "@/lib/env";
-import { getEnv, mocksAllowed } from "@/lib/env";
+import { BRAND } from "@/lib/brand";
+import { getEnv, mocksAllowed, type Env } from "@/lib/env";
 import { gatewayConfigured } from "@/lib/desk-intel/models";
 import type {
   AiProvider,
@@ -378,7 +378,7 @@ export function defaultRealProviderFactories(): RealProviderFactories {
     email: (env) =>
       new ResendEmailProvider({
         apiKey: env.RESEND_API_KEY!,
-        from: env.EMAIL_FROM ?? "IB Market Data <reports@example.com>",
+        from: env.EMAIL_FROM ?? BRAND.emailFrom,
       }),
     ai: (env) => createAiOrchestration({ env, useMock: false }),
   };

@@ -16,7 +16,7 @@ const OPTIONS: Array<{
   {
     value: "dark",
     label: "Dark",
-    description: "Terminal canvas — default IB Market Data look",
+    description: "Terminal canvas — default Signum look",
     icon: Moon,
   },
   {

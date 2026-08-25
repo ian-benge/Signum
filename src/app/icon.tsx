@@ -1,4 +1,5 @@
 import { ImageResponse } from "next/og";
+import { BRAND_COLORS } from "@/lib/brand";
 
 export const size = {
   width: 64,
@@ -9,36 +10,37 @@ export const contentType = "image/png";
 
 export default function Icon() {
   return new ImageResponse(
-    <div
-      style={{
-        alignItems: "center",
-        background: "#120f10",
-        display: "flex",
-        height: "100%",
-        justifyContent: "center",
-        width: "100%",
-      }}
-    >
+    (
       <div
         style={{
           alignItems: "center",
-          background: "#6f1728",
-          border: "2px solid #b86273",
-          color: "#fff7ed",
+          background: BRAND_COLORS.canvas,
           display: "flex",
-          fontFamily: "Arial, sans-serif",
-          fontSize: 27,
-          fontWeight: 700,
-          height: 48,
+          height: "100%",
           justifyContent: "center",
-          letterSpacing: "-2px",
-          lineHeight: 1,
-          width: 48,
+          width: "100%",
         }}
       >
-        IB
+        <svg width="48" height="48" viewBox="0 0 32 32">
+          <rect width="32" height="32" rx="4" fill={BRAND_COLORS.markFill} />
+          <rect x="0" y="0" width="2.25" height="32" fill={BRAND_COLORS.markAccent} />
+          <circle
+            cx="17"
+            cy="16"
+            r="8"
+            fill="none"
+            stroke={BRAND_COLORS.markAccent}
+            strokeWidth="1.75"
+          />
+          <path
+            d="M17 9.25 V22.75"
+            stroke={BRAND_COLORS.markTick}
+            strokeWidth="2"
+            strokeLinecap="square"
+          />
+        </svg>
       </div>
-    </div>,
-    size,
+    ),
+    { ...size },
   );
 }
