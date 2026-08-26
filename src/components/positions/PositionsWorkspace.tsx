@@ -186,6 +186,10 @@ export function PositionsWorkspace({
     snapshot.ownerId === snapshot.viewerId && snapshot.brokerage
       ? snapshot.brokerage
       : viewerBrokerage;
+  const ownBook = snapshot.ownerId === snapshot.viewerId;
+  const viewedBrokerage = ownBook
+    ? currentViewerBrokerage ?? snapshot.brokerage
+    : snapshot.brokerage;
 
   /** Metrics/weights always reflect the session account value, even if DB save fails. */
   const displaySnapshot = useMemo(() => {
@@ -1139,7 +1143,7 @@ export function PositionsWorkspace({
   const visibleClosed = showTodayCloses ? todayClosedRows : pastClosedRows;
   const primaryRows = flatBook ? visibleClosed : openRows;
   const secondaryClosed = flatBook ? [] : pastClosedRows;
-  const lastSyncAt = (currentViewerBrokerage ?? snapshot.brokerage)?.connections
+  const lastSyncAt = viewedBrokerage?.connections
     .map((row) => row.lastSyncAt)
     .filter(Boolean)
     .sort()
@@ -1179,24 +1183,25 @@ export function PositionsWorkspace({
                 ) : null}
                 <BrokerageConnect
                   ref={brokerageRef}
-                  brokerage={
-                    currentViewerBrokerage ??
-                    (snapshot.ownerId === snapshot.viewerId
-                      ? snapshot.brokerage
-                      : undefined)
+                  brokerage={viewedBrokerage}
+                  canManage={ownBook && snapshot.canEdit}
+                  canSync={
+                    ownBook
+                      ? Boolean(viewedBrokerage?.connectable)
+                      : Boolean(
+                          viewedBrokerage?.connections.some(
+                            (row) => row.status === "connected",
+                          ),
+                        )
                   }
-                  canManage={
-                    snapshot.canEdit && snapshot.ownerId === snapshot.viewerId
-                  }
-                  headless={snapshot.ownerId !== snapshot.viewerId}
+                  headless={false}
                   busy={submitting || closing || bookBusy}
-                  bookId={
-                    snapshot.ownerId === snapshot.viewerId
-                      ? snapshot.bookId
-                      : undefined
-                  }
+                  ownerId={snapshot.ownerId}
+                  bookId={snapshot.bookId}
                   onSnapshot={(next) => {
-                    if (next.brokerage) setViewerBrokerage(next.brokerage);
+                    if (next.ownerId === snapshot.viewerId && next.brokerage) {
+                      setViewerBrokerage(next.brokerage);
+                    }
                     rememberOwnerBooks(next.ownerId, next.books);
                     if (!next.ownerLocked) {
                       rememberLots(

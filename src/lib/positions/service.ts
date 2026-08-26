@@ -181,12 +181,10 @@ export async function buildPositionsSnapshot(options: {
     marketSymbolsForPositions(openLots),
     { includeBars: includeHistory },
   );
-  const brokerage =
-    ownerId !== options.user.id
-      ? EMPTY_BROKERAGE_SNAPSHOT
-      : await loadBrokerageSnapshot(options.user, ownerId).catch(
-          () => EMPTY_BROKERAGE_SNAPSHOT,
-        );
+  const brokerage = await loadBrokerageSnapshot(
+    options.user,
+    ownerId,
+  ).catch(() => EMPTY_BROKERAGE_SNAPSHOT);
   const accountByBook = new Map(
     brokerage.connections.flatMap((connection) =>
       connection.accounts

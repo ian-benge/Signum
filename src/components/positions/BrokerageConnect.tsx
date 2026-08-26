@@ -28,6 +28,8 @@ export function BrokerageConnect({
   canManage,
   busy,
   bookId,
+  ownerId,
+  canSync,
   headless = false,
   onSnapshot,
   onFeedback,
@@ -37,6 +39,8 @@ export function BrokerageConnect({
   canManage: boolean;
   busy: boolean;
   bookId?: string;
+  ownerId?: string;
+  canSync?: boolean;
   headless?: boolean;
   onSnapshot: (snapshot: PositionsSnapshot) => void;
   onFeedback: (message: { tone: "error" | "success"; message: string }) => void;
@@ -73,6 +77,7 @@ export function BrokerageConnect({
   const importing = snapshot.connections.some((row) =>
     Boolean(row.lastSyncError && /import/i.test(row.lastSyncError)),
   );
+  const syncEnabled = canSync ?? snapshot.connectable;
 
   useImperativeHandle(ref, () => ({
     openPicker() {
@@ -86,9 +91,12 @@ export function BrokerageConnect({
   }), [canManage, connected]);
 
   function withBook(path: string) {
-    if (!bookId) return path;
-    const separator = path.includes("?") ? "&" : "?";
-    return `${path}${separator}book=${encodeURIComponent(bookId)}`;
+    const [base, query = ""] = path.split("?");
+    const params = new URLSearchParams(query);
+    if (bookId) params.set("book", bookId);
+    if (ownerId) params.set("owner", ownerId);
+    const qs = params.toString();
+    return qs ? `${base}?${qs}` : base;
   }
 
   async function pullHoldings(
@@ -459,7 +467,7 @@ export function BrokerageConnect({
                 Synced <ClientMarketTime value={lastSyncAt} seconds={false} />
               </span>
             ) : null}
-            {snapshot.connectable ? (
+            {syncEnabled ? (
               <>
                 <Button
                   type="button"
@@ -663,8 +671,8 @@ export function BrokerageConnect({
                 <p className="text-[13px] text-[var(--ib-text-secondary)]">
                   Choose how far back to pull SnapTrade fills. Closed lots need
                   both the entry and the exit in this window — use All history
-                  for older entries. Sync already refreshes holdings and the
-                  last week of fills while this page is open.
+                  for older entries. Sync refreshes current holdings; this
+                  import pulls the closed tape.
                 </p>
                 <p className="text-[13px] text-[var(--ib-text-secondary)]">
                   SnapTrade order history can lag about a day after you connect.

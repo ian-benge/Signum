@@ -1,5 +1,6 @@
 import type { SessionUser } from "@/lib/auth/session";
 import { createAdminClient, canCreateAdminClient } from "@/lib/supabase/admin";
+import { BrokerageError } from "./errors";
 import {
   listConnectedBrokerageUserIds,
 } from "./store";
@@ -56,6 +57,29 @@ export async function loadBrokerageJobUserBySnapTradeId(
     ).data?.user_id;
   if (!userId) return null;
   return loadBrokerageJobUser(String(userId));
+}
+
+/** Same-firm owner whose SnapTrade creds should run a sync or history import. */
+export async function resolveFirmBrokerageOwner(
+  viewer: SessionUser,
+  ownerId: string | null | undefined,
+): Promise<SessionUser> {
+  const id = ownerId?.trim() || viewer.id;
+  if (id === viewer.id) return viewer;
+  if (!canCreateAdminClient()) {
+    throw new BrokerageError(
+      "Teammate brokerage sync requires a live workspace.",
+      503,
+    );
+  }
+  const owner = await loadBrokerageJobUser(id);
+  if (!owner || owner.firmId !== viewer.firmId) {
+    throw new BrokerageError(
+      "You can only sync brokerage accounts for people in your firm.",
+      403,
+    );
+  }
+  return owner;
 }
 
 export async function syncBrokerageHoldingsLive(
