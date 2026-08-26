@@ -1,6 +1,5 @@
 "use client";
 
-import { LockKeyhole } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { cn } from "@/lib/utils/cn";
 import { tabListKeyDown } from "@/components/positions/tablist-keyboard";
@@ -53,16 +52,9 @@ export function PositionsOwnerTabs({
                 You
               </Badge>
             ) : null}
-            {owner.isViewer ? (
-              <span className="font-mono text-[10px] text-[var(--ib-text-muted)]">
-                {owner.openCount}
-              </span>
-            ) : owner.needsUnlock ? (
-              <LockKeyhole
-                aria-label="Account value locked"
-                className="size-3 text-[var(--ib-text-muted)]"
-              />
-            ) : null}
+            <span className="font-mono text-[10px] text-[var(--ib-text-muted)]">
+              {owner.openCount}
+            </span>
           </button>
         );
       })}

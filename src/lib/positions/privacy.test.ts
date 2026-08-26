@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { assemblePositionsSnapshot } from "./assemble";
-import { redactLockedOwnerSnapshot } from "./privacy";
+import {
+  omitOwnerPersonalMetrics,
+  redactLockedOwnerSnapshot,
+} from "./privacy";
 import type { PositionQuote, PositionRecord } from "./types";
 
 function lot(
@@ -168,5 +171,71 @@ describe("redactLockedOwnerSnapshot", () => {
     expect(snapshot.ownerLocked).toBe(false);
     expect(snapshot.accountValue).toBe(250_000);
     expect(snapshot.positions[0]?.totalPnl).not.toBeNull();
+  });
+});
+
+describe("omitOwnerPersonalMetrics", () => {
+  it("strips cash and fee totals from a teammate snapshot", () => {
+    const snapshot = assemblePositionsSnapshot({
+      positions: [
+        lot("AAPL"),
+        lot("MSFT", {
+          id: "pos-MSFT",
+          status: "closed",
+          closePrice: 410,
+          closeDate: "2026-08-01",
+          closedAt: "2026-08-01T15:00:00.000Z",
+          fees: 12.5,
+        }),
+      ],
+      quotes,
+      closes: new Map(),
+      asOf: "2026-08-13T15:00:00.000Z",
+      persistence: "supabase",
+      usingFixtures: false,
+      latencyCoverageLabel: "Live",
+      ownerId: "user-2",
+      viewerId: "user-1",
+      accountValue: 250_000,
+      books: [
+        {
+          id: "book-1",
+          ownerId: "user-2",
+          title: "IRA",
+          accountValue: 250_000,
+          openCount: 1,
+          positionCount: 2,
+          fees: 4.2,
+        },
+      ],
+      bookId: "book-1",
+    });
+
+    expect(snapshot.summary.cash).not.toBeNull();
+    expect(snapshot.summary.fees).toBeGreaterThan(0);
+
+    const personal = omitOwnerPersonalMetrics(snapshot);
+    expect(personal.accountValue).toBe(250_000);
+    expect(personal.summary.cash).toBeNull();
+    expect(personal.summary.fees).toBeNull();
+    expect(personal.books[0]?.fees).toBe(0);
+    expect(personal.summary.totalPnl).toBe(snapshot.summary.totalPnl);
+    expect(personal.positions).toHaveLength(2);
+  });
+
+  it("leaves the owner's own snapshot unchanged", () => {
+    const snapshot = assemblePositionsSnapshot({
+      positions: [lot("AAPL", { createdBy: "user-1" })],
+      quotes,
+      closes: new Map(),
+      asOf: "2026-08-13T15:00:00.000Z",
+      persistence: "supabase",
+      usingFixtures: false,
+      latencyCoverageLabel: "Live",
+      ownerId: "user-1",
+      viewerId: "user-1",
+      accountValue: 250_000,
+    });
+    expect(omitOwnerPersonalMetrics(snapshot)).toBe(snapshot);
   });
 });

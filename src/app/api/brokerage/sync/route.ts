@@ -28,7 +28,7 @@ export async function POST(request: Request) {
     );
     const snapshot = await buildPositionsSnapshot({
       user,
-      includeClosed: !live,
+      includeClosed: true,
       includeHistory: false,
       ownerId: user.id,
       bookId,

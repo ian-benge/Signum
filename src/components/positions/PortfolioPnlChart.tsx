@@ -6,7 +6,7 @@ import { formatSignedCurrency, marketTone } from "@/lib/utils/format";
 import { formatEntryDate, SignedValue } from "@/components/positions/display";
 import { useHideValues, usePositionsPrivacy } from "@/components/positions/privacy-context";
 import { sliceSeriesForBookWindow } from "@/lib/positions/pnl-range";
-import { BOOK_PNL_WINDOW_LABELS } from "@/lib/positions/value-privacy";
+import { BOOK_PNL_WINDOW_LABELS, type BookPnlWindow } from "@/lib/positions/value-privacy";
 import type {
   PortfolioEvent,
   PortfolioPoint,
@@ -97,16 +97,19 @@ export function PortfolioPnlChart({
   series,
   positions = [],
   asOf,
+  pnlWindow: pnlWindowProp,
   className,
 }: {
   series: PortfolioPoint[];
   positions?: PositionRecord[];
   asOf?: string;
+  pnlWindow?: BookPnlWindow;
   className?: string;
 }) {
   const gradientId = useId().replaceAll(":", "");
   const hideValues = useHideValues();
-  const { pnlWindow } = usePositionsPrivacy();
+  const { pnlWindow: storedWindow } = usePositionsPrivacy();
+  const pnlWindow = pnlWindowProp ?? storedWindow;
   const [hover, setHover] = useState<number | null>(null);
   const windowLabel = BOOK_PNL_WINDOW_LABELS[pnlWindow];
 

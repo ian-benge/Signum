@@ -150,4 +150,55 @@ describe("mergePolledSnapshot", () => {
     expect(merged.positions[0]?.id).toBe(closed.id);
     expect(merged.summary.totalPnl).toBe(-20);
   });
+
+  it("keeps closed-lot summary so a flat book does not look empty after an open-only poll", () => {
+    const closed = {
+      ...lot("MSFT260202C00430000", "closed"),
+      last: null,
+      priorClose: null,
+      mark: 1.2,
+      currency: "USD",
+      costBasis: 100,
+      marketValue: null,
+      signedMarketValue: null,
+      weight: null,
+      unrealizedPnl: null,
+      realizedPnl: -20,
+      totalPnl: -20,
+      returnPercent: -20,
+      dayPnl: null,
+      dayPercent: null,
+      change1d: { price: null, pnl: null, percent: null },
+      change1w: { price: null, pnl: null, percent: null },
+      change1m: { price: null, pnl: null, percent: null },
+      sinceEntry: { price: 1, pnl: -20, percent: -20 },
+      holdingDays: 0,
+      quoteStale: false,
+      missing: [],
+      sparkline: [0, -20],
+      relatedRealizedPnl: -20,
+      relatedRealizedPercent: -20,
+      fees: 1.3,
+      grossRealizedPnl: -18.7,
+    } as EnrichedPosition;
+    const previous = {
+      ...emptyPositionsSnapshot(null),
+      bookId: "book-1",
+      ownerId: "user-1",
+      closedIncluded: true,
+      positions: [closed],
+      summary: { ...emptySummary(), closedCount: 1, totalPnl: -20, fees: 1.3 },
+    } as PositionsSnapshot;
+    const polled = {
+      ...previous,
+      closedIncluded: false,
+      positions: [],
+      summary: emptySummary(),
+    };
+    const merged = mergePolledSnapshot(previous, polled);
+    expect(merged.positions).toHaveLength(1);
+    expect(merged.summary.closedCount).toBe(1);
+    expect(merged.summary.totalPnl).toBe(-20);
+    expect(merged.closedIncluded).toBe(true);
+  });
 });

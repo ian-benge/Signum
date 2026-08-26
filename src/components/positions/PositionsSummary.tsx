@@ -24,8 +24,11 @@ import { formatCurrency, formatSignedPercent, formatQuantity } from "@/lib/utils
 import {
   BOOK_PNL_WINDOW_LABELS,
   bookPnlForWindow,
+  clampBookPnlWindow,
   contributorsForWindow,
+  pnlWindowsForBook,
 } from "@/lib/positions/value-privacy";
+import { isOwnPositionsBook } from "@/lib/positions/privacy";
 import type { NamedContributor, PositionsSnapshot } from "@/lib/positions/types";
 
 function Metric({
@@ -251,26 +254,34 @@ function PositionsMetricsStripInner({
   savingAccountValue?: boolean;
 }) {
   const hideValues = useHideValues();
-  const { pnlWindow } = usePositionsPrivacy();
+  const { pnlWindow: storedWindow } = usePositionsPrivacy();
+  const summary = snapshot.summary;
+  const ownBook = isOwnPositionsBook(snapshot);
+  const pnlWindow = clampBookPnlWindow(storedWindow, ownBook);
   const windowed = bookPnlForWindow(snapshot, pnlWindow);
   const today = bookPnlForWindow(snapshot, "1d");
   const lifetimeWindow = pnlWindow === "max";
   const showSeparateToday = pnlWindow !== "1d";
-  const summary = snapshot.summary;
   const flat = summary.openCount === 0;
   const showPortfolio = !flat;
+  const showPersonalBalances = ownBook;
   const metricCount =
     (showSeparateToday ? 1 : 0) +
     1 +
     (lifetimeWindow ? 1 : 0) +
-    1 +
+    (showPersonalBalances ? 1 : 0) +
     (showPortfolio ? 1 : 0) +
-    1;
+    (showPersonalBalances ? 1 : 0);
   const hasAccountValue = snapshot.accountValue != null;
   const activeBook = snapshot.books.find((book) => book.id === snapshot.bookId);
   const brokerageBook = activeBook?.source === "snaptrade";
-  const accountHint =
-    snapshot.accountValueKind === "broker_cash"
+  const accountHint = !ownBook
+    ? brokerageBook || snapshot.accountValueKind === "broker"
+      ? "Account (broker)"
+      : summary.accountValue != null
+        ? "Account (manual)"
+        : undefined
+    : snapshot.accountValueKind === "broker_cash"
       ? "Cash balance (broker)"
       : snapshot.accountValueKind === "broker" || brokerageBook
         ? summary.openCount === 0
@@ -312,8 +323,12 @@ function PositionsMetricsStripInner({
       title="Book snapshot"
       description={
         flat
-          ? "Today, windowed P&L, fees, and cash. No open lots on this book."
-          : "Today, windowed P&L, cash, and open exposure."
+          ? ownBook
+            ? "Today, windowed P&L, fees, and cash. No open lots on this book."
+            : "Today and windowed P&L. No open lots on this book."
+          : ownBook
+            ? "Today, windowed P&L, cash, and open exposure."
+            : "Today, windowed P&L, and open exposure."
       }
       actions={
         <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
@@ -331,7 +346,10 @@ function PositionsMetricsStripInner({
         <p className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--ib-text-muted)]">
           P&L window
         </p>
-        <BookPnlWindowToggle />
+        <BookPnlWindowToggle
+          windows={pnlWindowsForBook(ownBook)}
+          value={pnlWindow}
+        />
       </div>
       <div
         className={cn(
@@ -393,41 +411,45 @@ function PositionsMetricsStripInner({
             <SignedValue value={windowed.beforeFees} compact />
           </Metric>
         ) : null}
-        <Metric
-          label="Total fees"
-          hint={
-            lifetimeWindow
-              ? summary.fees &&
-                summary.portfolioValue != null &&
-                summary.fees > Math.abs(summary.portfolioValue)
-                ? "Lifetime commissions — not a charge against current NAV"
-                : summary.fees && summary.fees > 0
-                  ? "Commissions and account fees from brokerage history"
-                  : "No brokerage fees on this book"
-              : `Lifetime fees — not ${BOOK_PNL_WINDOW_LABELS[pnlWindow]} P&L`
-          }
-        >
-          <MoneyValue value={summary.fees} compact />
-        </Metric>
+        {showPersonalBalances ? (
+          <Metric
+            label="Total fees"
+            hint={
+              lifetimeWindow
+                ? summary.fees &&
+                  summary.portfolioValue != null &&
+                  summary.fees > Math.abs(summary.portfolioValue)
+                  ? "Lifetime commissions — not a charge against current NAV"
+                  : summary.fees && summary.fees > 0
+                    ? "Commissions and account fees from brokerage history"
+                    : "No brokerage fees on this book"
+                : `Lifetime fees — not ${BOOK_PNL_WINDOW_LABELS[pnlWindow]} P&L`
+            }
+          >
+            <MoneyValue value={summary.fees} compact />
+          </Metric>
+        ) : null}
         {showPortfolio ? (
           <Metric label="Portfolio" hint={accountHint}>
             <MoneyValue value={summary.portfolioValue} compact />
           </Metric>
         ) : null}
-        <Metric
-          label="Cash"
-          hint={
-            summary.cash == null
-              ? "Derived from account value"
-              : summary.cash < 0
-                ? "Account below invested longs"
-                : flat
-                  ? "Cash ≈ NAV while flat"
-                  : "Account − invested"
-          }
-        >
-          <MoneyValue value={summary.cash} compact />
-        </Metric>
+        {showPersonalBalances ? (
+          <Metric
+            label="Cash"
+            hint={
+              summary.cash == null
+                ? "Derived from account value"
+                : summary.cash < 0
+                  ? "Account below invested longs"
+                  : flat
+                    ? "Cash ≈ NAV while flat"
+                    : "Account − invested"
+            }
+          >
+            <MoneyValue value={summary.cash} compact />
+          </Metric>
+        ) : null}
       </div>
 
       {flat ? null : (
@@ -486,7 +508,9 @@ function PositionsMetricsStripInner({
           <p className="text-[12px] text-[var(--ib-text-secondary)]">
             {flat ? (
               <span className="text-[11px] text-[var(--ib-text-muted)]">
-                Cash uses this book's NAV.
+                {ownBook
+                  ? "Cash uses this book's NAV."
+                  : "Account value is set by the book owner."}
               </span>
             ) : (
               <>
@@ -496,9 +520,11 @@ function PositionsMetricsStripInner({
             <span className="ml-2 font-mono tabular-nums text-[var(--ib-text-primary)]">
               <MoneyValue value={snapshot.accountValue} />
             </span>
+            {ownBook ? (
             <span className="ml-2 text-[11px] text-[var(--ib-text-muted)]">
               Cash = account − long market value
             </span>
+            ) : null}
               </>
             )}
           </p>
@@ -579,7 +605,9 @@ function PositionsMetricsStripInner({
             {snapshot.canEdit
               ? savingAccountValue
                 ? "Saving…"
-                : "Cash = account − long market value. Position weights use account value when set."
+                : ownBook
+                  ? "Cash = account − long market value. Position weights use account value when set."
+                  : "Position weights use account value when set."
               : "View only — account value is set by the book owner."}
           </p>
         </div>
@@ -649,7 +677,11 @@ export function PositionsAttribution({
 }) {
   const summary = snapshot.summary;
   const flat = summary.openCount === 0;
-  const { pnlWindow } = usePositionsPrivacy();
+  const { pnlWindow: storedWindow } = usePositionsPrivacy();
+  const pnlWindow = clampBookPnlWindow(
+    storedWindow,
+    isOwnPositionsBook(snapshot),
+  );
   const windowedContributors = contributorsForWindow(
     snapshot.positions,
     pnlWindow,
@@ -860,6 +892,7 @@ export function PositionsAttribution({
           series={snapshot.series}
           positions={snapshot.positions}
           asOf={snapshot.asOf}
+          pnlWindow={pnlWindow}
         />
       </div>
       </>

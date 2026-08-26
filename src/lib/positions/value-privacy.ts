@@ -15,6 +15,21 @@ export const CHART_PNL_WINDOW_STORAGE_KEY = "ib-positions-chart-pnl-window";
 export const BOOK_PNL_WINDOWS = ["1d", "1w", "1m", "3m", "ytd", "max"] as const;
 export type BookPnlWindow = (typeof BOOK_PNL_WINDOWS)[number];
 
+/** Teammate blotters only expose short windows so longer P&L stays personal. */
+export const TEAM_BOOK_PNL_WINDOWS = ["1d", "1w"] as const;
+
+export function pnlWindowsForBook(ownBook: boolean): readonly BookPnlWindow[] {
+  return ownBook ? BOOK_PNL_WINDOWS : TEAM_BOOK_PNL_WINDOWS;
+}
+
+export function clampBookPnlWindow(
+  window: BookPnlWindow,
+  ownBook: boolean,
+): BookPnlWindow {
+  if (ownBook) return window;
+  return window === "1d" || window === "1w" ? window : "1w";
+}
+
 export const BOOK_PNL_WINDOW_LABELS: Record<BookPnlWindow, string> = {
   "1d": "1D",
   "1w": "1W",

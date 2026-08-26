@@ -23,8 +23,8 @@ Inventory of every variable in [`src/lib/env.ts`](../src/lib/env.ts). **No secre
 | `NODE_ENV` | `development` \| `test` \| `production` (default `development`) | No | No | ✓ | ✓ | ✓ | Runtime / platform | `check:env`; platform default on Vercel |
 | `NEXT_PUBLIC_APP_URL` | Canonical app origin (links, EDGAR UA fallback, redirects). Default `http://localhost:3000` | No | **Yes** | ✓ | ✓ | ✓ | You / Vercel domain | Must be valid URL matching the deploy |
 | `CRON_SECRET` | Authorizes `/api/cron/tick` and `/api/cron/worker` (`Bearer` or `x-cron-secret`) | **Yes** | No | ○ | ✓ | ✓ | Generate long random | Unauthorized → 401; Local may omit only when demo/fixtures allow cron |
-| `OWNER_UNLOCK_SIGNING_SECRET` | HMAC for teammate-unlock cookies. Do **not** reuse `CRON_SECRET` or the service-role key | **Yes** | No | ○ | ✓ | ✓ | Generate long random | Unlock cookie verify fails if this is missing |
-| `OWNER_UNLOCK_SECRET` | Desk unlock secret for revealing a teammate blotter. Never a login password | **Yes** | No | ○ | ✓ | ✓ | Generate long random | Unlock 401 without it; 20 failures → 429 |
+| `OWNER_UNLOCK_SIGNING_SECRET` | Legacy HMAC for unused teammate-unlock cookies. Safe to leave set; no longer required | **Yes** | No | ○ | ○ | ○ | Existing Vercel env | Unused after firm-wide blotter reads |
+| `OWNER_UNLOCK_SECRET` | Legacy desk unlock secret. No longer gates teammate Positions | **Yes** | No | ○ | ○ | ○ | Existing Vercel env | Unused after firm-wide blotter reads |
 | `ALLOW_MOCK_PROVIDERS` | Allow mock adapters when live keys missing; **ignored / forbidden path in production** (`mocksAllowed`) | No | No | ○ | — | — | You | Production must be `false` / unset |
 | `DEMO_MODE` | Enables demo auth path when Supabase unset (with mocks). Demo auth off if `NODE_ENV=production` or Supabase configured | No | No | ○ | — | — | You | Production must be `false` / unset |
 

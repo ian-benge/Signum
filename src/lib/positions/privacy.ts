@@ -6,6 +6,35 @@ import type {
   PositionsSnapshot,
 } from "./types";
 
+export function isOwnPositionsBook(
+  snapshot: Pick<PositionsSnapshot, "ownerId" | "viewerId">,
+): boolean {
+  return Boolean(
+    snapshot.ownerId &&
+      snapshot.viewerId &&
+      snapshot.ownerId === snapshot.viewerId,
+  );
+}
+
+/**
+ * Cash and book-level fee totals stay on the owner's blotter only.
+ * Lot P&L remains visible so the desk can still read the tape.
+ */
+export function omitOwnerPersonalMetrics(
+  snapshot: PositionsSnapshot,
+): PositionsSnapshot {
+  if (isOwnPositionsBook(snapshot)) return snapshot;
+  return {
+    ...snapshot,
+    summary: {
+      ...snapshot.summary,
+      cash: null,
+      fees: null,
+    },
+    books: snapshot.books.map((book) => ({ ...book, fees: 0 })),
+  };
+}
+
 const EMPTY_PERIOD: PeriodMetrics = {
   price: null,
   pnl: null,

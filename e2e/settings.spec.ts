@@ -124,9 +124,6 @@ test.describe("settings member", () => {
     expect(headings.indexOf("Appearance")).toBeGreaterThan(
       headings.indexOf("Session"),
     );
-    expect(headings.indexOf("Teammate book access")).toBeGreaterThan(
-      headings.indexOf("Appearance"),
-    );
 
     const session = page.getByRole("heading", { name: "Session", level: 2 });
     await expect(session).toBeVisible();
@@ -148,16 +145,6 @@ test.describe("settings member", () => {
       page.getByRole("button", { name: /time zone|timezone/i }),
     ).toHaveCount(0);
 
-    await expect(
-      page.getByText("Unlock grant inventory is unavailable in this environment"),
-    ).toBeVisible();
-    await expect(
-      page.getByText(/This browser holds 0 teammate unlock grant/),
-    ).toHaveCount(0);
-    await expect(page.getByText(/for 8 hours/)).toBeVisible();
-    await expect(
-      page.getByText("Demo mode only clears unlocks in this browser."),
-    ).toBeVisible();
     await expect(page.getByText(/stored in this browser/)).toBeVisible();
     await expect(page.getByText("Mock workspace")).toBeVisible();
     await expect(page.getByText(/Fixture data/)).toBeVisible();
@@ -170,7 +157,12 @@ test.describe("settings member", () => {
     await expect(
       page.getByRole("button", { name: "Reset all unlocks" }),
     ).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Lock my book" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Lock my book" })).toHaveCount(
+      0,
+    );
+    await expect(
+      page.getByRole("heading", { name: "Teammate book access" }),
+    ).toHaveCount(0);
   });
 
   test("theme radios persist Light across reload and move with arrows", async ({
@@ -227,67 +219,6 @@ test.describe("settings member", () => {
         page.evaluate(() => document.documentElement.dataset.theme),
       )
       .toBe("light");
-  });
-
-  test("Lock my book posts scope self once while pending and surfaces error", async ({
-    page,
-  }) => {
-    await demoLogin(page, "member");
-    await openSettings(page);
-
-    const posts: string[] = [];
-    page.on("request", (request) => {
-      if (
-        request.method() === "POST" &&
-        request.url().includes("/api/positions/unlock/reset")
-      ) {
-        posts.push(request.postData() ?? "");
-      }
-    });
-
-    await page.route("**/api/positions/unlock/reset", async (route) => {
-      if (route.request().method() !== "POST") {
-        await route.continue();
-        return;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-      await route.fulfill({
-        status: 500,
-        contentType: "application/json",
-        body: JSON.stringify({ error: "Unlock reset failed" }),
-      });
-    });
-
-    const lock = page.getByRole("button", { name: /Lock my book|Locking\.\.\./ });
-    await lock.click();
-    await expect(lock).toHaveAttribute("aria-busy", "true");
-    await expect(lock).toBeDisabled();
-    await expect(lock).toHaveText("Locking...");
-    await lock.click({ force: true });
-    await expect(
-      pageAlert(page, "Unlock reset failed"),
-    ).toBeVisible();
-    expect(posts).toHaveLength(1);
-    expect(JSON.parse(posts[0] ?? "{}")).toMatchObject({ scope: "self" });
-  });
-
-  test("successful lock shows Demo session only from payload.demo", async ({
-    page,
-  }) => {
-    await demoLogin(page, "member");
-    await openSettings(page);
-
-    const posted = page.waitForRequest(
-      (request) =>
-        request.method() === "POST" &&
-        request.url().includes("/api/positions/unlock/reset"),
-    );
-    await page.getByRole("button", { name: "Lock my book" }).click();
-    const request = await posted;
-    expect(JSON.parse(request.postData() ?? "{}")).toMatchObject({
-      scope: "self",
-    });
-    await expect(page.getByRole("status").filter({ hasText: "Demo session only" })).toBeVisible();
   });
 
   test("member desk unlock reset is forbidden", async ({ page }) => {
@@ -375,7 +306,7 @@ test.describe("settings member", () => {
 test.describe("settings admin", () => {
   test.describe.configure({ timeout: 60_000 });
 
-  test("adds a user through POST /api/admin/users and requires desk reset confirm", async ({
+  test("adds a user through POST /api/admin/users", async ({
     page,
   }) => {
     await demoLogin(page, "admin");
@@ -409,23 +340,5 @@ test.describe("settings admin", () => {
     ).toBeVisible();
     await expect(page.locator("#team-password")).toHaveValue("");
     await expect(page.locator("#team-confirm")).toHaveValue("");
-
-    const deskPosts: string[] = [];
-    page.on("request", (request) => {
-      if (
-        request.method() === "POST" &&
-        request.url().includes("/api/positions/unlock/reset")
-      ) {
-        deskPosts.push(request.postData() ?? "");
-      }
-    });
-    await page.getByRole("button", { name: "Reset all unlocks" }).click();
-    await expect(page.getByRole("button", { name: "Confirm reset" })).toBeVisible();
-    expect(deskPosts).toHaveLength(0);
-    await page.getByRole("button", { name: "Confirm reset" }).click();
-    await expect
-      .poll(() => deskPosts.length)
-      .toBe(1);
-    expect(JSON.parse(deskPosts[0] ?? "{}")).toMatchObject({ scope: "desk" });
   });
 });

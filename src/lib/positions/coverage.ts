@@ -67,10 +67,44 @@ export function mergePolledSnapshot(
   if (!sameBook || polled.closedIncluded !== false) return polled;
   const closed = previous.positions.filter((row) => row.status === "closed");
   const open = polled.positions.filter((row) => row.status === "open");
+  const positions = [...open, ...closed];
+  const droppedClosedSummary =
+    closed.length > 0 && polled.summary.closedCount < closed.length;
   return {
     ...polled,
-    positions: [...open, ...closed],
-    history: Object.keys(polled.history).length ? polled.history : previous.history,
+    closedIncluded: previous.closedIncluded !== false,
+    positions,
+    history: Object.keys(polled.history).length
+      ? polled.history
+      : previous.history,
+    summary: droppedClosedSummary
+      ? {
+          ...previous.summary,
+          openCount: open.length,
+          longCount: polled.summary.longCount,
+          shortCount: polled.summary.shortCount,
+          quotedCount: polled.summary.quotedCount,
+          grossExposure: polled.summary.grossExposure,
+          netExposure: polled.summary.netExposure,
+          longExposure: polled.summary.longExposure,
+          shortExposure: polled.summary.shortExposure,
+          netExposurePercent: polled.summary.netExposurePercent,
+          investedValue: polled.summary.investedValue,
+          unrealizedPnl: polled.summary.unrealizedPnl,
+          dayPnl: polled.summary.dayPnl,
+          dayPercent: polled.summary.dayPercent,
+          change1wPnl: polled.summary.change1wPnl,
+          change1mPnl: polled.summary.change1mPnl,
+          cash: polled.summary.cash,
+          accountValue: polled.summary.accountValue,
+          portfolioValue: polled.summary.portfolioValue,
+          closedCount: closed.length,
+        }
+      : {
+          ...polled.summary,
+          openCount: open.length,
+          closedCount: Math.max(polled.summary.closedCount, closed.length),
+        },
   };
 }
 

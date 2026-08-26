@@ -29,7 +29,8 @@ export async function GET(request: Request) {
   try {
     const user = await requirePermission("viewDashboard");
     const url = new URL(request.url);
-    const includeClosed = url.searchParams.get("includeClosed") === "1";
+    const closedParam = url.searchParams.get("includeClosed");
+    const includeClosed = closedParam == null ? true : closedParam === "1";
     const includeHistory = url.searchParams.get("includeHistory") === "1";
     const ownerId = url.searchParams.get("owner") ?? undefined;
     const bookId = url.searchParams.get("book") ?? undefined;

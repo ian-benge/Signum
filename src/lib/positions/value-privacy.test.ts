@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import { emptySummary, enrichPosition } from "./math";
 import {
   bookPnlForWindow,
+  clampBookPnlWindow,
   contributorsForWindow,
   isBookPnlWindow,
+  pnlWindowsForBook,
   sumSeriesPnl,
 } from "./value-privacy";
 import type { PortfolioPoint, PositionsSnapshot } from "./types";
@@ -40,6 +42,15 @@ describe("book P&L windows", () => {
     expect(isBookPnlWindow("ytd")).toBe(true);
     expect(isBookPnlWindow("max")).toBe(true);
     expect(isBookPnlWindow("1y")).toBe(false);
+  });
+
+  it("limits teammate books to 1D and 1W without changing the stored own-book window", () => {
+    expect(pnlWindowsForBook(false)).toEqual(["1d", "1w"]);
+    expect(pnlWindowsForBook(true)).toContain("max");
+    expect(clampBookPnlWindow("1d", false)).toBe("1d");
+    expect(clampBookPnlWindow("1w", false)).toBe("1w");
+    expect(clampBookPnlWindow("max", false)).toBe("1w");
+    expect(clampBookPnlWindow("max", true)).toBe("max");
   });
 
   it("sums the last N session P&Ls and skips gaps", () => {

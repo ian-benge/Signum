@@ -88,7 +88,7 @@ describe("demo auth and route verification", () => {
       expectedOrigin: "http://127.0.0.1:3200",
       title: "Settings · Signum",
       bodyText:
-        "MOCK WORKSPACE member@demo.local Settings Appearance Teammate book access Lock my book",
+        "MOCK WORKSPACE member@demo.local Settings Appearance",
       headings: ["h1: Settings", "h2: Appearance"],
     });
     expect(result.pathname).toBe("/settings");

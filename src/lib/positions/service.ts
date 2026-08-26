@@ -17,12 +17,8 @@ import {
   positionsForOwner,
   resolveOwnerId,
 } from "./owners";
-import {
-  applyOwnerUnlockFlags,
-  listUnlockedOwnerIds,
-  ownerViewRequiresUnlock,
-} from "./owner-unlock";
-import { redactLockedOwnerSnapshot } from "./privacy";
+import { filterLotsForDeskView } from "./closed-window";
+import { omitOwnerPersonalMetrics } from "./privacy";
 import {
   ensureMainBook,
   listPositionOwners,
@@ -57,7 +53,6 @@ export async function buildPositionsSnapshot(options: {
     sortOrder?: number;
   }>;
   accountValue?: number | null;
-  unlockedOwnerIds?: ReadonlySet<string>;
 }): Promise<PositionsSnapshot> {
   const persistence = resolvePersistenceMode(options.user);
   let records = options.positions;
@@ -84,33 +79,19 @@ export async function buildPositionsSnapshot(options: {
     );
   }
 
-  const skipUnlock =
-    storePersistence === "fixtures" || options.user.isDemo;
-  const unlockedOwnerIds = skipUnlock
-    ? new Set<string>()
-    : (options.unlockedOwnerIds ??
-      (await listUnlockedOwnerIds(options.user)));
-
   const team = await listPositionOwners(options.user);
   const countSource = overlayBookPositions(
     allPositions,
     options.bookId ?? undefined,
     options.positions,
   );
-  const ownersRaw = buildOwnerList(team, countSource, options.user.id);
+  const owners = buildOwnerList(team, countSource, options.user.id);
   const inferredOwner =
     options.ownerId ??
     (options.positions?.[0] ? ownerKey(options.positions[0].createdBy) : null);
-  const ownerId = resolveOwnerId(inferredOwner, options.user.id, ownersRaw);
-  const owners = skipUnlock
-    ? ownersRaw
-    : applyOwnerUnlockFlags(ownersRaw, options.user.id, unlockedOwnerIds);
+  const ownerId = resolveOwnerId(inferredOwner, options.user.id, owners);
 
-  const metricsLocked =
-    !skipUnlock &&
-    ownerViewRequiresUnlock(options.user.id, ownerId, unlockedOwnerIds);
-
-  if (metricsLocked && ownerId === UNASSIGNED_OWNER_ID) {
+  if (ownerId === UNASSIGNED_OWNER_ID) {
     return emptyPositionsSnapshot(null, {
       persistence: storePersistence,
       usingFixtures: false,
@@ -118,7 +99,7 @@ export async function buildPositionsSnapshot(options: {
       ownerId,
       viewerId: options.user.id,
       canEdit: false,
-      ownerLocked: true,
+      ownerLocked: false,
       books: [],
       bookId: "",
       brokerage: EMPTY_BROKERAGE_SNAPSHOT,
@@ -126,9 +107,7 @@ export async function buildPositionsSnapshot(options: {
   }
 
   const viewingOther =
-    !skipUnlock &&
-    ownerId !== options.user.id &&
-    ownerId !== UNASSIGNED_OWNER_ID;
+    ownerId !== options.user.id && ownerId !== UNASSIGNED_OWNER_ID;
 
   if (viewingOther && !options.positions) {
     records = await listStoredPositionsForOwner(options.user, ownerId);
@@ -191,17 +170,19 @@ export async function buildPositionsSnapshot(options: {
       ? ownerLots
       : matchedBookLots;
 
-  const openLots = bookLots.filter((row) => row.status === "open");
-  const assembleLots = metricsLocked ? openLots : bookLots;
-  const includeClosed = options.includeClosed !== false && !metricsLocked;
+  const includeClosed = options.includeClosed !== false;
   const includeHistory = options.includeHistory === true;
+  const assembleLots = filterLotsForDeskView(bookLots, {
+    includePastClosed: includeClosed,
+  });
+  const openLots = assembleLots.filter((row) => row.status === "open");
 
   const market = await loadPositionMarketContext(
     marketSymbolsForPositions(openLots),
     { includeBars: includeHistory },
   );
   const brokerage =
-    metricsLocked || ownerId !== options.user.id
+    ownerId !== options.user.id
       ? EMPTY_BROKERAGE_SNAPSHOT
       : await loadBrokerageSnapshot(options.user, ownerId).catch(
           () => EMPTY_BROKERAGE_SNAPSHOT,
@@ -221,20 +202,14 @@ export async function buildPositionsSnapshot(options: {
     ),
   );
   const activeBook = ownerBooks.find((book) => book.id === bookId) ?? null;
-  const accountValueKind: PositionsSnapshot["accountValueKind"] = metricsLocked
-    ? null
-    : activeBook?.source === "snaptrade"
-      ? "broker"
-      : "manual";
-  const accountValue = metricsLocked
-    ? null
-    : options.accountValue !== undefined
+  const accountValueKind: PositionsSnapshot["accountValueKind"] =
+    activeBook?.source === "snaptrade" ? "broker" : "manual";
+  const accountValue =
+    options.accountValue !== undefined
       ? options.accountValue
       : bookId
         ? (activeBook?.accountValue ??
-          (ownerId === options.user.id
-            ? await getStoredAccountValue(options.user, bookId)
-            : null))
+          (await getStoredAccountValue(options.user, bookId)))
         : null;
 
   const books: PositionBook[] = ownerBooks.map((book) => {
@@ -267,23 +242,19 @@ export async function buildPositionsSnapshot(options: {
     error: market.error,
     owners,
     ownerId,
-    books,
+    books: viewingOther
+      ? books.map((book) => ({ ...book, fees: 0 }))
+      : books,
     bookId,
     viewerId: options.user.id,
     tradeEmails: await ownerTradeEmailsEnabled(options.user, ownerId),
-    canEdit: metricsLocked ? false : canEditPositionBook(options.user, ownerId),
-    ownerLocked: metricsLocked,
+    canEdit: canEditPositionBook(options.user, ownerId),
+    ownerLocked: false,
     brokerage,
     accountValue,
     includeHistory,
     closedIncluded: includeClosed,
     accountValueKind,
   });
-  const redacted = metricsLocked ? redactLockedOwnerSnapshot(snapshot) : snapshot;
-  if (includeClosed || redacted.ownerLocked) return redacted;
-  return {
-    ...redacted,
-    positions: redacted.positions.filter((row) => row.status === "open"),
-    closedIncluded: false,
-  };
+  return viewingOther ? omitOwnerPersonalMetrics(snapshot) : snapshot;
 }

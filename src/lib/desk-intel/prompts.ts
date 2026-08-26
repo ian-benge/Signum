@@ -40,7 +40,7 @@ export const BOOK_RISK_INSTRUCTIONS = `Score names that appear in the book again
 Unexplained significant book names are high severity.
 Do not invent P&L. Use supplied dayPnl/weight only.
 Do not add tickers that are not in inBookTickers.
-If ownerLocked is true, do not mention weights or P&L.`;
+If ownerLocked is true, do not mention weights or P&L. Teammate books are normally unlocked for firm members.`;
 
 export const NEWS_DIGEST_INSTRUCTIONS = `Produce a material-now digest grouped by theme or event type.
 Do not summarize sources you cannot cite. Do not collapse conflicting event types into one cause.

@@ -30,9 +30,7 @@ export function BookImpactStrip({
     (ticker) =>
       !book.contributors.some((row) => row.ticker.toUpperCase() === ticker.toUpperCase()),
   );
-  const description = book.ownerLocked
-    ? "Names listed. P&L stays locked until the book is unlocked on Positions."
-    : unavailable
+  const description = unavailable
       ? "Blotter is not connected. No P&L was invented."
       : empty
         ? undefined

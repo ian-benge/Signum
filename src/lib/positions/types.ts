@@ -261,7 +261,7 @@ export type PositionsSnapshot = {
   /** Desk email for open/close alerts on this owner's books. Default true. */
   tradeEmails: boolean;
   canEdit: boolean;
-  /** True when the viewer must enter this owner's password to see account value, P&L, and closed lots. */
+  /** True only for leftover clients; teammate blotters are no longer password-gated. */
   ownerLocked: boolean;
   /** How the book NAV was sourced. Cash fallback is labeled separately from broker equity. */
   accountValueKind?: "broker" | "broker_cash" | "manual" | null;

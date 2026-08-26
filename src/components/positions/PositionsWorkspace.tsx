@@ -23,10 +23,8 @@ import {
   PastPositionsMetrics,
   PositionsAttribution,
   PositionsMetricsStrip,
-  LockedOwnerPnlStrip,
 } from "@/components/positions/PositionsSummary";
 import { PositionsOwnerTabs } from "@/components/positions/PositionsOwnerTabs";
-import { OwnerUnlockPanel } from "@/components/positions/OwnerUnlockPanel";
 import { PositionsBookTabs } from "@/components/positions/PositionsBookTabs";
 import { PositionsTable } from "@/components/positions/PositionsTable";
 import { PositionsPrivacyProvider } from "@/components/positions/privacy-context";
@@ -40,7 +38,9 @@ import {
 } from "@/lib/positions/assemble";
 import { applyCloseToBook, PositionCloseError } from "@/lib/positions/close";
 import { mergePolledSnapshot } from "@/lib/positions/coverage";
+import { omitOwnerPersonalMetrics } from "@/lib/positions/privacy";
 import { chicagoDateKey } from "@/lib/market-data/bars-window";
+import { isClosedWithinLookback } from "@/lib/positions/closed-window";
 import { buildPositionActivity } from "@/lib/positions/math";
 import {
   UNASSIGNED_OWNER_ID,
@@ -142,8 +142,6 @@ export function PositionsWorkspace({
   const moreRef = useRef<HTMLDivElement>(null);
   const [submitting, setSubmitting] = useState(false);
   const [closing, setClosing] = useState(false);
-  const [unlocking, setUnlocking] = useState(false);
-  const [unlockError, setUnlockError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{
     tone: "error" | "success";
     message: string;
@@ -161,8 +159,6 @@ export function PositionsWorkspace({
   const activeOwner =
     snapshot.owners.find((owner) => owner.id === snapshot.ownerId) ?? null;
   const bookKey = snapshot.bookId || snapshot.ownerId;
-  const unassignedLocked =
-    snapshot.ownerLocked && snapshot.ownerId === UNASSIGNED_OWNER_ID;
 
   useEffect(() => {
     snapshotRef.current = snapshot;
@@ -192,13 +188,12 @@ export function PositionsWorkspace({
       : viewerBrokerage;
 
   /** Metrics/weights always reflect the session account value, even if DB save fails. */
-  const displaySnapshot = useMemo(
-    () =>
-      snapshot.ownerLocked
-        ? snapshot
-        : applyAccountValueToSnapshot(snapshot, accountValueForBook),
-    [accountValueForBook, snapshot],
-  );
+  const displaySnapshot = useMemo(() => {
+    const next = snapshot.ownerLocked
+      ? snapshot
+      : applyAccountValueToSnapshot(snapshot, accountValueForBook);
+    return omitOwnerPersonalMetrics(next);
+  }, [accountValueForBook, snapshot]);
   const selected =
     displaySnapshot.positions.find((row) => row.id === selectedId) ?? null;
 
@@ -266,6 +261,13 @@ export function PositionsWorkspace({
           row.status === "closed" && matchesPositionFilters(row, query, side),
       ),
     [displaySnapshot.positions, query, side],
+  );
+  const pastClosedRows = useMemo(
+    () =>
+      closedRows.filter((row) =>
+        isClosedWithinLookback(row, new Date(displaySnapshot.asOf)),
+      ),
+    [closedRows, displaySnapshot.asOf],
   );
   const activity = useMemo(
     () => buildPositionActivity([...openRows, ...closedRows]),
@@ -355,7 +357,6 @@ export function PositionsWorkspace({
         [resolved.ownerId || ownerId]: resolved.bookId,
       }));
       if (resolved.ownerLocked) {
-        setUnlockError(null);
         return;
       }
       rememberLots(resolved.bookId || next.ownerId, nextLots);
@@ -555,6 +556,7 @@ export function PositionsWorkspace({
       if (ownerId !== snapshot.ownerId) return;
       try {
         const params = new URLSearchParams({
+          includeClosed: "1",
           owner: ownerId,
         });
         if (snapshot.bookId) params.set("book", snapshot.bookId);
@@ -1113,58 +1115,19 @@ export function PositionsWorkspace({
     }
   }
 
-  async function handleUnlock(password: string) {
-    setUnlocking(true);
-    setUnlockError(null);
-    try {
-      const response = await fetch("/api/positions/unlock", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ownerId: snapshot.ownerId, password }),
-      });
-      const payload = (await response.json()) as PositionsSnapshot & {
-        error?: string;
-      };
-      if (!response.ok)
-        throw new Error(payload.error ?? "Unable to unlock that blotter.");
-      if (!snapshotBelongsToView(payload, viewedOwnerRef.current)) return;
-      setSnapshot(payload);
-      if (payload.ownerLocked) return;
-      rememberLots(
-        payload.bookId || payload.ownerId,
-        recordsFromSnapshot(payload),
-      );
-      rememberOwnerBooks(payload.ownerId, payload.books);
-      rememberAccountValue(
-        payload.bookId || payload.ownerId,
-        payload.accountValue,
-      );
-      setLastBookByOwner((current) => ({
-        ...current,
-        [payload.ownerId]: payload.bookId,
-      }));
-    } catch (error) {
-      setUnlockError(
-        error instanceof Error
-          ? error.message
-          : "Unable to unlock that blotter.",
-      );
-    } finally {
-      setUnlocking(false);
-    }
-  }
-
   const activeBookRow = snapshot.books.find(
     (row) => row.id === snapshot.bookId,
   );
   const snaptradeBook = activeBookRow?.source === "snaptrade";
+  const openLotCount = displaySnapshot.positions.filter(
+    (row) => row.status === "open",
+  ).length;
+  const closedLotCount = displaySnapshot.positions.filter(
+    (row) => row.status === "closed",
+  ).length;
   const flatBook =
-    !snapshot.ownerLocked &&
-    displaySnapshot.summary.openCount === 0 &&
-    displaySnapshot.summary.closedCount > 0;
-  const emptyBook =
-    displaySnapshot.summary.openCount === 0 &&
-    displaySnapshot.summary.closedCount === 0;
+    !snapshot.ownerLocked && openLotCount === 0 && closedLotCount > 0;
+  const emptyBook = openLotCount === 0 && closedLotCount === 0;
   const sameDayRoundTrips =
     flatBook && (displaySnapshot.summary.closedAverageHoldingDays ?? 0) < 1;
   const chicagoToday = chicagoDateKey(displaySnapshot.asOf);
@@ -1172,13 +1135,10 @@ export function PositionsWorkspace({
     (row) =>
       (row.closeDate ?? row.closedAt ?? "").slice(0, 10) === chicagoToday,
   );
-  const showTodayCloses =
-    flatBook &&
-    (closedScope === "today" ||
-      (closedScope === "auto" && todayClosedRows.length > 0));
-  const visibleClosed = showTodayCloses ? todayClosedRows : closedRows;
+  const showTodayCloses = flatBook && closedScope === "today";
+  const visibleClosed = showTodayCloses ? todayClosedRows : pastClosedRows;
   const primaryRows = flatBook ? visibleClosed : openRows;
-  const secondaryClosed = flatBook ? [] : closedRows;
+  const secondaryClosed = flatBook ? [] : pastClosedRows;
   const lastSyncAt = (currentViewerBrokerage ?? snapshot.brokerage)?.connections
     .map((row) => row.lastSyncAt)
     .filter(Boolean)
@@ -1206,7 +1166,6 @@ export function PositionsWorkspace({
           title="Positions"
           className="mb-2"
           actions={
-            unassignedLocked ? undefined : (
               <div className="flex flex-wrap items-center gap-2">
                 <PositionsValuePrivacyToggle />
                 {snapshot.ownerId !== UNASSIGNED_OWNER_ID ? (
@@ -1325,22 +1284,19 @@ export function PositionsWorkspace({
                   <Badge tone="neutral">View only</Badge>
                 )}
               </div>
-            )
           }
         />
 
-        {!unassignedLocked ? (
-          <PositionsTrustStrip
-            snapshot={displaySnapshot}
-            pollError={pollError}
-            lastSyncAt={lastSyncAt}
-            viewingName={
-              activeOwner && !activeOwner.isViewer
-                ? activeOwner.displayName
-                : null
-            }
-          />
-        ) : null}
+        <PositionsTrustStrip
+          snapshot={displaySnapshot}
+          pollError={pollError}
+          lastSyncAt={lastSyncAt}
+          viewingName={
+            activeOwner && !activeOwner.isViewer
+              ? activeOwner.displayName
+              : null
+          }
+        />
 
         {snapshot.owners.length > 0 ? (
           <div
@@ -1351,7 +1307,6 @@ export function PositionsWorkspace({
               owners={snapshot.owners}
               ownerId={snapshot.ownerId}
               onSelect={(id) => {
-                setUnlockError(null);
                 void loadNamedBook(id).catch((error: unknown) => {
                   setFeedback({
                     tone: "error",
@@ -1363,8 +1318,7 @@ export function PositionsWorkspace({
                 });
               }}
             />
-            {!unassignedLocked &&
-            (snapshot.books.length > 0 || snapshot.canEdit) ? (
+            {(snapshot.books.length > 0 || snapshot.canEdit) ? (
               <PositionsBookTabs
                 books={snapshot.books}
                 bookId={snapshot.bookId}
@@ -1411,26 +1365,7 @@ export function PositionsWorkspace({
           </div>
         ) : null}
 
-        {unassignedLocked ? (
-          <OwnerUnlockPanel
-            ownerId={snapshot.ownerId}
-            ownerName={activeOwner?.displayName || "this teammate"}
-            busy={unlocking}
-            error={unlockError}
-            onUnlock={handleUnlock}
-          />
-        ) : (
-          <>
-            {snapshot.ownerLocked ? (
-              <OwnerUnlockPanel
-                ownerId={snapshot.ownerId}
-                ownerName={activeOwner?.displayName || "this teammate"}
-                busy={unlocking}
-                error={unlockError}
-                onUnlock={handleUnlock}
-              />
-            ) : null}
-            {snapshot.stale ? <StaleBanner asOf={snapshot.asOf} /> : null}
+        {snapshot.stale ? <StaleBanner asOf={snapshot.asOf} /> : null}
             {snapshot.error && snapshot.quotesCovered > 0 ? (
               <StatePanel
                 kind="info"
@@ -1451,8 +1386,7 @@ export function PositionsWorkspace({
               {viewBusy || bookBusy ? (
                 <span className="sr-only">Loading book</span>
               ) : null}
-              {snapshot.ownerLocked ? null : (
-                <div className="min-w-0">
+              <div className="min-w-0">
                   <PositionsMetricsStrip
                     snapshot={displaySnapshot}
                     onAccountValueChange={
@@ -1465,22 +1399,18 @@ export function PositionsWorkspace({
                     savingAccountValue={savingAccountValue}
                   />
                 </div>
-              )}
 
               <div className="min-w-0 space-y-3">
                 <Panel
                   title={flatBook ? "Recent closes" : "Position blotter"}
                   description={
-                    snapshot.ownerLocked
-                      ? "Open lots with live marks, day P&L, and open P&L. Account value, cash, and closed lots stay hidden until unlocked."
-                      : flatBook
-                        ? `Flat · ${activeBookRow?.brokerageName || activeBookRow?.title || "book"} · 0 open`
-                        : "Open lots with live marks. Brokerage lots stay in their linked book. Click a row for the lot blotter."
+                    flatBook
+                      ? `Flat · ${activeBookRow?.brokerageName || activeBookRow?.title || "book"} · 0 open · last month`
+                      : "Open lots with live marks. Brokerage lots stay in their linked book. Click a row for the lot blotter."
                   }
                   actions={
                     <div className="flex flex-wrap items-center justify-end gap-2">
-                      {!snapshot.ownerLocked &&
-                      !flatBook &&
+                      {!flatBook &&
                       openRows.length > 0 ? (
                         <Link
                           href="/scanner?book=1"
@@ -1498,9 +1428,6 @@ export function PositionsWorkspace({
                   }
                   bodyClassName="p-0"
                 >
-                  {snapshot.ownerLocked ? (
-                    <LockedOwnerPnlStrip snapshot={displaySnapshot} />
-                  ) : null}
                   <div className="flex flex-wrap items-end gap-2 border-b border-[var(--ib-border-subtle)] px-3 py-2.5">
                     <div className="min-w-[160px] flex-1">
                       <label htmlFor="pos-filter" className="sr-only">
@@ -1530,7 +1457,7 @@ export function PositionsWorkspace({
                           pressed={!showTodayCloses}
                           onClick={() => setClosedScope("all")}
                         >
-                          All history
+                          Last month
                         </ChipToggle>
                       </div>
                     ) : null}
@@ -1597,13 +1524,7 @@ export function PositionsWorkspace({
                     </div>
                   ) : (
                     <PositionsTable
-                      key={
-                        snapshot.ownerLocked
-                          ? "tape"
-                          : flatBook
-                            ? "closed-primary"
-                            : "full"
-                      }
+                      key={flatBook ? "closed-primary" : "full"}
                       rows={primaryRows}
                       selectedId={selectedId}
                       onSelect={setSelectedId}
@@ -1612,38 +1533,35 @@ export function PositionsWorkspace({
                       onEdit={() => setFormMode("edit")}
                       onClosePosition={handleClose}
                       closing={closing}
-                      privacy={snapshot.ownerLocked ? "tape" : "full"}
+                      privacy="full"
                       variant={flatBook ? "closed" : "open"}
                       groupFills={flatBook}
                       emptyMessage={
                         flatBook
                           ? showTodayCloses
                             ? "No closes today."
-                            : "No closed lots match the current filters."
+                            : "No closed lots in the last month match the current filters."
                           : "No open lots match the current filters."
                       }
                     />
                   )}
                 </Panel>
 
-                {!snapshot.ownerLocked &&
-                displaySnapshot.summary.openCount > 0 ? (
+                {openLotCount > 0 ? (
                   <BookRiskPanel openTickers={openRiskTickers} />
                 ) : null}
-                {snapshot.ownerLocked ? null : (
-                  <PositionsAttribution
+                <PositionsAttribution
                     key={snapshot.bookId}
                     snapshot={displaySnapshot}
                     defaultOpen={!flatBook}
                     onInspect={inspectLot}
                   />
-                )}
 
-                {snapshot.ownerLocked || flatBook ? null : (
+                {flatBook ? null : (
                   <>
                     <Panel
                       title="Past positions"
-                      description="Closed lots and realized return versus entry. Linked accounts refresh automatically while this page is open."
+                      description="Closed lots from the last month. Fills for still-open names stay available even when the original fill is older."
                       actions={
                         <Badge tone="neutral">
                           {secondaryClosed.length} closed
@@ -1664,10 +1582,10 @@ export function PositionsWorkspace({
                         variant="closed"
                         groupFills
                         emptyMessage={
-                          snapshot.summary.closedCount === 0
+                          pastClosedRows.length === 0
                             ? snapshot.brokerage?.connections.length
-                              ? "No closed lots yet. Linked accounts keep checking for fills; same-day history can lag the brokerage."
-                              : "No closed lots on this book."
+                              ? "No closed lots in the last month. Linked accounts keep checking for fills; same-day history can lag the brokerage."
+                              : "No closed lots in the last month on this book."
                             : "No closed lots match the current filters."
                         }
                       />
@@ -1684,7 +1602,7 @@ export function PositionsWorkspace({
                     ) : (
                       <Panel
                         title="Entries & exits"
-                        description="Every open and close on this book, newest first."
+                        description="Every open and close on this book, newest first. Still-open names keep their fills even when older than one month."
                         actions={
                           <Badge tone="neutral">{activity.length} events</Badge>
                         }
@@ -1699,7 +1617,7 @@ export function PositionsWorkspace({
                     )}
                   </>
                 )}
-                {snapshot.ownerLocked || !flatBook ? null : (
+                {flatBook ? (
                   <>
                     {sameDayRoundTrips && !showFillTape ? (
                       <button
@@ -1726,11 +1644,9 @@ export function PositionsWorkspace({
                       </Panel>
                     )}
                   </>
-                )}
+                ) : null}
               </div>
             </div>
-          </>
-        )}
 
         {formMode ? (
           <PositionFormDialog

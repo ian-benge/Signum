@@ -35,11 +35,13 @@ export function BookPnlWindowToggle({
   className,
   value,
   onChange,
+  windows = BOOK_PNL_WINDOWS,
   "aria-label": ariaLabel = "P&L timeframe",
 }: {
   className?: string;
   value?: BookPnlWindow;
   onChange?: (window: BookPnlWindow) => void;
+  windows?: readonly BookPnlWindow[];
   "aria-label"?: string;
 }) {
   const privacy = usePositionsPrivacy();
@@ -51,7 +53,7 @@ export function BookPnlWindowToggle({
       aria-label={ariaLabel}
       className={cn("flex flex-wrap gap-1", className)}
     >
-      {BOOK_PNL_WINDOWS.map((item) => (
+      {windows.map((item) => (
         <button
           key={item}
           type="button"
