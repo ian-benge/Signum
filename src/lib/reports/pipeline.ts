@@ -161,147 +161,90 @@ export class ReportPipeline {
     });
 
     const artifacts: Record<string, unknown> = { ...run.artifacts };
-    let document: ReportDocumentModel | undefined;
-    let quality: QualityGateResult | undefined;
-    let pdfBytes: Uint8Array | undefined;
-    let archivePath: string | undefined;
-    let reportId: string | undefined;
-    let delivery: unknown;
+    const result = (): PipelineResult => {
+      const draft = artifacts.analyzing_and_drafting as
+        | { document?: ReportDocumentModel }
+        | undefined;
+      const validation = artifacts.validating_claims as
+        | { quality?: QualityGateResult }
+        | undefined;
+      const pdf = artifacts.rendering_pdf as { pdfBytes?: unknown } | undefined;
+      const archive = artifacts.archiving as
+        | { archivePath?: string; reportId?: string }
+        | undefined;
+      const mail = artifacts.delivering_email as { delivery?: unknown } | undefined;
+      return {
+        run,
+        document: draft?.document,
+        quality: validation?.quality,
+        pdfBytes: asPdfBytes(pdf?.pdfBytes),
+        archivePath: archive?.archivePath,
+        reportId: archive?.reportId,
+        delivery: mail?.delivery,
+      };
+    };
+    if (["completed", "partial", "cancelled"].includes(run.status)) return result();
 
     for (const stage of PIPELINE_STAGES) {
       const now = input.now ?? new Date();
-      const publishAfter = input.publishAfter ?? run.publishAfter;
+      const publishAfter = run.publishAfter ?? input.publishAfter;
       if (isPublishGatedStage(stage) && !canPublish(now, publishAfter)) {
-        return {
-          run,
-          document:
-            document ??
-            (artifacts.analyzing_and_drafting as { document?: ReportDocumentModel })
-              ?.document,
-          quality,
-          pdfBytes,
-          archivePath:
-            archivePath ??
-            (artifacts.archiving as { archivePath?: string } | undefined)
-              ?.archivePath,
-          reportId:
-            reportId ??
-            (artifacts.archiving as { reportId?: string } | undefined)?.reportId,
-          delivery,
-        };
+        return result();
       }
 
       const existing = run.stages.find((s) => s.stage === stage);
       if (existing?.status === "completed") {
-        // Resume: restore artifact into working set
-        if (existing.artifact !== undefined) {
-          artifacts[stage] = existing.artifact;
+        if (existing.artifact !== undefined) artifacts[stage] = existing.artifact;
+      } else {
+        const claim = await this.store.claimStage(run.id, stage);
+        run = claim.run;
+        // Another worker owns the stage or has already advanced the run.
+        if (!claim.claimed) return result();
+        try {
+          const artifact = await this.executeStage(stage, { run, input, artifacts });
+          artifacts[stage] = artifact;
+          run = await this.store.completeStage(run.id, stage, artifact, {
+            keys: artifact && typeof artifact === "object" ? Object.keys(artifact) : [],
+          });
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          run = await this.store.failStage(run.id, stage, message);
+          return result();
         }
-        continue;
       }
 
-      const claim = await this.store.claimStage(run.id, stage);
-      run = claim.run;
-      if (!claim.claimed) {
-        const completed = run.stages.find((s) => s.stage === stage);
-        if (completed?.artifact !== undefined) {
-          artifacts[stage] = completed.artifact;
+      // Completed means the validator ran, not that publication was approved.
+      if (stage === "validating_claims") {
+        const { quality } = result();
+        const blocking = Array.isArray(quality?.issues)
+          ? quality.issues.filter((issue) => issue?.severity === "blocking")
+          : [];
+        if (
+          quality?.ok !== true ||
+          !["ok", "warning"].includes(quality.severity) ||
+          !Array.isArray(quality.issues) ||
+          blocking.length
+        ) {
+          const details = blocking.slice(0, 6).map((issue) =>
+            issue.path
+              ? `${issue.code} (${issue.path}): ${issue.message}`
+              : `${issue.code}: ${issue.message}`,
+          );
+          run = await this.store.setRunStatus(
+            run.id,
+            "failed",
+            details.length
+              ? `Quality gate blocking issues: ${details.join(" | ")}`
+              : "Quality gate did not approve publication",
+          );
+          return result();
         }
-        continue;
-      }
-
-      try {
-        const ctx: StageContext = { run, input, artifacts };
-        const artifact = await this.executeStage(stage, ctx);
-        artifacts[stage] = artifact;
-        run = await this.store.completeStage(run.id, stage, artifact, {
-          keys: artifact && typeof artifact === "object"
-            ? Object.keys(artifact as object)
-            : [],
-        });
-
-        if (stage === "analyzing_and_drafting") {
-          document = (artifact as { document: ReportDocumentModel }).document;
-        }
-        if (stage === "validating_claims") {
-          quality = (artifact as { quality: QualityGateResult }).quality;
-          if (quality.severity === "blocking") {
-            const blocking = quality.issues
-              .filter((issue) => issue.severity === "blocking")
-              .slice(0, 6)
-              .map((issue) =>
-                issue.path
-                  ? `${issue.code} (${issue.path}): ${issue.message}`
-                  : `${issue.code}: ${issue.message}`,
-              );
-            run = await this.store.setRunStatus(
-              run.id,
-              "failed",
-              blocking.length > 0
-                ? `Quality gate blocking issues: ${blocking.join(" | ")}`
-                : "Quality gate blocking issues",
-            );
-            return {
-              run,
-              document,
-              quality,
-              pdfBytes,
-              archivePath,
-              reportId,
-              delivery,
-            };
-          }
-        }
-        if (stage === "rendering_pdf") {
-          pdfBytes = (artifact as { pdfBytes?: Uint8Array }).pdfBytes;
-        }
-        if (stage === "archiving") {
-          archivePath = (artifact as { archivePath: string }).archivePath;
-          reportId = (artifact as { reportId?: string }).reportId;
-        }
-        if (stage === "delivering_email") {
-          delivery = (artifact as { delivery: unknown }).delivery;
-        }
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        run = await this.store.failStage(run.id, stage, message);
-        return {
-          run,
-          document,
-          quality,
-          pdfBytes,
-          archivePath,
-          reportId,
-          delivery,
-        };
       }
     }
 
-    const finalQuality =
-      quality ??
-      (artifacts.validating_claims as { quality?: QualityGateResult } | undefined)
-        ?.quality;
-    const terminal =
-      finalQuality && finalQuality.severity === "warning" ? "partial" : "completed";
+    const terminal = result().quality?.severity === "warning" ? "partial" : "completed";
     run = await this.store.setRunStatus(run.id, terminal);
-
-    return {
-      run,
-      document:
-        document ??
-        (artifacts.analyzing_and_drafting as { document?: ReportDocumentModel })
-          ?.document,
-      quality: finalQuality,
-      pdfBytes,
-      archivePath:
-        archivePath ??
-        (artifacts.archiving as { archivePath?: string } | undefined)
-          ?.archivePath,
-      reportId:
-        reportId ??
-        (artifacts.archiving as { reportId?: string } | undefined)?.reportId,
-      delivery,
-    };
+    return result();
   }
 
   private async executeStage(
@@ -734,7 +677,7 @@ export class ReportPipeline {
     const quality = (
       ctx.artifacts.validating_claims as { quality?: QualityGateResult } | undefined
     )?.quality;
-    const archivePath = `reports/${ctx.input.tradingDate}/${ctx.input.edition}/${reportPdfFilename(ctx.input.tradingDate, ctx.input.edition)}`;
+    const archivePath = `reports/${ctx.run.firmId}/${ctx.run.tradingDate}/${ctx.run.edition}/${ctx.run.id}/${reportPdfFilename(ctx.run.tradingDate, ctx.run.edition)}`;
     const skippedPdf = Boolean(pdf.skipped);
     let pdfBytes = asPdfBytes(pdf.pdfBytes);
 
