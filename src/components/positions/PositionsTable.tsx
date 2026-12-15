@@ -8,8 +8,8 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
+import dynamic from "next/dynamic";
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight } from "lucide-react";
-import { PositionInspector } from "@/components/positions/PositionInspector";
 import {
   MoneyValue,
   PriceValue,
@@ -36,6 +36,11 @@ import { groupLotsForBlotter } from "@/lib/positions/lot-groups";
 import { displayPositionTicker } from "@/lib/positions/option-symbol";
 import { isResidualBookLot } from "@/lib/positions/residual";
 import type { DailyClose, EnrichedPosition } from "@/lib/positions/types";
+
+const PositionInspector = dynamic(() =>
+  import("./PositionInspector").then((mod) => mod.PositionInspector),
+);
+const EMPTY_HISTORY: DailyClose[] = [];
 
 type SortKey =
   | "ticker"
@@ -317,9 +322,9 @@ export function PositionsTable({
     wide && selectedRow ? (
       <aside className="sticky top-24 hidden w-[min(100%,24rem)] shrink-0 border-l border-[var(--ib-border-subtle)] bg-[var(--ib-surface-inset)] xl:block">
         <PositionInspector
-          key={`${selectedRow.id}:${selectedRow.last}:${selectedRow.entryPrice}:${selectedRow.quantity}`}
+          key={`${selectedRow.id}:${selectedRow.ticker}:${selectedRow.entryPrice}:${selectedRow.quantity}`}
           row={selectedRow}
-          history={history[selectedRow.ticker.toUpperCase()] ?? []}
+          history={history[selectedRow.ticker.toUpperCase()] ?? EMPTY_HISTORY}
           onClose={() => onSelect(null)}
           onEdit={onEdit}
           onClosePosition={onClosePosition}
@@ -699,9 +704,9 @@ export function PositionsTable({
                   <tr className="border-b border-[var(--ib-border-subtle)] last:border-b-0 xl:hidden">
                     <td colSpan={colSpan} className="p-0" id={detailId}>
                       <PositionInspector
-                        key={`${inspectTarget.id}:${inspectTarget.last}:${inspectTarget.entryPrice}:${inspectTarget.quantity}`}
+                        key={`${inspectTarget.id}:${inspectTarget.ticker}:${inspectTarget.entryPrice}:${inspectTarget.quantity}`}
                         row={inspectTarget}
-                        history={history[inspectTarget.ticker.toUpperCase()] ?? []}
+                        history={history[inspectTarget.ticker.toUpperCase()] ?? EMPTY_HISTORY}
                         onClose={() => onSelect(null)}
                         onEdit={onEdit}
                         onClosePosition={onClosePosition}

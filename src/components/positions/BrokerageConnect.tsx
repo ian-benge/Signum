@@ -340,8 +340,12 @@ export function BrokerageConnect({
     if (!snapshot.connectable || !connected || needsReconnect) return;
 
     let ticks = 0;
+    let lastTick = 0;
     function tick() {
       if (document.visibilityState === "hidden") return;
+      const now = Date.now();
+      if (now - lastTick < 1_000) return;
+      lastTick = now;
       ticks += 1;
       const session = isUsEquityMonitorWindow();
       if (!session && ticks % 4 !== 0) return;

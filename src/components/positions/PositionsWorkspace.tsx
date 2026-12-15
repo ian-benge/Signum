@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { MoreHorizontal, Plus } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
@@ -14,10 +15,8 @@ import {
   BrokerageConnect,
   type BrokerageConnectHandle,
 } from "@/components/positions/BrokerageConnect";
-import {
-  PositionFormDialog,
-  type PositionFormValues,
-} from "@/components/positions/PositionFormDialog";
+import type { PositionFormValues } from "@/components/positions/PositionFormDialog";
+import { useSnapshotRefresh } from "@/components/positions/useSnapshotRefresh";
 import { PositionActivity } from "@/components/positions/PositionActivity";
 import {
   PastPositionsMetrics,
@@ -59,8 +58,9 @@ import {
 } from "@/lib/positions/option-symbol";
 import { cn } from "@/lib/utils/cn";
 
-const POLL_MS = 15_000;
-const CLOSED_REFRESH_MS = 10 * 60 * 1000;
+const PositionFormDialog = dynamic(() =>
+  import("./PositionFormDialog").then((mod) => mod.PositionFormDialog),
+);
 
 type SideFilter = "all" | "long" | "short";
 
@@ -499,166 +499,59 @@ export function PositionsWorkspace({
     }
   }
 
-  useEffect(() => {
-    if (!demo) return;
-    let cancelled = false;
-    async function pull() {
-      if (document.visibilityState === "hidden") return;
+  const pauseRefresh = viewBusy || bookBusy || submitting || closing ||
+    savingAccountValue || savingTradeEmails || (!demo && snapshot.persistence !== "supabase");
+  useSnapshotRefresh(
+    pauseRefresh ? null : `${snapshot.ownerId}:${snapshot.bookId}`,
+    async (signal) => {
+      const { ownerId, bookId, books } = snapshot;
+      if (viewedOwnerRef.current !== ownerId) return;
+      const params = new URLSearchParams({ includeClosed: "1", owner: ownerId });
+      if (bookId) params.set("book", bookId);
       try {
-        const response = await fetch("/api/positions/snapshot", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            positions: book,
-            includeClosed: true,
-            includeHistory: false,
-            ownerId: snapshot.ownerId,
-            bookId: snapshot.bookId,
-            books: snapshot.books,
-            accountValue: accountValueForBook,
-          }),
-        });
-        if (!response.ok || cancelled) return;
+        const response = demo
+          ? await fetch("/api/positions/snapshot", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              signal,
+              body: JSON.stringify({
+                positions: book,
+                includeClosed: true,
+                includeHistory: false,
+                ownerId,
+                bookId,
+                books,
+                accountValue: accountValueForBook,
+              }),
+            })
+          : await fetch(`/api/positions?${params}`, { cache: "no-store", signal });
+        if (!response.ok) throw new Error("Refresh failed");
         const next = (await response.json()) as PositionsSnapshot;
-        if (!cancelled && snapshotBelongsToView(next, viewedOwnerRef.current)) {
-          setPollError(null);
+        if (
+          signal.aborted ||
+          snapshotRef.current !== snapshot ||
+          !snapshotBelongsToView(next, viewedOwnerRef.current) ||
+          (next.bookId && next.bookId !== bookId)
+        ) return;
+        setPollError(null);
+        if (demo) {
           setSnapshot({
             ...next,
-            books: mergeOwnerBooks(
-              next.books,
-              next.ownerId || snapshot.ownerId,
-            ),
-            bookId: next.bookId || snapshot.bookId,
+            books: mergeOwnerBooks(next.books, ownerId),
+            bookId: next.bookId || bookId,
           });
-        }
-      } catch {
-        if (!cancelled) {
-          setPollError(
-            "Live marks did not refresh. Showing last good snapshot.",
-          );
-        }
-      }
-    }
-    const timeout = window.setTimeout(pull, 2_000);
-    const interval = window.setInterval(pull, POLL_MS);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timeout);
-      window.clearInterval(interval);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- quotes poll keyed to book + owner; books array would retrigger
-  }, [accountValueForBook, book, demo, snapshot.bookId, snapshot.ownerId]);
-
-  useEffect(() => {
-    if (demo || snapshot.persistence !== "supabase") {
-      return;
-    }
-    let cancelled = false;
-    async function pull() {
-      if (document.visibilityState === "hidden") return;
-      const ownerId = viewedOwnerRef.current;
-      if (ownerId !== snapshot.ownerId) return;
-      try {
-        const params = new URLSearchParams({
-          includeClosed: "1",
-          owner: ownerId,
-        });
-        if (snapshot.bookId) params.set("book", snapshot.bookId);
-        const response = await fetch(`/api/positions?${params}`, {
-          cache: "no-store",
-        });
-        if (!response.ok || cancelled) {
-          if (!response.ok && !cancelled) {
-            setPollError(
-              "Live marks did not refresh. Showing last good snapshot.",
-            );
+        } else {
+          const merged = mergePolledSnapshot(snapshot, next);
+          setSnapshot(merged);
+          if (!merged.ownerLocked) {
+            rememberLots(merged.bookId || merged.ownerId, recordsFromSnapshot(merged));
           }
-          return;
-        }
-        const next = (await response.json()) as PositionsSnapshot;
-        if (cancelled || !snapshotBelongsToView(next, viewedOwnerRef.current)) {
-          return;
-        }
-        const merged = mergePolledSnapshot(snapshotRef.current, next);
-        setPollError(null);
-        setSnapshot(merged);
-        if (!merged.ownerLocked) {
-          rememberLots(
-            merged.bookId || merged.ownerId,
-            recordsFromSnapshot(merged),
-          );
         }
       } catch {
-        if (!cancelled) {
-          setPollError(
-            "Live marks did not refresh. Showing last good snapshot.",
-          );
-        }
+        if (!signal.aborted) setPollError("Marks did not refresh. Showing the last snapshot.");
       }
-    }
-    const timeout = window.setTimeout(pull, 2_000);
-    const interval = window.setInterval(pull, POLL_MS);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timeout);
-      window.clearInterval(interval);
-    };
-  }, [
-    demo,
-    snapshot.bookId,
-    snapshot.ownerId,
-    snapshot.ownerLocked,
-    snapshot.persistence,
-  ]);
-
-  useEffect(() => {
-    if (demo || snapshot.persistence !== "supabase") return;
-    let cancelled = false;
-    async function pullClosed() {
-      if (document.visibilityState === "hidden") return;
-      const ownerId = viewedOwnerRef.current;
-      if (ownerId !== snapshot.ownerId) return;
-      try {
-        const params = new URLSearchParams({
-          includeClosed: "1",
-          owner: ownerId,
-        });
-        if (snapshot.bookId) params.set("book", snapshot.bookId);
-        const response = await fetch(`/api/positions?${params}`, {
-          cache: "no-store",
-        });
-        if (!response.ok || cancelled) return;
-        const next = (await response.json()) as PositionsSnapshot;
-        if (cancelled || !snapshotBelongsToView(next, viewedOwnerRef.current)) {
-          return;
-        }
-        setSnapshot(next);
-        if (!next.ownerLocked) {
-          rememberLots(next.bookId || next.ownerId, recordsFromSnapshot(next));
-        }
-      } catch {
-        /* keep last valid closed lots */
-      }
-    }
-    function onVisible() {
-      if (document.visibilityState === "visible") void pullClosed();
-    }
-    const interval = window.setInterval(pullClosed, CLOSED_REFRESH_MS);
-    window.addEventListener("focus", onVisible);
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      cancelled = true;
-      window.clearInterval(interval);
-      window.removeEventListener("focus", onVisible);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [
-    demo,
-    snapshot.bookId,
-    snapshot.ownerId,
-    snapshot.ownerLocked,
-    snapshot.persistence,
-  ]);
+    },
+  );
 
   useEffect(() => {
     if (!moreOpen) return;
