@@ -29,10 +29,18 @@ export type DashboardBookImpact = {
   usingFixtures: boolean;
 };
 
-export function isPositionsSnapshot(value: unknown): value is PositionsSnapshot {
+export function isBookImpact(value: unknown): value is DashboardBookImpact {
   if (!value || typeof value !== "object") return false;
-  const row = value as Partial<PositionsSnapshot>;
-  return Array.isArray(row.positions) && Boolean(row.summary) && typeof row.asOf === "string";
+  const row = value as Partial<DashboardBookImpact>;
+  return (
+    typeof row.asOf === "string" &&
+    typeof row.ownerLocked === "boolean" &&
+    typeof row.openCount === "number" &&
+    Array.isArray(row.openTickers) &&
+    row.openTickers.every((ticker) => typeof ticker === "string") &&
+    Array.isArray(row.contributors) &&
+    row.contributors.every((item) => typeof item?.ticker === "string")
+  );
 }
 
 const CONTRIBUTOR_CAP = 4;

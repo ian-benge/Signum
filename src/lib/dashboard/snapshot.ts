@@ -288,29 +288,24 @@ export async function loadDashboardSnapshot(options: {
   let cached = cache.getDashboardSnapshot();
   const lastRefreshAt = cache.getMeta().lastSuccessfulRefreshAt;
   const session = cached?.marketSession ?? inferUsEquitySession();
-  try {
-    await runMarketDataRefresh({
+  const [, storedLists, storedSectors, inBookTickers] = await Promise.all([
+    runMarketDataRefresh({
       env,
       // Browser polling may ask for a live view frequently, but vendor cadence is
       // owned by the refresh service. Seed it from cache metadata and only force
       // the cold-cache path so active tabs cannot bypass configured limits.
       force: !cached,
       lastRefreshAt: lastRefreshAt ? new Date(lastRefreshAt) : null,
-    });
-    cached = cache.getDashboardSnapshot();
-  } catch {
-    cached = cache.getDashboardSnapshot();
-  }
-
+    }).catch(() => null),
+    listStoredWatchlists(options.user).catch(() => ({
+      lists: [] as CoverageWatchlist[],
+      persistence: "unavailable" as const,
+    })),
+    listStoredSectors(options.user).catch(() => ({ sectors: [] })),
+    loadOpenPositionTickers(options.user.firmId).catch(() => [] as string[]),
+  ]);
+  cached = cache.getDashboardSnapshot();
   const providers = providerList(env);
-  const storedLists = await listStoredWatchlists(options.user).catch(() => ({
-    lists: [] as CoverageWatchlist[],
-    persistence: "unavailable" as const,
-  }));
-  const storedSectors = await listStoredSectors(options.user).catch(() => ({
-    sectors: [] as Awaited<ReturnType<typeof listStoredSectors>>["sectors"],
-    persistence: storedLists.persistence,
-  }));
   const visible = visibleOverviewLists(storedLists.lists, options.user.id);
   const listSources = toWatchlistSources(visible);
   const { sources, selectedId } = watchlistSourcesForSelection({
@@ -320,9 +315,6 @@ export async function loadDashboardSnapshot(options: {
     sectorId: options.sectorId,
   });
   const persistence = storedLists.persistence;
-  const inBookTickers = await loadOpenPositionTickers(
-    options.user.firmId,
-  ).catch(() => [] as string[]);
 
   async function loadWatchlist(tape: DashboardSnapshot["tape"]) {
     if (persistence === "unavailable") {
@@ -341,14 +333,12 @@ export async function loadDashboardSnapshot(options: {
     );
   }
 
+  const [watchlist, latestReport] = await Promise.all([
+    loadWatchlist(cached?.tape ?? []),
+    cached ? latestLiveReport(options.user.firmId) : null,
+  ]);
   if (!cached) {
-    const watchlist = await loadWatchlist([]);
-    const research = await getDashboardResearch(env).catch(() => ({
-      headlines: [] as DashboardSnapshot["headlines"],
-      calendar: [] as DashboardSnapshot["calendar"],
-      fetchedAt: new Date().toISOString(),
-      intelligence: null,
-    }));
+    const research = await getDashboardResearch(env);
     return unavailableDashboard(licenseWarning, {
       headlines: research.headlines,
       calendar: research.calendar,
@@ -366,7 +356,6 @@ export async function loadDashboardSnapshot(options: {
     });
   }
 
-  const watchlist = await loadWatchlist(cached.tape);
   const coverage = buildDashboardCoverageDigest({
     user: options.user,
     tape: cached.tape,
@@ -380,13 +369,7 @@ export async function loadDashboardSnapshot(options: {
     coverage: coverageFromCollections(storedLists.lists, storedSectors.sectors),
     quotes: quotesFromWatchlist(watchlist.rows, cached.marketSession),
     session: cached.marketSession,
-  }).catch(() => ({
-    headlines: [] as DashboardSnapshot["headlines"],
-    calendar: [] as DashboardSnapshot["calendar"],
-    fetchedAt: new Date().toISOString(),
-    intelligence: null,
-  }));
-  const latestReport = await latestLiveReport(options.user.firmId);
+  });
 
   return {
     asOf: cached.asOf,

@@ -7,7 +7,7 @@ const ffEvents: NormalizedCalendarEvent[] = [];
 const newsItems: NormalizedNewsItem[] = [];
 
 vi.mock("@/lib/intelligence/service", () => ({
-  getIntelligenceBundle: async () =>
+  getIntelligenceBundle: vi.fn(async () =>
     ({
       events: [],
       headlines: newsItems,
@@ -16,14 +16,16 @@ vi.mock("@/lib/intelligence/service", () => ({
       sources: [],
       fetchedAt: new Date().toISOString(),
       stale: false,
-    }) satisfies IntelligenceBundle,
+    }) satisfies IntelligenceBundle),
   resetIntelligenceCache: () => undefined,
 }));
 
 vi.mock("@/lib/market-data/catalyst-calendar-load", () => ({
-  loadDashboardCatalystCalendar: async () => ffEvents,
+  loadDashboardCatalystCalendar: vi.fn(async () => ffEvents),
 }));
 
+import { loadDashboardCatalystCalendar } from "@/lib/market-data/catalyst-calendar-load";
+import { getIntelligenceBundle } from "@/lib/intelligence/service";
 import {
   getDashboardResearch,
   resetDashboardResearchCache,
@@ -39,9 +41,24 @@ const env = {
 
 describe("getDashboardResearch", () => {
   beforeEach(() => {
+    vi.clearAllMocks();
     resetDashboardResearchCache();
     newsItems.length = 0;
     ffEvents.length = 0;
+  });
+
+  it("shares the calendar but never another request's coverage context", async () => {
+    const first = { coverageTickers: ["AMD"] };
+    const second = { coverageTickers: ["NVDA"] };
+    await Promise.all([
+      getDashboardResearch(env, first),
+      getDashboardResearch(env, second),
+    ]);
+    expect(loadDashboardCatalystCalendar).toHaveBeenCalledOnce();
+    expect(getIntelligenceBundle).toHaveBeenCalledWith(env, first);
+    expect(getIntelligenceBundle).toHaveBeenCalledWith(env, second);
+    await getDashboardResearch(env, { force: true });
+    expect(loadDashboardCatalystCalendar).toHaveBeenCalledTimes(2);
   });
 
   it("returns RSS headlines without mock copy or mixed calendars", async () => {

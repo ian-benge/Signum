@@ -20,11 +20,11 @@ import { SessionIntelligence } from "@/components/intel/SessionIntelligence";
 import { StaleBanner } from "@/components/ui/StaleBanner";
 import {
   attachMovesToBookImpact,
-  compactBookImpact,
   emptyBookImpact,
-  isPositionsSnapshot,
+  isBookImpact,
   type DashboardBookImpact,
 } from "@/lib/dashboard/book-impact";
+import { pollWhileVisible } from "@/lib/dashboard/visible-poll";
 import { buildFocusContext } from "@/lib/dashboard/focus-context";
 import type { DashboardSnapshot } from "@/lib/fixtures/dashboard";
 import { buildAttentionItems } from "@/lib/market-data/overview-attention";
@@ -85,16 +85,10 @@ export function LiveMarketOverview({
     ),
   );
   const pickRef = useRef<CoveragePick | null>(pick);
-  const movesRef = useRef(data.intelligence?.moves);
-  const skipInitialPollDelay = useRef(false);
-
-  useEffect(() => {
-    pickRef.current = pick;
-  }, [pick]);
-
-  useEffect(() => {
-    movesRef.current = data.intelligence?.moves;
-  }, [data.intelligence?.moves]);
+  const initialPick = useRef(pick);
+  const collectionRequest = useRef<AbortController | null>(null);
+  const [collectionError, setCollectionError] = useState<string | null>(null);
+  useEffect(() => () => collectionRequest.current?.abort(), []);
 
   function selectSymbol(ticker: string) {
     setFocusSymbol(ticker);
@@ -124,81 +118,55 @@ export function LiveMarketOverview({
 
   useEffect(() => {
     if (!live) return;
-    let cancelled = false;
-    const requested = pickRef.current;
-    const delay = skipInitialPollDelay.current ? 0 : 1_500;
-    skipInitialPollDelay.current = true;
-
-    async function pull() {
-      if (document.visibilityState === "hidden") return;
+    // The server already assembled a snapshot at entry. A collection
+    // change needs an immediate refresh, but not a second watchlist fetch.
+    const delay = pick === initialPick.current && !initial.stale ? LIVE_POLL_MS : 0;
+    return pollWhileVisible(async (signal) => {
       try {
         const params = new URLSearchParams({ live: "1" });
-        if (requested?.type === "sector") params.set("sectorId", requested.id);
-        else if (requested?.id) params.set("listId", requested.id);
+        if (pick?.type === "sector") params.set("sectorId", pick.id);
+        else if (pick?.id) params.set("listId", pick.id);
         const response = await fetch(`/api/dashboard?${params.toString()}`, {
           cache: "no-store",
+          signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
         });
-        if (cancelled) return;
+        if (signal.aborted || pickRef.current !== pick) return;
         if (!response.ok) {
           setRefreshError(
             `Live refresh failed (${response.status}). Showing last successful snapshot.`,
           );
           return;
         }
-        if (
-          (pickRef.current || requested) &&
-          !sameCoveragePick(pickRef.current, requested)
-        ) {
-          return;
-        }
         const next = (await response.json()) as DashboardSnapshot;
-        if (cancelled) return;
-        if (
-          (pickRef.current || requested) &&
-          !sameCoveragePick(pickRef.current, requested)
-        ) {
-          return;
-        }
+        if (signal.aborted || pickRef.current !== pick) return;
         setData(next);
         setRefreshError(null);
-        setListOverride((current) => {
-          if (!current) return null;
-          if (current.listId === next.watchlist?.listId) return null;
-          if (pickRef.current && current.listId !== pickRef.current.id)
-            return null;
-          return current;
-        });
+        setCollectionError(pick && next.watchlist?.listId !== pick.id
+          ? "Selected coverage is unavailable."
+          : null);
       } catch {
-        if (!cancelled) {
+        if (!signal.aborted && pickRef.current === pick) {
           setRefreshError(
             "Live refresh failed. Showing last successful snapshot. Tape, news, and calendars keep their own source labels.",
           );
         }
       }
-    }
-
-    const timeout = window.setTimeout(() => void pull(), delay);
-    const interval = window.setInterval(() => void pull(), LIVE_POLL_MS);
-    const onVisible = () => {
-      if (document.visibilityState === "visible") void pull();
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timeout);
-      window.clearInterval(interval);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [live, pick?.id, pick?.type]);
+    }, LIVE_POLL_MS, delay);
+  }, [live, pick, initial.stale]);
 
   useEffect(() => {
     if (!live) return;
-    let cancelled = false;
-    async function pullBook() {
-      if (document.visibilityState === "hidden") return;
+    return pollWhileVisible(async (signal) => {
       try {
-        const response = await fetch("/api/positions", { cache: "no-store" });
-        if (cancelled) return;
+        const response = await fetch("/api/dashboard?view=book", {
+          cache: "no-store",
+          signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+        });
+        if (signal.aborted) return;
+        if (response.status === 401 || response.status === 403) {
+          setBook(emptyBookImpact("Sign in again to view the book."));
+          return;
+        }
         if (!response.ok) {
           setBook((prev) => ({
             ...prev,
@@ -208,8 +176,8 @@ export function LiveMarketOverview({
           return;
         }
         const payload: unknown = await response.json();
-        if (cancelled) return;
-        if (!isPositionsSnapshot(payload)) {
+        if (signal.aborted) return;
+        if (!isBookImpact(payload)) {
           setBook((prev) => ({
             ...prev,
             error:
@@ -218,9 +186,9 @@ export function LiveMarketOverview({
           }));
           return;
         }
-        setBook(compactBookImpact(payload, movesRef.current ?? []));
+        setBook(payload);
       } catch {
-        if (!cancelled) {
+        if (!signal.aborted) {
           setBook((prev) => ({
             ...prev,
             error: "Book refresh failed. Showing last successful blotter.",
@@ -228,18 +196,17 @@ export function LiveMarketOverview({
           }));
         }
       }
-    }
-    void pullBook();
-    const interval = window.setInterval(() => void pullBook(), BOOK_POLL_MS);
-    return () => {
-      cancelled = true;
-      window.clearInterval(interval);
-    };
-  }, [live]);
+    }, BOOK_POLL_MS, initialBookImpact ? BOOK_POLL_MS : 0);
+  }, [live, initialBookImpact]);
 
   async function selectCollection(next: CoveragePick) {
-    if (sameCoveragePick(next, pickRef.current)) return;
+    if (sameCoveragePick(next, pickRef.current) && !collectionError) return;
+    collectionRequest.current?.abort();
+    setCollectionError(null);
     writePick(next);
+    if (live) return;
+    const controller = new AbortController();
+    collectionRequest.current = controller;
     try {
       const params =
         next.type === "sector"
@@ -247,16 +214,32 @@ export function LiveMarketOverview({
           : `listId=${encodeURIComponent(next.id)}`;
       const response = await fetch(`/api/market/watchlist?${params}`, {
         cache: "no-store",
+        signal: controller.signal,
       });
-      if (!response.ok) return;
-      if (!sameCoveragePick(pickRef.current, next)) return;
-      setListOverride((await response.json()) as DashboardWatchlistSnapshot);
+      if (!response.ok) throw new Error("Unavailable");
+      const result = (await response.json()) as DashboardWatchlistSnapshot;
+      if (result.listId !== next.id) throw new Error("Coverage mismatch");
+      if (!controller.signal.aborted) setListOverride(result);
     } catch {
-      /* keep last */
+      if (!controller.signal.aborted) setCollectionError("Selected coverage is unavailable.");
     }
   }
 
-  const watchlist = watchlistForPick(pick, listOverride, data.watchlist);
+  const current = watchlistForPick(pick, listOverride, data.watchlist);
+  const watchlist = useMemo(() => {
+    if (!pick || !current || current.listId === pick.id) return current;
+    return {
+      ...current,
+      listId: pick.id,
+      listName: "Selected coverage",
+      rows: [],
+      symbols: [],
+      quotedCount: 0,
+      requestedCount: 0,
+      stale: true,
+      error: collectionError ?? refreshError ?? "Loading coverage…",
+    };
+  }, [collectionError, current, pick, refreshError]);
   const bookDigest = useMemo(
     () => attachMovesToBookImpact(book, data.intelligence?.moves ?? []),
     [book, data.intelligence?.moves],
@@ -295,6 +278,9 @@ export function LiveMarketOverview({
   const unhealthyCount = data.providers.filter(
     (provider) => provider.health === "degraded" || provider.health === "down",
   ).length;
+  const stale = data.stale || Boolean(refreshError);
+  const latencyClass = stale && data.latencyClass !== "unavailable" ? "stale" : data.latencyClass;
+  const coverageLabel = refreshError ? "Last snapshot · stale" : data.latencyCoverageLabel;
 
   const shared = useMemo(
     () => buildSharedMarketAnalytics({ quotes: data.tape }),
@@ -332,17 +318,17 @@ export function LiveMarketOverview({
         quotes: data.tape,
         asOf: data.asOf,
         marketSession: data.marketSession,
-        latencyClass: data.latencyClass,
+        latencyClass,
         feedCoverage: data.feedCoverage,
-        coverageLabel: data.latencyCoverageLabel,
+        coverageLabel,
         breadthSupported: data.breadthSupported,
       }),
     [
       data.asOf,
       data.breadthSupported,
       data.feedCoverage,
-      data.latencyClass,
-      data.latencyCoverageLabel,
+      latencyClass,
+      coverageLabel,
       data.marketSession,
       data.tape,
     ],
@@ -413,8 +399,8 @@ export function LiveMarketOverview({
       <OverviewStatusChrome
         session={data.marketSession}
         asOf={data.asOf}
-        coverageLabel={data.latencyCoverageLabel}
-        latencyClass={data.latencyClass}
+        coverageLabel={coverageLabel}
+        latencyClass={latencyClass}
         providerCount={data.providers.length}
         unhealthyCount={unhealthyCount}
         licenseWarning={data.licenseWarning}
@@ -442,7 +428,7 @@ export function LiveMarketOverview({
         </div>
       </div>
 
-      {data.stale && data.latencyClass !== "unavailable" ? (
+      {stale && latencyClass !== "unavailable" ? (
         <StaleBanner asOf={data.asOf} />
       ) : null}
 
@@ -451,7 +437,7 @@ export function LiveMarketOverview({
         initialSymbol={focusSymbol}
         symbol={focusSymbol}
         onSymbolChange={selectSymbol}
-        coverageLabel={data.latencyCoverageLabel ?? null}
+        coverageLabel={coverageLabel ?? null}
         asOf={data.asOf}
         mode={chartMode}
         marketSession={data.marketSession}
@@ -460,13 +446,13 @@ export function LiveMarketOverview({
 
       <DashboardMarketBoard
         quotes={data.tape}
-        latencyCoverageLabel={data.latencyCoverageLabel}
+        latencyCoverageLabel={coverageLabel}
         asOf={data.asOf}
         marketSession={data.marketSession}
         symbol={focusSymbol}
         onSelectSymbol={selectSymbol}
         feedCoverage={data.feedCoverage}
-        latencyClass={data.latencyClass}
+        latencyClass={latencyClass}
         breadthSupported={data.breadthSupported}
         breadthExplanation={data.breadthExplanation}
         calendar={data.calendar}
