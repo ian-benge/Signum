@@ -3,6 +3,36 @@ export const MARKET_TIME_ZONE = "America/Chicago";
 const PRICE_0_DECIMAL = new Set(["BTC-USD", "ETH-USD"]);
 const PRICE_3_DECIMAL = new Set(["UUP"]);
 
+// Only formatters are shared, never the underlying quotes or session data.
+const times = new Map<number, Intl.DateTimeFormat>();
+const decimals = new Map<number, Intl.NumberFormat>();
+const dollars = new Map<number, Intl.NumberFormat>();
+const compactUsd = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  notation: "compact",
+  // Node and Chrome have different compact-currency defaults.
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 1,
+});
+const volumes = [0, 1].map((maximumFractionDigits) =>
+  new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits }),
+);
+
+function fixed(digits: number, currency = false) {
+  const cache = currency ? dollars : decimals;
+  let formatter = cache.get(digits);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat("en-US", {
+      ...(currency ? { style: "currency", currency: "USD" } : {}),
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    });
+    if (Number.isInteger(digits)) cache.set(digits, formatter);
+  }
+  return formatter;
+}
+
 function asDate(value: string | Date): Date {
   return value instanceof Date ? value : new Date(value);
 }
@@ -15,16 +45,22 @@ export function formatMarketDateTime(
   const date = asDate(value);
   if (Number.isNaN(date.getTime())) return "—";
 
-  const formatted = new Intl.DateTimeFormat("en-US", {
-    timeZone: MARKET_TIME_ZONE,
-    month: options.date === false ? undefined : "short",
-    day: options.date === false ? undefined : "numeric",
-    year: options.date === false ? undefined : "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    second: options.seconds ? "2-digit" : undefined,
-    hour12: true,
-  })
+  const key = (options.date === false ? 0 : 2) + (options.seconds ? 1 : 0);
+  let formatter = times.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-US", {
+      timeZone: MARKET_TIME_ZONE,
+      month: options.date === false ? undefined : "short",
+      day: options.date === false ? undefined : "numeric",
+      year: options.date === false ? undefined : "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      second: options.seconds ? "2-digit" : undefined,
+      hour12: true,
+    });
+    times.set(key, formatter);
+  }
+  const formatted = formatter
     .format(date)
     .replace(/\bAM\b/, "a.m.")
     .replace(/\bPM\b/, "p.m.");
@@ -51,10 +87,7 @@ export function formatPrice(
       : Math.abs(value) < 1
         ? 4
         : 2;
-  return new Intl.NumberFormat("en-US", {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  }).format(value);
+  return fixed(digits).format(value);
 }
 
 export function formatSignedPercent(
@@ -81,20 +114,9 @@ export function formatCurrency(
 ): string {
   if (value == null || !Number.isFinite(value)) return "—";
   if (options.compact && Math.abs(value) >= 10_000) {
-    return new Intl.NumberFormat("en-US", {
-      style: "currency",
-      currency: "USD",
-      notation: "compact",
-      maximumFractionDigits: 1,
-    }).format(value);
+    return compactUsd.format(value);
   }
-  const digits = options.digits ?? 2;
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  }).format(value);
+  return fixed(options.digits ?? 2, true).format(value);
 }
 
 export function formatSignedCurrency(
@@ -115,10 +137,7 @@ export function formatCompactCurrency(value: number | null | undefined): string 
 export function formatQuantity(value: number | null | undefined): string {
   if (value == null || !Number.isFinite(value)) return "—";
   const digits = Number.isInteger(value) ? 0 : Math.abs(value) < 1 ? 4 : 2;
-  return new Intl.NumberFormat("en-US", {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  }).format(value);
+  return fixed(digits).format(value);
 }
 
 export function formatRelativeVolume(value: number | null | undefined): string {
@@ -128,10 +147,7 @@ export function formatRelativeVolume(value: number | null | undefined): string {
 
 export function formatVolume(value: number | null | undefined): string {
   if (value == null || !Number.isFinite(value)) return "—";
-  return new Intl.NumberFormat("en-US", {
-    notation: "compact",
-    maximumFractionDigits: value >= 1_000_000 ? 1 : 0,
-  }).format(value);
+  return volumes[value >= 1_000_000 ? 1 : 0].format(value);
 }
 
 export function marketTone(

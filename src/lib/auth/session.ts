@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { cache } from "react";
 import type { UserRole } from "@/lib/domain/permissions";
 import {
   DEMO_ROLE_COOKIE,
@@ -22,7 +23,9 @@ export type SessionUser = {
 
 const DEMO_FIRM_ID = "a0000000-0000-4000-8000-000000000001";
 
-export async function getSessionUser(): Promise<SessionUser | null> {
+// Layout, page and metadata share a single verified lookup within a React
+// server render. Never persist identities between requests or bypass the proxy.
+export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
   const env = getEnv();
 
   if (canCreateServerClient()) {
@@ -77,7 +80,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   }
 
   return null;
-}
+});
 
 export async function requireSessionUser(): Promise<SessionUser> {
   const user = await getSessionUser();
