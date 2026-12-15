@@ -5,10 +5,34 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AdminWorkspace } from "./AdminWorkspace";
 
-describe("Instrument queue", () => {
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
+}));
+
+describe("Admin workspace", () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+  });
+
+  it("opens the demo team section with names and invitations without loading live queue data", async () => {
+    const request = vi.fn();
+    vi.stubGlobal("fetch", request);
+    render(<AdminWorkspace demoMode />);
+    expect(
+      await screen.findByRole("heading", { name: "Data Operations" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("combobox", { name: /Data Operations section/i }),
+    ).toHaveValue("team");
+    expect(
+      screen.getByRole("list", { name: "Workspace members" }),
+    ).toHaveTextContent("member@demo.local");
+    expect(
+      screen.getByRole("list", { name: "Pending workspace invitations" }),
+    ).toHaveTextContent("analyst@example.com");
+    expect(request).not.toHaveBeenCalled();
   });
 
   it("distinguishes loading and a failed list from an empty queue", async () => {

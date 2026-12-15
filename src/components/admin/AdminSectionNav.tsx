@@ -103,7 +103,7 @@ export function AdminSectionNav({
           htmlFor="admin-section"
           className="text-xs font-medium text-[var(--ib-text-secondary)]"
         >
-          <span className="sr-only">Data Operations </span>Section
+          <span className="sr-only">Data Operations</span> Section
         </label>
         <select
           id="admin-section"

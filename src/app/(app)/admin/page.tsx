@@ -4,7 +4,9 @@ import { getSessionUser } from "@/lib/auth/session";
 import AdminClient from "./AdminClient";
 
 export function generateMetadata() {
-  return { title: isDemoAuthEnabled() ? "Data Operations" : "Instrument queue" };
+  return {
+    title: isDemoAuthEnabled() ? "Data Operations" : "Instrument queue",
+  };
 }
 
 export default async function AdminPage() {

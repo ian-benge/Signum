@@ -559,55 +559,40 @@ export default function DemoAdminWorkspace({
 
           {section === "team" ? (
             <div className="@container space-y-3">
-              <div className="grid min-w-0 items-start gap-3 @min-[950px]:grid-cols-[minmax(0,1.65fr)_minmax(300px,0.85fr)]">
+              <div className="grid min-w-0 items-start gap-3 @min-[720px]:grid-cols-[minmax(0,1.65fr)_minmax(290px,0.85fr)]">
                 <Panel title="Members" bodyClassName="p-0">
-                  <DataTable
-                    caption="Workspace members"
-                    rows={fixtureAdmin.team}
-                    rowKey={(row) => row.id}
-                    columns={[
-                      {
-                        key: "name",
-                        header: "Name",
-                        render: (row) => (
-                          <span className="font-medium text-[var(--ib-text-primary)]">
-                            {row.displayName}
-                          </span>
-                        ),
-                      },
-                      {
-                        key: "email",
-                        header: "Email",
-                        priority: "medium",
-                        render: (row) => (
-                          <span className="text-[var(--ib-text-secondary)]">
-                            {row.email}
-                          </span>
-                        ),
-                      },
-                      {
-                        key: "role",
-                        header: "Role",
-                        render: (row) => <Badge tone="brand">{row.role}</Badge>,
-                      },
-                      {
-                        key: "active",
-                        header: "Access",
-                        align: "right",
-                        render: (row) => (
-                          <Badge tone={row.isActive ? "success" : "neutral"}>
-                            {row.isActive ? "Active" : "Inactive"}
-                          </Badge>
-                        ),
-                      },
-                    ]}
-                  />
+                  <ul
+                    aria-label="Workspace members"
+                    className="divide-y divide-[var(--ib-border-subtle)]"
+                  >
+                    {fixtureAdmin.team.map((member) => (
+                      <li
+                        key={member.id}
+                        className="flex items-center justify-between gap-2 px-3 py-2.5"
+                      >
+                        <div className="min-w-0 [overflow-wrap:anywhere]">
+                          <p className="text-[13px] font-medium">
+                            {member.displayName}{" "}
+                            <span className="text-xs font-normal text-[var(--ib-text-secondary)]">
+                              · {member.role}
+                            </span>
+                          </p>
+                          <p className="text-xs text-[var(--ib-text-secondary)]">
+                            {member.email}
+                          </p>
+                        </div>
+                        <Badge tone={member.isActive ? "positive" : "neutral"}>
+                          {member.isActive ? "Active" : "Inactive"}
+                        </Badge>
+                      </li>
+                    ))}
+                  </ul>
                 </Panel>
 
                 <Panel title="Invite member">
                   <form
                     onSubmit={sendInvite}
-                    className="grid items-end gap-2 @min-[480px]:grid-cols-[minmax(0,1fr)_auto] @min-[950px]:grid-cols-1"
+                    className="grid items-end gap-2 @min-[480px]:grid-cols-[minmax(0,1fr)_auto] @min-[720px]:grid-cols-1"
                   >
                     <div className="min-w-0">
                       <label
@@ -655,40 +640,33 @@ export default function DemoAdminWorkspace({
               </div>
 
               <Panel title="Pending invitations" bodyClassName="p-0">
-                <DataTable
-                  caption="Pending workspace invitations"
-                  rows={invitations}
-                  rowKey={(row) => row.id}
-                  columns={[
-                    {
-                      key: "email",
-                      header: "Email",
-                      render: (row) => row.email,
-                    },
-                    {
-                      key: "role",
-                      header: "Role",
-                      priority: "medium",
-                      render: (row) => <Badge tone="brand">{row.role}</Badge>,
-                    },
-                    {
-                      key: "status",
-                      header: "Status",
-                      render: (row) => (
-                        <Badge tone={workflowTone(row.status)}>
-                          {row.status}
-                        </Badge>
-                      ),
-                    },
-                    {
-                      key: "expires",
-                      header: "Expires",
-                      align: "right",
-                      mono: true,
-                      render: (row) => formatCt(row.expiresAt),
-                    },
-                  ]}
-                />
+                <ul
+                  aria-label="Pending workspace invitations"
+                  className="divide-y divide-[var(--ib-border-subtle)]"
+                >
+                  {invitations.map((invite) => (
+                    <li
+                      key={invite.id}
+                      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 px-3 py-2.5 @min-[620px]:grid-cols-[minmax(0,1fr)_auto_auto]"
+                    >
+                      <p className="text-[13px] font-medium [overflow-wrap:anywhere]">
+                        {invite.email}{" "}
+                        <span className="text-xs font-normal text-[var(--ib-text-secondary)]">
+                          · {invite.role}
+                        </span>
+                      </p>
+                      <Badge tone={workflowTone(invite.status)}>
+                        {invite.status}
+                      </Badge>
+                      <p className="col-span-full text-xs text-[var(--ib-text-secondary)] @min-[620px]:col-span-1">
+                        Expires{" "}
+                        <time dateTime={invite.expiresAt}>
+                          {formatCt(invite.expiresAt)}
+                        </time>
+                      </p>
+                    </li>
+                  ))}
+                </ul>
               </Panel>
             </div>
           ) : null}
