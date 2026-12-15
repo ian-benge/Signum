@@ -33,7 +33,12 @@ it("moves focus and selection together without intercepting edits or reorder con
 });
 
 it("opens a native modal once, even as snapshot updates change its close callback", () => {
-  const show = vi.spyOn(HTMLDialogElement.prototype, "showModal");
+  // jsdom exposes <dialog> but not its top-layer methods.
+  const show = vi.fn(function (this: HTMLDialogElement) {
+    this.open = true;
+  });
+  HTMLDialogElement.prototype.showModal = show;
+  HTMLDialogElement.prototype.close = vi.fn();
   const dismiss = vi.fn();
   function form(onDismiss: () => void) {
     return (
