@@ -14,27 +14,24 @@ import {
 import { reportSectionId } from "@/components/reports/report-format";
 
 function heatClass(pct: number | null): string {
-  if (pct == null) return "bg-[var(--ib-surface-3)] text-[var(--ib-text-muted)]";
-  if (pct > 0.4) return "bg-[var(--market-positive)] text-white";
+  if (pct == null || pct === 0) return "bg-[var(--report-paper-inset)]";
+  if (pct > 0.4)
+    return "bg-[color-mix(in_srgb,var(--market-positive)_50%,var(--report-paper))]";
   if (pct > 0)
-    return "bg-[color-mix(in_srgb,var(--market-positive)_35%,transparent)] text-[var(--report-ink)]";
+    return "bg-[color-mix(in_srgb,var(--market-positive)_22%,var(--report-paper))]";
   if (pct > -0.4)
-    return "bg-[color-mix(in_srgb,var(--market-negative)_35%,transparent)] text-[var(--report-ink)]";
-  return "bg-[var(--market-negative)] text-white";
+    return "bg-[color-mix(in_srgb,var(--market-negative)_22%,var(--report-paper))]";
+  return "bg-[color-mix(in_srgb,var(--market-negative)_50%,var(--report-paper))]";
 }
 
 function signedClass(n: number | null | undefined): string {
-  if (n == null) return "text-[var(--report-ink-secondary)]";
-  return n >= 0
-    ? "text-[var(--market-positive)]"
-    : "text-[var(--market-negative)]";
+  if (n == null || n === 0) return "text-[var(--report-ink-secondary)]";
+  return n > 0
+    ? "text-[color-mix(in_srgb,var(--market-positive)_40%,var(--report-ink))]"
+    : "text-[color-mix(in_srgb,var(--market-negative)_40%,var(--report-ink))]";
 }
 
-export function InstitutionalReportView({
-  document,
-}: {
-  document: ReportDocumentModel;
-}) {
+export function buildInstitutionalReport(document: ReportDocumentModel) {
   const analytics = document.analytics;
   const maxAbs = Math.max(
     0.5,
@@ -63,9 +60,9 @@ export function InstitutionalReportView({
       <p className="text-[15px] leading-7 text-[var(--report-ink-secondary)]">
         {document.executiveSummary}
       </p>
-      <ul className="mt-3 space-y-2 text-sm leading-6 text-[var(--report-ink)]">
+      <ul className="mt-3 list-disc space-y-1 pl-4 text-sm leading-6 text-[var(--report-ink)]">
         {document.executiveBullets.map((b) => (
-          <li key={b}>• {b}</li>
+          <li key={b}>{b}</li>
         ))}
       </ul>
     </>,
@@ -82,11 +79,9 @@ export function InstitutionalReportView({
         {(analytics?.heatmap ?? []).map((cell) => (
           <div
             key={cell.key}
-            className={`min-h-16 p-2 ${heatClass(cell.changePercent)}`}
+            className={`min-w-0 p-2 ${heatClass(cell.changePercent)}`}
           >
-            <p className="font-mono text-[10px] font-semibold tracking-wide">
-              {cell.key}
-            </p>
+            <p className="font-mono text-[11px] font-semibold">{cell.key}</p>
             <p className="mt-1 font-mono text-sm">
               {formatSignedPct(cell.changePercent)}
             </p>
@@ -96,8 +91,8 @@ export function InstitutionalReportView({
       <div className="mt-4 space-y-1.5">
         {(analytics?.relativeBars ?? []).slice(0, 10).map((row) => {
           const width = Math.min(
-            50,
-            (Math.abs(row.vsSpyPct ?? 0) / maxAbs) * 50,
+            100,
+            (Math.abs(row.vsSpyPct ?? 0) / maxAbs) * 100,
           );
           const pos = (row.vsSpyPct ?? 0) >= 0;
           return (
@@ -126,7 +121,9 @@ export function InstitutionalReportView({
                   ) : null}
                 </div>
               </div>
-              <span className={`text-right font-mono ${signedClass(row.vsSpyPct)}`}>
+              <span
+                className={`text-right font-mono ${signedClass(row.vsSpyPct)}`}
+              >
                 vs SPY {formatSignedPct(row.vsSpyPct)}
               </span>
             </div>
@@ -147,7 +144,7 @@ export function InstitutionalReportView({
           key={chain.id}
           className="border-l-2 border-[var(--ib-maroon-650)] bg-[var(--report-paper-inset)] p-3"
         >
-          <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--ib-maroon-650)]">
+          <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--report-ink-secondary)]">
             Event · {chain.causalStatus}
           </p>
           <h3 className="mt-1 text-sm font-semibold text-[var(--report-ink)]">
@@ -155,11 +152,15 @@ export function InstitutionalReportView({
           </h3>
           <dl className="mt-2 space-y-1.5 text-sm leading-6 text-[var(--report-ink-secondary)]">
             <div>
-              <dt className="font-semibold text-[var(--report-ink)]">Why it matters</dt>
+              <dt className="font-semibold text-[var(--report-ink)]">
+                Why it matters
+              </dt>
               <dd>{chain.whyItMatters}</dd>
             </div>
             <div>
-              <dt className="font-semibold text-[var(--report-ink)]">Market impact</dt>
+              <dt className="font-semibold text-[var(--report-ink)]">
+                Market impact
+              </dt>
               <dd className="font-mono text-xs">{chain.marketImpact}</dd>
             </div>
             <div>
@@ -169,7 +170,9 @@ export function InstitutionalReportView({
               <dd>{chain.companySectorImpact}</dd>
             </div>
             <div>
-              <dt className="font-semibold text-[var(--report-ink)]">Potential trade</dt>
+              <dt className="font-semibold text-[var(--report-ink)]">
+                Potential trade
+              </dt>
               <dd>{chain.potentialTrade}</dd>
             </div>
           </dl>
@@ -180,7 +183,12 @@ export function InstitutionalReportView({
 
   push(
     SECTION_TITLES.material_movers,
-    <div className="overflow-x-auto">
+    <div
+      className="overflow-x-auto"
+      tabIndex={0}
+      role="region"
+      aria-label="Material movers"
+    >
       <table className="w-full min-w-[32rem] text-left text-sm">
         <caption className="sr-only">Material movers</caption>
         <thead>
@@ -213,7 +221,8 @@ export function InstitutionalReportView({
     SECTION_TITLES.ai_infrastructure,
     sleeves.length === 0 ? (
       <p className="text-sm text-[var(--report-ink-secondary)]">
-        No AI-infrastructure names in this snapshot. Sleeves omitted, not estimated.
+        No AI-infrastructure names in this snapshot. Sleeves omitted, not
+        estimated.
       </p>
     ) : (
       <div className="space-y-3">
@@ -342,7 +351,7 @@ export function InstitutionalReportView({
       <ul className="space-y-2 text-sm leading-6 text-[var(--report-ink-secondary)]">
         {document.priorEditionChanges.map((row) => (
           <li key={row.thesisId}>
-            <span className="font-mono text-xs text-[var(--ib-maroon-650)]">
+            <span className="font-mono text-xs font-semibold text-[var(--report-ink)]">
               {THESIS_STATUS_LABELS[row.previousStatus]} →{" "}
               {THESIS_STATUS_LABELS[row.currentStatus]}
             </span>
@@ -417,46 +426,29 @@ export function InstitutionalReportView({
     );
   }
 
-  return (
-    <div className="space-y-8">
+  return {
+    blocks,
+    snapshot: (
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {kpis.map(({ ticker, q }) => (
           <div
             key={ticker}
-            className="border-l-2 border-[var(--ib-maroon-650)] bg-[var(--report-paper-inset)] px-3 py-2"
+            className="flex flex-wrap items-baseline justify-between gap-x-2 rounded-[var(--radius-sm)] bg-[var(--report-paper-inset)] px-2.5 py-2"
           >
-            <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-[var(--report-ink-secondary)]">
+            <p className="w-full text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--report-ink-secondary)]">
               {ticker}
             </p>
-            <p className="mt-1 font-mono text-lg text-[var(--report-ink)]">
+            <p className="font-mono text-base font-medium text-[var(--report-ink)]">
               {formatPrice(q?.last)}
             </p>
-            <p className={`font-mono text-xs ${signedClass(q?.changePercent)}`}>
+            <p
+              className={`font-mono text-xs font-semibold ${signedClass(q?.changePercent)}`}
+            >
               {formatSignedPct(q?.changePercent)}
             </p>
           </div>
         ))}
       </div>
-
-      {blocks.map((block, index) => (
-        <section
-          key={block.id}
-          id={block.id}
-          aria-labelledby={`${block.id}-heading`}
-          className="scroll-mt-20 border-t border-[var(--report-rule)] pt-6"
-        >
-          <p className="font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--ib-maroon-650)]">
-            Section {String(index + 1).padStart(2, "0")}
-          </p>
-          <h2
-            id={`${block.id}-heading`}
-            className="mt-2 text-xl font-semibold tracking-[-0.01em] text-[var(--report-ink)]"
-          >
-            {block.title}
-          </h2>
-          <div className="mt-3">{block.node}</div>
-        </section>
-      ))}
-    </div>
-  );
+    ),
+  };
 }
