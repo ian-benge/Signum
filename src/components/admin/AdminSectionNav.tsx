@@ -97,13 +97,13 @@ export function AdminSectionNav({
     sections: group.sections.filter((section) => allowed.includes(section.key)),
   })).filter((group) => group.sections.length > 0);
   return (
-    <aside className="min-w-0 lg:sticky lg:top-4 lg:self-start">
-      <div className="lg:hidden">
+    <aside className="min-w-0 lg:sticky lg:top-16 lg:self-start">
+      <div className="flex items-center gap-3 lg:hidden">
         <label
           htmlFor="admin-section"
-          className="mb-1.5 block font-mono text-[10px] font-medium uppercase tracking-[0.1em] text-[var(--ib-text-muted)]"
+          className="text-xs font-medium text-[var(--ib-text-secondary)]"
         >
-          Data Operations section
+          <span className="sr-only">Data Operations </span>Section
         </label>
         <select
           id="admin-section"
@@ -111,7 +111,7 @@ export function AdminSectionNav({
           onChange={(event) =>
             onMobileChange(event.target.value as AdminSectionKey)
           }
-          className="h-11 w-full rounded-[4px] border border-[var(--ib-border-control)] bg-[var(--ib-surface-1)] px-3 text-sm text-[var(--ib-text-primary)]"
+          className="h-11 min-w-0 flex-1 rounded-[4px] border border-[var(--ib-border-control)] bg-[var(--ib-surface-1)] px-3 text-sm text-[var(--ib-text-primary)] sm:h-9"
         >
           {groups.map((group) => (
             <optgroup key={group.label} label={group.label}>
@@ -137,7 +137,7 @@ export function AdminSectionNav({
                 "mt-2 border-t border-[var(--ib-border-subtle)] pt-2",
             )}
           >
-            <p className="px-2 pb-1.5 font-mono text-[9px] font-medium uppercase tracking-[0.14em] text-[var(--ib-text-muted)]">
+            <p className="px-2 pb-1.5 text-[11px] font-medium uppercase tracking-[0.08em] text-[var(--ib-text-muted)]">
               {group.label}
             </p>
             <ul className="space-y-0.5">
@@ -149,6 +149,7 @@ export function AdminSectionNav({
                     <Link
                       href={`/admin?tab=${section.key}`}
                       aria-current={selected ? "page" : undefined}
+                      title={section.description}
                       className={cn(
                         "relative block rounded-[4px] border-l-2 px-2.5 py-2 transition-colors",
                         selected
@@ -158,9 +159,6 @@ export function AdminSectionNav({
                     >
                       <span className="block text-[13px] font-medium">
                         {section.label}
-                      </span>
-                      <span className="mt-0.5 block text-[10px] leading-4 text-[var(--ib-text-muted)]">
-                        {section.description}
                       </span>
                     </Link>
                   </li>
