@@ -5,10 +5,7 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { Panel } from "@/components/ui/Panel";
 import type { UserRole } from "@/lib/domain/permissions";
-import {
-  canCreateBrowserClient,
-  createClient,
-} from "@/lib/supabase/client";
+import { canCreateBrowserClient, createClient } from "@/lib/supabase/client";
 
 type SessionPanelProps = {
   email: string;
@@ -96,13 +93,24 @@ export function SessionPanel({
   return (
     <Panel
       title="Session"
-      description="Signed-in account for this workspace. Signing out ends this browser session."
+      actions={
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          disabled={pending}
+          aria-busy={pending}
+          onClick={() => void signOut()}
+        >
+          Sign out
+        </Button>
+      }
       bodyClassName="space-y-3 p-3"
     >
-      <dl className="grid min-w-0 gap-3 sm:grid-cols-2">
+      <dl className="grid min-w-0 grid-cols-[minmax(0,1.4fr)_minmax(7rem,1fr)] gap-3 [overflow-wrap:anywhere]">
         <div className="min-w-0">
           <dt className="text-[11px] text-[var(--ib-text-muted)]">Email</dt>
-          <dd className="min-w-0 truncate text-[13px] text-[var(--ib-text-primary)]">
+          <dd className="text-[13px] font-medium text-[var(--ib-text-primary)]">
             {email}
           </dd>
         </div>
@@ -111,7 +119,7 @@ export function SessionPanel({
           <dd className="text-[13px] text-[var(--ib-text-primary)]">{role}</dd>
         </div>
         <div className="min-w-0">
-          <dt className="text-[11px] text-[var(--ib-text-muted)]">Session</dt>
+          <dt className="text-[11px] text-[var(--ib-text-muted)]">Workspace</dt>
           <dd className="text-[13px] text-[var(--ib-text-primary)]">
             {isDemo ? "demo" : "live"}
           </dd>
@@ -120,20 +128,11 @@ export function SessionPanel({
           <dt className="text-[11px] text-[var(--ib-text-muted)]">
             Working timezone
           </dt>
-          <dd className="text-[13px] text-[var(--ib-text-primary)]">{timeZone}</dd>
+          <dd className="text-[13px] text-[var(--ib-text-primary)]">
+            {timeZone}
+          </dd>
         </div>
       </dl>
-      <Button
-        type="button"
-        variant="secondary"
-        disabled={pending}
-        aria-busy={pending}
-        onClick={() => {
-          void signOut();
-        }}
-      >
-        Sign out
-      </Button>
       {error ? (
         <div
           role="alert"

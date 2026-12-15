@@ -76,6 +76,13 @@ describe("TeamAccessPanel", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Passwords do not match",
     );
+    const confirm = screen.getByLabelText("Confirm password");
+    expect(confirm).toHaveFocus();
+    expect(confirm).toHaveAccessibleDescription("Passwords do not match.");
+    expect(confirm).toHaveAttribute("aria-invalid", "true");
+    fireEvent.change(confirm, { target: { value: "desk-pass-1" } });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(confirm).toHaveAttribute("aria-invalid", "false");
     expect(fetchMock).not.toHaveBeenCalled();
     expect(screen.getByLabelText("Password")).toHaveAttribute(
       "type",

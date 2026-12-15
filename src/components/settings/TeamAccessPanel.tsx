@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type FormEvent } from "react";
+import { useMemo, useRef, useState, type FormEvent } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Panel } from "@/components/ui/Panel";
@@ -30,6 +30,8 @@ export function TeamAccessPanel({
   const [role, setRole] = useState<"admin" | "member">("member");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
+  const confirmRef = useRef<HTMLInputElement>(null);
+  const [mismatch, setMismatch] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [pending, setPending] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
@@ -48,17 +50,19 @@ export function TeamAccessPanel({
     const next = randomPassword();
     setPassword(next);
     setConfirm(next);
+    setMismatch(false);
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending) return;
+    setFeedback(null);
     if (password !== confirm) {
-      setFeedback({ tone: "error", message: "Passwords do not match." });
+      setMismatch(true);
+      confirmRef.current?.focus();
       return;
     }
     setPending(true);
-    setFeedback(null);
     try {
       const response = await fetch("/api/admin/users", {
         method: "POST",
@@ -88,6 +92,7 @@ export function TeamAccessPanel({
       setRole("member");
       setPassword("");
       setConfirm("");
+      setShowPassword(false);
       const saved = payload.demo
         ? "Demo session only — this user was not saved to the live desk."
         : payload.created
@@ -106,14 +111,22 @@ export function TeamAccessPanel({
   }
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+    <div className="grid min-w-0 items-start gap-3 md:grid-cols-2">
       <Panel
         title="Add user"
-        description="Creates a sign-in for this desk. Admins only. Email alerts still go to every active member."
         actions={<Badge tone="brand">Admin only</Badge>}
         bodyClassName="p-3"
       >
-        <form onSubmit={handleSubmit} className="space-y-3" autoComplete="off">
+        <form
+          onSubmit={handleSubmit}
+          className="space-y-2.5"
+          autoComplete="off"
+        >
+          <p className="text-xs leading-5 text-[var(--ib-text-secondary)]">
+            {demo
+              ? "Demo only. No live login will be created."
+              : "All active members receive email alerts."}
+          </p>
           <div>
             <label
               htmlFor="team-email"
@@ -126,64 +139,66 @@ export function TeamAccessPanel({
               type="email"
               required
               autoComplete="off"
-              className="field-control"
+              className="field-control text-sm"
               value={email}
               onChange={(event) => setEmail(event.target.value)}
               disabled={pending}
             />
           </div>
-          <div>
-            <label
-              htmlFor="team-name"
-              className="mb-1 block text-xs font-medium text-[var(--ib-text-secondary)]"
-            >
-              Display name
-            </label>
-            <input
-              id="team-name"
-              type="text"
-              maxLength={80}
-              autoComplete="off"
-              className="field-control"
-              value={displayName}
-              onChange={(event) => setDisplayName(event.target.value)}
-              disabled={pending}
-              placeholder="Optional"
-            />
+          <div className="grid grid-cols-[minmax(0,1fr)_7rem] gap-2">
+            <div className="min-w-0">
+              <label
+                htmlFor="team-name"
+                className="mb-1 block text-xs font-medium text-[var(--ib-text-secondary)]"
+              >
+                Display name
+              </label>
+              <input
+                id="team-name"
+                type="text"
+                maxLength={80}
+                autoComplete="off"
+                className="field-control text-sm"
+                value={displayName}
+                onChange={(event) => setDisplayName(event.target.value)}
+                disabled={pending}
+                placeholder="Optional"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="team-role"
+                className="mb-1 block text-xs font-medium text-[var(--ib-text-secondary)]"
+              >
+                Role
+              </label>
+              <select
+                id="team-role"
+                className="field-control text-sm"
+                value={role}
+                onChange={(event) =>
+                  setRole(event.target.value as "admin" | "member")
+                }
+                disabled={pending}
+              >
+                <option value="member">Member</option>
+                <option value="admin">Admin</option>
+              </select>
+            </div>
           </div>
           <div>
-            <label
-              htmlFor="team-role"
-              className="mb-1 block text-xs font-medium text-[var(--ib-text-secondary)]"
-            >
-              Role
-            </label>
-            <select
-              id="team-role"
-              className="field-control"
-              value={role}
-              onChange={(event) =>
-                setRole(event.target.value as "admin" | "member")
-              }
-              disabled={pending}
-            >
-              <option value="member">Member</option>
-              <option value="admin">Admin</option>
-            </select>
-          </div>
-          <div>
-            <div className="mb-1 flex items-center justify-between gap-2">
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2">
               <label
                 htmlFor="team-password"
                 className="text-xs font-medium text-[var(--ib-text-secondary)]"
               >
                 Password
               </label>
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  className="text-[11px] text-[var(--ib-maroon-300)] hover:underline"
-                  aria-pressed={showPassword}
+                  className="min-h-11 px-1 text-xs text-[var(--ib-maroon-300)] hover:underline sm:min-h-8"
+                  aria-controls="team-password team-confirm"
                   onClick={() => setShowPassword((open) => !open)}
                   disabled={pending}
                 >
@@ -191,7 +206,7 @@ export function TeamAccessPanel({
                 </button>
                 <button
                   type="button"
-                  className="text-[11px] text-[var(--ib-maroon-300)] hover:underline"
+                  className="min-h-11 px-1 text-xs text-[var(--ib-maroon-300)] hover:underline sm:min-h-8"
                   onClick={fillGeneratedPassword}
                   disabled={pending}
                 >
@@ -206,9 +221,13 @@ export function TeamAccessPanel({
               minLength={8}
               maxLength={72}
               autoComplete="new-password"
-              className="field-control font-mono"
+              className="field-control font-mono text-sm"
+              aria-describedby="team-password-help"
               value={password}
-              onChange={(event) => setPassword(event.target.value)}
+              onChange={(event) => {
+                setPassword(event.target.value);
+                setMismatch(false);
+              }}
               disabled={pending}
             />
           </div>
@@ -221,20 +240,38 @@ export function TeamAccessPanel({
             </label>
             <input
               id="team-confirm"
+              ref={confirmRef}
+              aria-invalid={mismatch}
+              aria-describedby={mismatch ? "team-confirm-error" : undefined}
               type={showPassword ? "text" : "password"}
               required
               minLength={8}
               maxLength={72}
               autoComplete="new-password"
-              className="field-control font-mono"
+              className="field-control font-mono text-sm"
               value={confirm}
-              onChange={(event) => setConfirm(event.target.value)}
+              onChange={(event) => {
+                setConfirm(event.target.value);
+                setMismatch(false);
+              }}
               disabled={pending}
             />
+            {mismatch ? (
+              <p
+                id="team-confirm-error"
+                role="alert"
+                className="mt-1 text-xs text-[var(--market-negative)]"
+              >
+                Passwords do not match.
+              </p>
+            ) : null}
           </div>
-          <p className="text-[11px] leading-4 text-[var(--ib-text-muted)]">
-            Share the password with them out of band. It is not emailed and is
-            not stored in this app after you submit.
+          <p
+            id="team-password-help"
+            className="text-xs leading-5 text-[var(--ib-text-muted)]"
+          >
+            Use 8–72 characters. Share the password separately; it won’t be
+            emailed or shown again.
           </p>
           <Button
             type="submit"
@@ -257,17 +294,18 @@ export function TeamAccessPanel({
               {feedback.message}
             </div>
           ) : null}
-          {demo ? (
-            <p className="text-[11px] text-[var(--ib-text-muted)]">
-              Demo mode will not create a live login.
-            </p>
-          ) : null}
         </form>
       </Panel>
 
       <Panel
         title="Desk members"
-        description="People who can sign in to this workspace."
+        actions={
+          listError ? undefined : (
+            <span className="text-xs text-[var(--ib-text-secondary)]">
+              {sorted.filter((member) => member.isActive).length} active
+            </span>
+          )
+        }
         bodyClassName={listError || sorted.length === 0 ? "p-3" : "p-0"}
       >
         {listError ? (
@@ -286,17 +324,20 @@ export function TeamAccessPanel({
             {sorted.map((row) => (
               <li
                 key={row.id}
-                className="flex min-w-0 items-baseline justify-between gap-3 px-3 py-2.5"
+                className="flex min-w-0 items-center justify-between gap-3 px-3 py-2.5"
               >
-                <div className="min-w-0">
-                  <p className="truncate text-[13px] text-[var(--ib-text-primary)]">
+                <div className="min-w-0 [overflow-wrap:anywhere]">
+                  <p className="text-[13px] font-medium text-[var(--ib-text-primary)]">
                     {row.email}
                   </p>
-                  <p className="text-[11px] text-[var(--ib-text-muted)]">
-                    {row.displayName || "—"} · {row.role} ·{" "}
-                    {row.isActive ? "Active" : "Inactive"}
+                  <p className="text-xs text-[var(--ib-text-muted)]">
+                    {row.displayName ? `${row.displayName} · ` : null}
+                    {row.role}
                   </p>
                 </div>
+                <Badge tone={row.isActive ? "positive" : "neutral"}>
+                  {row.isActive ? "Active" : "Inactive"}
+                </Badge>
               </li>
             ))}
           </ul>
