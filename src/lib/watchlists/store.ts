@@ -1,3 +1,4 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
 import type { SessionUser } from "@/lib/auth/session";
 import { fixturesEnabled } from "@/lib/api/http";
 import {
@@ -69,7 +70,6 @@ type WatchlistRow = {
 };
 
 type InstrumentEmbed = {
-  id: string;
   symbol: string;
   name: string;
   security_type?: string | null;
@@ -82,7 +82,6 @@ type InstrumentEmbed = {
 };
 
 type ItemRow = {
-  id: string;
   watchlist_id?: string;
   sector_id?: string;
   notes: string | null;
@@ -121,12 +120,12 @@ type SectorRow = {
 };
 
 const INSTRUMENT_EMBED =
-  "id, symbol, name, security_type, leverage_multiple, is_inverse, is_otc, resolution_status, underlying_symbol, exchange";
+  "symbol, name, security_type, leverage_multiple, is_inverse, is_otc, resolution_status, underlying_symbol, exchange";
 const WATCHLIST_SELECT =
   "id, firm_id, name, description, is_default, visibility, purpose, nav_group, owner_id, archived_at, sort_order, created_by, created_at, updated_at";
 const SECTOR_SELECT =
   "id, firm_id, slug, name, description, kind, nav_group, parent_id, benchmark_symbol, last_reviewed_at, review_by, expires_at, source_url, screen_key, is_system, archived_at, sort_order, created_at, updated_at";
-const ITEM_SELECT = `id, notes, tags, sort_order, role, tier, rationale, source_url, confidence, review_by, expires_at, instruments ( ${INSTRUMENT_EMBED} )`;
+const ITEM_SELECT = `notes, tags, sort_order, role, tier, rationale, source_url, confidence, review_by, expires_at, instruments ( ${INSTRUMENT_EMBED} )`;
 
 function asVisibility(value: string | null | undefined): WatchlistVisibility {
   return value === "personal" ? "personal" : "shared";
@@ -139,16 +138,32 @@ function asInstrument(
   return Array.isArray(value) ? (value[0] ?? null) : value;
 }
 
-function itemsFromRows(rows: ItemRow[] | null | undefined): CoverageItem[] {
-  const items = [...(rows ?? [])].sort(
-    (a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0),
-  );
-  const out: CoverageItem[] = [];
+async function loadCoverageItems(
+  client: SupabaseClient,
+  parent: "watchlist_id" | "sector_id",
+  ids: string[],
+): Promise<Map<string, CoverageItem[]>> {
+  const out = new Map<string, CoverageItem[]>();
+  if (!ids.length) return out;
+  const table = parent === "watchlist_id" ? "watchlist_items" : "sector_instruments";
+  const items = await fetchAllRows(async (from, to) => {
+    const { data, error } = await client
+      .from(table)
+      .select(`${parent}, ${ITEM_SELECT}`)
+      .in(parent, ids)
+      .order("sort_order", { ascending: true })
+      .order("id", { ascending: true })
+      .range(from, to);
+    if (error) throw error;
+    return (data as ItemRow[] | null) ?? [];
+  });
   for (const row of items) {
+    const id = row[parent];
     const instrument = asInstrument(row.instruments);
     const ticker = instrument?.symbol?.toUpperCase();
-    if (!ticker) continue;
-    out.push({
+    if (!id || !ticker) continue;
+    const group = out.get(id) ?? [];
+    group.push({
       ticker,
       name: instrument?.name ?? null,
       notes: row.notes,
@@ -169,6 +184,7 @@ function itemsFromRows(rows: ItemRow[] | null | undefined): CoverageItem[] {
       underlyingSymbol: instrument?.underlying_symbol ?? null,
       exchange: instrument?.exchange ?? null,
     });
+    out.set(id, group);
   }
   return out;
 }
@@ -349,25 +365,7 @@ export async function listStoredWatchlists(
     if (error) throw error;
     const rows = (data as WatchlistRow[] | null) ?? [];
     const ids = rows.map((row) => row.id);
-    const itemsByList = new Map<string, CoverageItem[]>();
-    if (ids.length) {
-      const itemRows = await fetchAllRows(async (from, to) => {
-        const { data: page, error: itemError } = await supabase
-          .from("watchlist_items")
-          .select(`id, watchlist_id, ${ITEM_SELECT}`)
-          .in("watchlist_id", ids)
-          .order("sort_order", { ascending: true })
-          .range(from, to);
-        if (itemError) throw itemError;
-        return (page as ItemRow[] | null) ?? [];
-      });
-      for (const row of itemRows) {
-        if (!row.watchlist_id) continue;
-        const current = itemsByList.get(row.watchlist_id) ?? [];
-        current.push(...itemsFromRows([row]));
-        itemsByList.set(row.watchlist_id, current);
-      }
-    }
+    const itemsByList = await loadCoverageItems(supabase, "watchlist_id", ids);
     return {
       lists: rows.map((row) => mapWatchlist(row, itemsByList.get(row.id) ?? [])),
       persistence,
@@ -402,25 +400,7 @@ export async function listStoredSectors(
     if (error) throw error;
     const rows = (data as SectorRow[] | null) ?? [];
     const ids = rows.map((row) => row.id);
-    const itemsBySector = new Map<string, CoverageItem[]>();
-    if (ids.length) {
-      const itemRows = await fetchAllRows(async (from, to) => {
-        const { data: page, error: itemError } = await supabase
-          .from("sector_instruments")
-          .select(`id, sector_id, ${ITEM_SELECT}`)
-          .in("sector_id", ids)
-          .order("sort_order", { ascending: true })
-          .range(from, to);
-        if (itemError) throw itemError;
-        return (page as ItemRow[] | null) ?? [];
-      });
-      for (const row of itemRows) {
-        if (!row.sector_id) continue;
-        const current = itemsBySector.get(row.sector_id) ?? [];
-        current.push(...itemsFromRows([row]));
-        itemsBySector.set(row.sector_id, current);
-      }
-    }
+    const itemsBySector = await loadCoverageItems(supabase, "sector_id", ids);
     return {
       sectors: rows.map((row) => mapSector(row, itemsBySector.get(row.id) ?? [])),
       persistence,
@@ -463,10 +443,6 @@ export async function listFirmSharedCoverage(): Promise<{
       .is("archived_at", null)
       .order("sort_order", { ascending: true })
       .order("created_at", { ascending: true });
-    const { data: listData, error: listError } = await listQuery;
-    if (listError) throw listError;
-    const listRows = (listData as WatchlistRow[] | null) ?? [];
-
     const sectorQuery = admin
       .from("sectors")
       .select(SECTOR_SELECT)
@@ -474,51 +450,18 @@ export async function listFirmSharedCoverage(): Promise<{
       .is("archived_at", null)
       .order("sort_order", { ascending: true })
       .order("name", { ascending: true });
-    const { data: sectorData, error: sectorError } = await sectorQuery;
-    if (sectorError) throw sectorError;
-    const sectorRows = (sectorData as SectorRow[] | null) ?? [];
+    const [lists, sectors] = await Promise.all([listQuery, sectorQuery]);
+    if (lists.error) throw lists.error;
+    if (sectors.error) throw sectors.error;
+    const listRows = (lists.data as WatchlistRow[] | null) ?? [];
+    const sectorRows = (sectors.data as SectorRow[] | null) ?? [];
 
     const listIds = listRows.map((row) => row.id);
     const sectorIds = sectorRows.map((row) => row.id);
-    const itemsByList = new Map<string, CoverageItem[]>();
-    const itemsBySector = new Map<string, CoverageItem[]>();
-
-    if (listIds.length) {
-      const itemRows = await fetchAllRows(async (from, to) => {
-        const { data: page, error: itemError } = await admin
-          .from("watchlist_items")
-          .select(`id, watchlist_id, ${ITEM_SELECT}`)
-          .in("watchlist_id", listIds)
-          .order("sort_order", { ascending: true })
-          .range(from, to);
-        if (itemError) throw itemError;
-        return (page as ItemRow[] | null) ?? [];
-      });
-      for (const row of itemRows) {
-        if (!row.watchlist_id) continue;
-        const current = itemsByList.get(row.watchlist_id) ?? [];
-        current.push(...itemsFromRows([row]));
-        itemsByList.set(row.watchlist_id, current);
-      }
-    }
-    if (sectorIds.length) {
-      const itemRows = await fetchAllRows(async (from, to) => {
-        const { data: page, error: itemError } = await admin
-          .from("sector_instruments")
-          .select(`id, sector_id, ${ITEM_SELECT}`)
-          .in("sector_id", sectorIds)
-          .order("sort_order", { ascending: true })
-          .range(from, to);
-        if (itemError) throw itemError;
-        return (page as ItemRow[] | null) ?? [];
-      });
-      for (const row of itemRows) {
-        if (!row.sector_id) continue;
-        const current = itemsBySector.get(row.sector_id) ?? [];
-        current.push(...itemsFromRows([row]));
-        itemsBySector.set(row.sector_id, current);
-      }
-    }
+    const [itemsByList, itemsBySector] = await Promise.all([
+      loadCoverageItems(admin, "watchlist_id", listIds),
+      loadCoverageItems(admin, "sector_id", sectorIds),
+    ]);
 
     return {
       lists: listRows.map((row) => mapWatchlist(row, itemsByList.get(row.id) ?? [])),
@@ -544,6 +487,7 @@ async function ensureInstruments(
       .from("instruments")
       .select("id, symbol, name")
       .in("symbol", unique)
+      .order("id", { ascending: true })
       .range(from, to);
     if (error) throw error;
     return (data as Array<{ id: string; symbol: string; name: string }> | null) ?? [];
@@ -585,6 +529,7 @@ async function ensureInstruments(
         .from("instruments")
         .select("id, symbol, name")
         .in("symbol", missing)
+        .order("id", { ascending: true })
         .range(from, to);
       if (selectError) throw selectError;
       return (data as Array<{ id: string; symbol: string; name: string }> | null) ?? [];
