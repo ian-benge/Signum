@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -13,41 +13,46 @@ const DemoAdminWorkspace = dynamic(() => import("./DemoAdminWorkspace"));
 type QueueAction =
   { action: "scan" } | { action: "dismiss" | "resolve"; id: string };
 
+async function fetchQueue(signal: AbortSignal) {
+  const response = await fetch("/api/admin/instruments", {
+    cache: "no-store",
+    signal,
+  });
+  const data: { items?: InstrumentResolutionRow[]; error?: string } =
+    await response.json().catch(() => ({}));
+  if (!response.ok || !Array.isArray(data.items)) {
+    throw new Error(data.error ?? "Queue could not be loaded.");
+  }
+  return data.items;
+}
+
 function InstrumentQueuePanel() {
   const [items, setItems] = useState<InstrumentResolutionRow[] | null>(null);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
-  const load = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const response = await fetch("/api/admin/instruments", {
-        cache: "no-store",
-        signal,
-      });
-      const data: { items?: InstrumentResolutionRow[]; error?: string } =
-        await response.json().catch(() => ({}));
-      if (!response.ok || !Array.isArray(data.items)) {
-        throw new Error(data.error ?? "Queue could not be loaded.");
-      }
-      if (!signal?.aborted) setItems(data.items);
-    } catch (cause) {
-      if (!signal?.aborted) {
+  const [revision, setRevision] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    void fetchQueue(signal)
+      .then((rows) => {
+        if (!signal.aborted) setItems(rows);
+      })
+      .catch((cause) => {
+        if (signal.aborted) return;
         setItems(null);
         setError(
           cause instanceof Error ? cause.message : "Queue could not be loaded.",
         );
-      }
-    } finally {
-      if (!signal?.aborted) setBusy(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void load(controller.signal);
+      })
+      .finally(() => {
+        if (!signal.aborted) setBusy(false);
+      });
     return () => controller.abort();
-  }, [load]);
+  }, [revision]);
 
   async function act(request: QueueAction) {
     setBusy(true);
@@ -71,7 +76,7 @@ function InstrumentQueuePanel() {
             ? "Item dismissed. Membership was kept."
             : "Marked resolved.",
       );
-      await load();
+      setRevision((value) => value + 1);
     } catch (cause) {
       setError(
         cause instanceof Error
@@ -114,7 +119,7 @@ function InstrumentQueuePanel() {
               onClick={() => {
                 setBusy(true);
                 setError(null);
-                void load();
+                setRevision((value) => value + 1);
               }}
             >
               Retry
