@@ -39,7 +39,7 @@ export default async function ArchivePage({
   const user = await requirePermission("viewReports");
   const raw = await searchParams;
   const filters: ArchiveFilterValues = {
-    q: firstValue(raw.q),
+    q: firstValue(raw.q)?.trim(),
     edition: normalizeReportEdition(firstValue(raw.edition)),
     from: firstValue(raw.from),
     to: firstValue(raw.to),
@@ -52,7 +52,7 @@ export default async function ArchivePage({
       <div className="min-w-0 space-y-4">
         <PageHeader
           title="Research Archive"
-          description="Search immutable firm-wide market reports by headline, ticker, edition, or trading date."
+          description="Firm-wide market briefs, preserved as published."
         />
         <StatePanel
           kind="unavailable"
@@ -71,10 +71,10 @@ export default async function ArchivePage({
   );
 
   return (
-    <div className="min-w-0 space-y-4">
+    <div className="min-w-0 space-y-3">
       <PageHeader
         title="Research Archive"
-        description="Search immutable firm-wide market reports by headline, ticker, edition, or trading date."
+        description="Firm-wide market briefs, preserved as published. Dates refer to the trading day."
       />
       <ArchiveFilters values={filters} hasFilters={hasFilters} />
       <ArchiveResults reports={reports} hasFilters={hasFilters} />
