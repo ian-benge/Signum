@@ -55,6 +55,14 @@ export function decorateBooks(
   }>,
   positions: PositionRecord[],
 ): PositionBook[] {
+  const counts = new Map<string, { open: number; total: number }>();
+  for (const row of positions) {
+    if (!row.bookId) continue;
+    const count = counts.get(row.bookId) ?? { open: 0, total: 0 };
+    count.total += 1;
+    if (row.status === "open") count.open += 1;
+    counts.set(row.bookId, count);
+  }
   return books.map((book, index) => ({
     id: book.id,
     ownerId: book.ownerId,
@@ -64,10 +72,8 @@ export function decorateBooks(
     brokerageName: book.brokerageName ?? null,
     fees: book.fees ?? 0,
     sortOrder: book.sortOrder ?? index,
-    openCount: positions.filter(
-      (row) => row.bookId === book.id && row.status === "open",
-    ).length,
-    positionCount: positions.filter((row) => row.bookId === book.id).length,
+    openCount: counts.get(book.id)?.open ?? 0,
+    positionCount: counts.get(book.id)?.total ?? 0,
   }));
 }
 
