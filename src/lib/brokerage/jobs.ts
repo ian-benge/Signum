@@ -13,25 +13,20 @@ export async function loadBrokerageJobUser(
   const admin = createAdminClient();
   const { data: membership } = await admin
     .from("team_memberships")
-    .select("role, firm_id, is_active")
+    .select("role, firm_id, profiles(email, display_name)")
     .eq("user_id", userId)
     .eq("is_active", true)
     .maybeSingle();
   if (!membership) return null;
-  const { data: profile } = await admin
-    .from("profiles")
-    .select("email, display_name")
-    .eq("id", userId)
-    .maybeSingle();
+  const profile = Array.isArray(membership.profiles)
+    ? membership.profiles[0]
+    : membership.profiles;
   return {
     id: userId,
-    email: String(
-      (profile as { email?: string | null } | null)?.email ?? "",
-    ),
-    displayName:
-      (profile as { display_name?: string | null } | null)?.display_name ?? null,
-    role: (membership as { role: SessionUser["role"] }).role,
-    firmId: String((membership as { firm_id: string }).firm_id),
+    email: String(profile?.email ?? ""),
+    displayName: profile?.display_name ?? null,
+    role: membership.role,
+    firmId: String(membership.firm_id),
     isDemo: false,
   };
 }
