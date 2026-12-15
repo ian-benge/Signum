@@ -18,11 +18,7 @@ export async function loadDashboardBookImpact(
       includeHistory: false,
     });
     return compactBookImpact(snapshot, moves);
-  } catch (error) {
-    return emptyBookImpact(
-      error instanceof Error
-        ? error.message
-        : "Position blotter is unavailable for the overview.",
-    );
+  } catch {
+    return emptyBookImpact("Position blotter is unavailable for the overview.");
   }
 }

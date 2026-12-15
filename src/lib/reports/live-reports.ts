@@ -1,10 +1,12 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { cache } from "react";
 import type { ReportDocumentModel } from "@/lib/reports/content-builder";
 import {
   normalizeReportEdition,
   type ReportEdition,
 } from "@/lib/reports/editions";
 import { resolveFirmId } from "@/lib/reports/run-on-demand";
+import { isTerminalStatus } from "@/lib/reports/stages";
 import { canCreateAdminClient, createAdminClient } from "@/lib/supabase/admin";
 import { getEnv } from "@/lib/env";
 import type {
@@ -32,28 +34,26 @@ export type LiveReportPdf = {
   edition: ReportEdition;
 };
 
-type ReportRow = {
+type ReportSummaryRow = {
   id: string;
-  firm_id: string;
-  report_run_id: string | null;
   edition: string;
   trading_date: string;
   title: string;
   executive_summary: string | null;
   status: string;
   published_at: string | null;
-  canonical_json: unknown;
+  canonical_json?: unknown;
+};
+
+type ReportRow = ReportSummaryRow & {
+  firm_id: string;
+  report_run_id: string | null;
 };
 
 type SectionRow = {
   title: string;
   body_markdown: string;
   sort_order: number;
-};
-
-type FileRow = {
-  storage_path: string;
-  file_type: string;
 };
 
 type RunRow = {
@@ -89,7 +89,7 @@ function tickersFromDocument(document: ReportDocumentModel | undefined): string[
   return [...new Set(tickers)];
 }
 
-function toSummary(row: ReportRow): FixtureReportSummary | null {
+function toSummary(row: ReportSummaryRow): FixtureReportSummary | null {
   const edition = normalizeReportEdition(row.edition);
   if (!edition) return null;
   const document = asDocument(row.canonical_json);
@@ -106,14 +106,6 @@ function toSummary(row: ReportRow): FixtureReportSummary | null {
 }
 
 function currentStage(run: RunRow, stages: StageRow[]): string {
-  if (
-    run.status === "completed" ||
-    run.status === "partial" ||
-    run.status === "failed" ||
-    run.status === "cancelled"
-  ) {
-    return run.status;
-  }
   const running = stages.find((stage) => stage.status === "running");
   if (running) return running.stage;
   const completed = [...stages]
@@ -150,9 +142,27 @@ async function findReportRow(
     .select(
       "id, firm_id, report_run_id, edition, trading_date, title, executive_summary, status, published_at, canonical_json",
     )
+    .eq("firm_id", firmId)
     .eq("report_run_id", run.id)
     .maybeSingle();
   return (byRun as ReportRow | null) ?? null;
+}
+
+/** The dashboard needs a headline, not an archive page of canonical documents. */
+export async function getLatestLiveReport(
+  firmId = resolveFirmId(),
+): Promise<FixtureReportSummary | null> {
+  const { data, error } = await createAdminClient()
+    .from("reports")
+    .select("id, edition, trading_date, title, executive_summary, status, published_at")
+    .eq("firm_id", firmId)
+    .in("status", ["completed", "partial"])
+    .order("trading_date", { ascending: false })
+    .order("published_at", { ascending: false, nullsFirst: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ? toSummary(data) : null;
 }
 
 export async function listLiveReports(
@@ -167,6 +177,7 @@ export async function listLiveReports(
     )
     .eq("firm_id", firmId)
     .order("trading_date", { ascending: false })
+    .order("published_at", { ascending: false, nullsFirst: false })
     .limit(100);
 
   const edition = normalizeReportEdition(filters.edition);
@@ -193,7 +204,8 @@ export async function listLiveReports(
   return rows;
 }
 
-export async function getLiveReport(
+// The page and generateMetadata share this lookup within a single RSC render.
+export const getLiveReport = cache(async function getLiveReport(
   id: string,
   firmId = resolveFirmId(),
 ): Promise<FixtureReportDetail | null> {
@@ -209,11 +221,20 @@ export async function getLiveReport(
   if (!summary) return null;
 
   const document = asDocument(row.canonical_json);
-  const { data: sectionRows } = await client
-    .from("report_sections")
-    .select("title, body_markdown, sort_order")
-    .eq("report_id", row.id)
-    .order("sort_order", { ascending: true });
+  const [{ data: sectionRows }, { data: fileRows }, job] = await Promise.all([
+    client
+      .from("report_sections")
+      .select("title, body_markdown, sort_order")
+      .eq("report_id", row.id)
+      .order("sort_order", { ascending: true }),
+    client
+      .from("report_files")
+      .select("file_type")
+      .eq("report_id", row.id)
+      .eq("file_type", "pdf")
+      .limit(1),
+    row.report_run_id ? loadJob(client, firmId, row.report_run_id) : null,
+  ]);
   const fromTable = (sectionRows as SectionRow[] | null) ?? [];
   const sections =
     fromTable.length > 0
@@ -226,22 +247,10 @@ export async function getLiveReport(
           body: section.body,
         })) ?? []);
 
-  const { data: fileRows } = await client
-    .from("report_files")
-    .select("storage_path, file_type")
-    .eq("report_id", row.id)
-    .eq("file_type", "pdf")
-    .limit(1);
-  const pdfAvailable = Boolean((fileRows as FileRow[] | null)?.length);
-
-  const job = row.report_run_id
-    ? await getLiveReportJob(row.report_run_id, firmId)
-    : undefined;
-
   return {
     ...summary,
     htmlBody: "",
-    pdfAvailable,
+    pdfAvailable: Boolean(fileRows?.length),
     sections,
     citations:
       document?.sources.map((source) => ({
@@ -252,7 +261,7 @@ export async function getLiveReport(
     job: job ?? undefined,
     document,
   };
-}
+});
 
 export async function getLiveReportJob(
   id: string,
@@ -267,6 +276,14 @@ export async function getLiveReportJob(
     runId = id;
   }
 
+  return loadJob(client, firmId, runId);
+}
+
+async function loadJob(
+  client: SupabaseClient,
+  firmId: string,
+  runId: string,
+): Promise<LiveReportJob | null> {
   const { data: run, error } = await client
     .from("report_runs")
     .select("id, status, updated_at")
@@ -275,16 +292,19 @@ export async function getLiveReportJob(
     .maybeSingle();
   if (error || !run) return null;
 
-  const { data: stages } = await client
-    .from("report_run_stages")
-    .select("stage, status")
-    .eq("report_run_id", run.id);
-
   const runRow = run as RunRow;
+  let stage = runRow.status;
+  if (!isTerminalStatus(stage)) {
+    const { data: stages } = await client
+      .from("report_run_stages")
+      .select("stage, status")
+      .eq("report_run_id", run.id);
+    stage = currentStage(runRow, (stages ?? []) as StageRow[]);
+  }
   return {
     id: runRow.id,
     status: runRow.status,
-    stage: currentStage(runRow, (stages ?? []) as StageRow[]),
+    stage,
     updatedAt: runRow.updated_at,
   };
 }

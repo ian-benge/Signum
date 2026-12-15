@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { X } from "lucide-react";
+import { WorkspaceDialog } from "./WorkspaceDialog";
 import { Button } from "@/components/ui/Button";
 import {
   ASSET_TYPE_LABELS,
@@ -73,23 +74,10 @@ export function PositionFormDialog({
   brokerageWarning?: boolean;
 }) {
   const titleId = useId();
-  const dialogRef = useRef<HTMLDivElement>(null);
   const [values, setValues] = useState<PositionFormValues>(
-    initial ? valuesFromRow(initial) : emptyValues(),
+    () => initial ? valuesFromRow(initial) : emptyValues(),
   );
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const first = dialogRef.current?.querySelector<HTMLElement>(
-      "input, select, textarea, button",
-    );
-    first?.focus();
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
   function update<K extends keyof PositionFormValues>(
     key: K,
@@ -132,18 +120,7 @@ export function PositionFormDialog({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-[60] flex items-start justify-center bg-black/70 px-3 pt-[8vh]"
-      onMouseDown={onClose}
-    >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        onMouseDown={(event) => event.stopPropagation()}
-        className="w-full max-w-lg overflow-hidden rounded-[8px] border border-[var(--ib-border-control)] bg-[var(--ib-surface-3)] shadow-[var(--shadow-float)]"
-      >
+    <WorkspaceDialog labelledBy={titleId} onDismiss={onClose}>
         <div className="flex items-center justify-between border-b border-[var(--ib-border-subtle)] px-4 py-3">
           <h2 id={titleId} className="text-sm font-semibold">
             {mode === "add" ? "Add position" : `Edit ${initial?.ticker ?? "position"}`}
@@ -211,7 +188,7 @@ export function PositionFormDialog({
                     key={side}
                     className={cn(
                       "flex min-h-11 cursor-pointer items-center justify-center rounded-[4px] border px-3 text-sm capitalize",
-                      "has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[var(--ib-maroon-400)]",
+                      "has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[var(--ib-focus)]",
                       values.side === side
                         ? "border-[var(--ib-maroon-500)] bg-[var(--ib-surface-selected)] text-[var(--ib-text-primary)]"
                         : "border-[var(--ib-border-control)] bg-[var(--ib-surface-inset)] text-[var(--ib-text-secondary)]",
@@ -326,7 +303,6 @@ export function PositionFormDialog({
             </Button>
           </div>
         </form>
-      </div>
-    </div>
+    </WorkspaceDialog>
   );
 }

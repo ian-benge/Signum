@@ -1,12 +1,21 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ReportEdition } from "@/lib/reports/editions";
-import { PIPELINE_STAGES, type PipelineStage, type ReportRunStatus } from "@/lib/reports/stages";
+import {
+  PIPELINE_STAGES,
+  type PipelineStage,
+  type ReportRunStatus,
+} from "@/lib/reports/stages";
+import { canClaimStage } from "@/lib/reports/job-store";
 import type {
   CreateRunInput,
   ReportJobStore,
   ReportRunRecord,
   StageRecord,
 } from "@/lib/reports/job-store";
+
+// Read status and artifacts in one snapshot, including when listing active jobs.
+const RUN_WITH_STAGES =
+  "*, report_run_stages(stage,status,started_at,completed_at,error_message,metrics)";
 
 type RunRow = {
   id: string;
@@ -27,6 +36,7 @@ type RunRow = {
   publish_after: string | null;
   session_close_at: string | null;
   calendar_kind: ReportRunRecord["calendarKind"] | null;
+  report_run_stages: StageRow[];
 };
 
 type StageRow = {
@@ -50,9 +60,10 @@ function sanitizeArtifact(artifact: unknown): unknown {
   return copy;
 }
 
-function rowToRun(row: RunRow, stages: StageRow[]): ReportRunRecord {
+function rowToRun(row: RunRow): ReportRunRecord {
   const artifacts =
-    (row.stage_metadata?.artifacts as Record<string, unknown> | undefined) ?? {};
+    (row.stage_metadata?.artifacts as Record<string, unknown> | undefined) ??
+    {};
   return {
     id: row.id,
     firmId: row.firm_id,
@@ -73,7 +84,7 @@ function rowToRun(row: RunRow, stages: StageRow[]): ReportRunRecord {
     sessionCloseAt: row.session_close_at ?? undefined,
     calendarKind: row.calendar_kind ?? undefined,
     stages: PIPELINE_STAGES.map((stage) => {
-      const match = stages.find((s) => s.stage === stage);
+      const match = row.report_run_stages.find((s) => s.stage === stage);
       return {
         stage,
         status: match?.status ?? "pending",
@@ -93,24 +104,28 @@ export class SupabaseReportJobStore implements ReportJobStore {
   private async load(runId: string): Promise<ReportRunRecord> {
     const { data: row, error } = await this.client
       .from("report_runs")
-      .select("*")
+      .select(RUN_WITH_STAGES)
       .eq("id", runId)
       .single();
-    if (error || !row) throw new Error(error?.message ?? `Unknown run ${runId}`);
-    const { data: stages } = await this.client
-      .from("report_run_stages")
-      .select("stage,status,started_at,completed_at,error_message,metrics")
-      .eq("report_run_id", runId);
-    return rowToRun(row as RunRow, (stages ?? []) as StageRow[]);
+    if (error || !row)
+      throw new Error(error?.message ?? `Unknown run ${runId}`);
+    return rowToRun(row as RunRow);
   }
 
   async createRun(input: CreateRunInput): Promise<ReportRunRecord> {
-    const { data: existing } = await this.client
+    const { data: existing, error: lookupError } = await this.client
       .from("report_runs")
-      .select("id")
+      .select(RUN_WITH_STAGES)
       .eq("idempotency_key", input.idempotencyKey)
       .maybeSingle();
-    if (existing?.id) return this.load(existing.id as string);
+    if (lookupError) throw new Error(lookupError.message);
+    if (existing) {
+      const row = existing as RunRow;
+      if (row.report_run_stages.length < PIPELINE_STAGES.length) {
+        return this.initializeStages(row.id);
+      }
+      return rowToRun(row);
+    }
 
     const { data: inserted, error } = await this.client
       .from("report_runs")
@@ -128,7 +143,7 @@ export class SupabaseReportJobStore implements ReportJobStore {
         calendar_kind: input.calendarKind ?? "regular",
         stage_metadata: { artifacts: {} },
       })
-      .select("*")
+      .select("id")
       .single();
 
     if (error) {
@@ -138,19 +153,27 @@ export class SupabaseReportJobStore implements ReportJobStore {
           .select("id")
           .eq("idempotency_key", input.idempotencyKey)
           .single();
-        if (raced?.id) return this.load(raced.id as string);
+        if (raced?.id) return this.initializeStages(raced.id as string);
       }
       throw new Error(error.message);
     }
 
-    const runId = inserted.id as string;
-    await this.client.from("report_run_stages").insert(
-      PIPELINE_STAGES.map((stage) => ({
-        report_run_id: runId,
-        stage,
-        status: "pending",
-      })),
-    );
+    return this.initializeStages(inserted.id as string);
+  }
+
+  private async initializeStages(runId: string) {
+    // A worker may observe a run between its insert and stage initialization.
+    await this.client
+      .from("report_run_stages")
+      .upsert(
+        PIPELINE_STAGES.map((stage) => ({
+          report_run_id: runId,
+          stage,
+          status: "pending",
+        })),
+        { onConflict: "report_run_id,stage", ignoreDuplicates: true },
+      )
+      .throwOnError();
     return this.load(runId);
   }
 
@@ -166,23 +189,45 @@ export class SupabaseReportJobStore implements ReportJobStore {
     const run = await this.load(runId);
     const record = run.stages.find((s) => s.stage === stage);
     if (!record) throw new Error(`Unknown stage ${stage}`);
-    if (record.status === "completed") return { claimed: false, run };
+    if (
+      !canClaimStage(record) ||
+      ["completed", "partial", "cancelled"].includes(run.status)
+    ) {
+      return { claimed: false, run };
+    }
 
     const now = new Date().toISOString();
-    await this.client
+    let change = this.client
       .from("report_run_stages")
-      .update({ status: "running", started_at: now, error_message: null })
+      .update({
+        status: "running",
+        started_at: now,
+        completed_at: null,
+        error_message: null,
+      })
       .eq("report_run_id", runId)
-      .eq("stage", stage);
-    await this.client
+      .eq("stage", stage)
+      .eq("status", record.status);
+    if (record.startedAt) change = change.eq("started_at", record.startedAt);
+    const { data: won } = await change
+      .select("id")
+      .maybeSingle()
+      .throwOnError();
+    if (!won) return { claimed: false, run: await this.load(runId) };
+
+    const { data: claimed } = await this.client
       .from("report_runs")
       .update({
         status: stage,
         started_at: run.startedAt ?? now,
         updated_at: now,
       })
-      .eq("id", runId);
-    return { claimed: true, run: await this.load(runId) };
+      .eq("id", runId)
+      .eq("status", run.status)
+      .select(RUN_WITH_STAGES)
+      .single()
+      .throwOnError();
+    return { claimed: true, run: rowToRun(claimed as RunRow) };
   }
 
   async completeStage(
@@ -190,13 +235,28 @@ export class SupabaseReportJobStore implements ReportJobStore {
     stage: PipelineStage,
     artifact?: unknown,
     metrics?: Record<string, unknown>,
+    claim?: ReportRunRecord,
   ) {
-    const run = await this.load(runId);
+    const run = claim ?? (await this.load(runId));
+    const startedAt = run.stages.find((s) => s.stage === stage)?.startedAt;
+    if (!startedAt) throw new Error(`Missing claim for ${stage}`);
     const now = new Date().toISOString();
     const artifacts = {
       ...run.artifacts,
-      ...(artifact !== undefined ? { [stage]: sanitizeArtifact(artifact) } : {}),
+      ...(artifact !== undefined
+        ? { [stage]: sanitizeArtifact(artifact) }
+        : {}),
     };
+    // Persist evidence first. A completed stage must never lack its artifact.
+    await this.client
+      .from("report_runs")
+      .update({ stage_metadata: { artifacts }, updated_at: now })
+      .eq("id", runId)
+      .eq("status", stage)
+      .eq("updated_at", run.updatedAt)
+      .select("id")
+      .single()
+      .throwOnError();
     await this.client
       .from("report_run_stages")
       .update({
@@ -205,20 +265,26 @@ export class SupabaseReportJobStore implements ReportJobStore {
         metrics: metrics ?? {},
       })
       .eq("report_run_id", runId)
-      .eq("stage", stage);
-    await this.client
-      .from("report_runs")
-      .update({
-        stage_metadata: { artifacts },
-        updated_at: now,
-      })
-      .eq("id", runId);
+      .eq("stage", stage)
+      .eq("status", "running")
+      .eq("started_at", startedAt)
+      .select("id")
+      .single()
+      .throwOnError();
     return this.load(runId);
   }
 
-  async failStage(runId: string, stage: PipelineStage, errorMessage: string) {
+  async failStage(
+    runId: string,
+    stage: PipelineStage,
+    errorMessage: string,
+    claim?: ReportRunRecord,
+  ) {
+    const run = claim ?? (await this.load(runId));
+    const startedAt = run.stages.find((s) => s.stage === stage)?.startedAt;
+    if (!startedAt) throw new Error(`Missing claim for ${stage}`);
     const now = new Date().toISOString();
-    await this.client
+    const { data: failed } = await this.client
       .from("report_run_stages")
       .update({
         status: "failed",
@@ -226,7 +292,13 @@ export class SupabaseReportJobStore implements ReportJobStore {
         error_message: errorMessage,
       })
       .eq("report_run_id", runId)
-      .eq("stage", stage);
+      .eq("stage", stage)
+      .eq("status", "running")
+      .eq("started_at", startedAt)
+      .select("id")
+      .maybeSingle()
+      .throwOnError();
+    if (!failed) return this.load(runId);
     await this.client
       .from("report_runs")
       .update({
@@ -235,7 +307,9 @@ export class SupabaseReportJobStore implements ReportJobStore {
         completed_at: now,
         updated_at: now,
       })
-      .eq("id", runId);
+      .eq("id", runId)
+      .eq("status", stage)
+      .throwOnError();
     return this.load(runId);
   }
 
@@ -256,23 +330,21 @@ export class SupabaseReportJobStore implements ReportJobStore {
         updated_at: now,
         completed_at: terminal ? now : null,
       })
-      .eq("id", runId);
+      .eq("id", runId)
+      .neq("status", "cancelled")
+      .throwOnError();
     return this.load(runId);
   }
 
   async listActiveRuns(): Promise<ReportRunRecord[]> {
     const { data, error } = await this.client
       .from("report_runs")
-      .select("id")
+      .select(RUN_WITH_STAGES)
       .not("status", "in", "(completed,partial,failed,cancelled)")
       .order("created_at", { ascending: true })
       .limit(20);
     if (error) throw new Error(error.message);
-    const runs: ReportRunRecord[] = [];
-    for (const row of data ?? []) {
-      runs.push(await this.load(row.id as string));
-    }
-    return runs;
+    return ((data ?? []) as RunRow[]).map(rowToRun);
   }
 
   async getPriorDocument(

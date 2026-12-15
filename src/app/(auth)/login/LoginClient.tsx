@@ -1,11 +1,11 @@
 "use client";
 
 import { useState } from "react";
+import { ArrowRight, ShieldCheck, UserRound } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { AccessFrame } from "@/components/ui/AccessFrame";
 import { sanitizeAuthenticatedDestination } from "@/lib/navigation/auth-destination";
-import { canCreateBrowserClient, createClient } from "@/lib/supabase/client";
 
 type Message = {
   tone: "error" | "info";
@@ -19,14 +19,15 @@ const inputClassName =
 
 export default function LoginClient({
   demoAvailable,
+  passwordAvailable,
 }: {
   demoAvailable: boolean;
+  passwordAvailable: boolean;
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const nextPath = sanitizeAuthenticatedDestination(searchParams.get("next"));
   const invited = searchParams.has("invited");
-  const passwordAvailable = canCreateBrowserClient();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [message, setMessage] = useState<Message | null>(null);
@@ -46,6 +47,7 @@ export default function LoginClient({
         });
         return;
       }
+      const { createClient } = await import("@/lib/supabase/client");
       const supabase = createClient();
       const { error } = await supabase.auth.signInWithPassword({
         email,
@@ -103,9 +105,10 @@ export default function LoginClient({
 
   return (
     <AccessFrame
-      eyebrow="Secure workspace"
+      eyebrow={demoAvailable ? "Local demo" : "Secure workspace"}
       title="Sign in"
-      description="Invite-only access for authorized Signum team members."
+      description={demoAvailable ? "Choose a role to explore the research desk." : "Use the account linked to your team invitation."}
+      footer={demoAvailable ? "Demo sessions use simulated data only." : undefined}
       titleId="sign-in-title"
     >
       <div className="space-y-4">
@@ -119,13 +122,7 @@ export default function LoginClient({
         ) : null}
 
         {passwordAvailable ? (
-          <form onSubmit={signIn} aria-describedby="sign-in-support">
-            <p
-              id="sign-in-support"
-              className="mb-3 text-xs leading-5 text-[var(--muted)]"
-            >
-              Use the credentials associated with your team invitation.
-            </p>
+          <form onSubmit={signIn}>
             <fieldset disabled={pendingAction !== null} className="space-y-3">
               <legend className="sr-only">Workspace credentials</legend>
               <div>
@@ -173,8 +170,8 @@ export default function LoginClient({
               </Button>
             </fieldset>
           </form>
-        ) : (
-          <div className="border border-[var(--border-subtle)] bg-[var(--background)] px-3 py-3">
+        ) : !demoAvailable ? (
+          <div className="rounded-md border border-[var(--border-subtle)] bg-[var(--background)] px-3 py-3">
             <p className="text-sm text-[var(--fg)]">
               Credential sign-in is unavailable.
             </p>
@@ -182,12 +179,10 @@ export default function LoginClient({
               id="sign-in-support"
               className="mt-1 text-xs leading-5 text-[var(--muted)]"
             >
-              {demoAvailable
-                ? "This local environment uses controlled demo sessions."
-                : "Contact a workspace administrator to verify access configuration."}
+              Contact a workspace administrator to verify access configuration.
             </p>
           </div>
-        )}
+        ) : null}
 
         {message ? (
           <p
@@ -205,47 +200,30 @@ export default function LoginClient({
         ) : null}
 
         {demoAvailable ? (
-          <section
-            aria-labelledby="demo-access-title"
-            className="border-t border-[var(--border-subtle)] pt-4"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2
-                  id="demo-access-title"
-                  className="text-sm font-semibold text-[var(--fg)]"
-                >
-                  Local demo access
-                </h2>
-                <p className="mt-1 text-xs leading-5 text-[var(--muted)]">
-                  Simulated team roles and mock market data. No live account or
-                  provider session is used.
-                </p>
-              </div>
-              <span className="shrink-0 border border-[var(--border)] px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--muted)]">
-                Mock
-              </span>
-            </div>
-            <div className="mt-3 grid gap-2 sm:grid-cols-2">
-              <Button
-                variant="secondary"
+          <section aria-label="Local demo access" className="space-y-2.5">
+            {([
+              ["member", UserRound, "Markets, research and portfolio tools"],
+              ["admin", ShieldCheck, "Member tools, team and data operations"],
+            ] as const).map(([role, Icon, label]) => (
+              <button
+                key={role}
+                type="button"
+                aria-label={`Enter as ${role}`}
                 disabled={pendingAction !== null}
-                aria-busy={pendingAction === "member"}
-                className="h-11 w-full"
-                onClick={() => startDemo("member")}
+                aria-busy={pendingAction === role}
+                className="group flex min-h-16 w-full items-center gap-3 rounded-md border border-[var(--border)] bg-[var(--ib-surface-2)] p-3 text-left transition-colors hover:border-[var(--signum-500)] hover:bg-[var(--ib-surface-selected)] disabled:opacity-60"
+                onClick={() => startDemo(role)}
               >
-                {pendingAction === "member" ? "Starting…" : "Enter as member"}
-              </Button>
-              <Button
-                variant="secondary"
-                disabled={pendingAction !== null}
-                aria-busy={pendingAction === "admin"}
-                className="h-11 w-full"
-                onClick={() => startDemo("admin")}
-              >
-                {pendingAction === "admin" ? "Starting…" : "Enter as admin"}
-              </Button>
-            </div>
+                <Icon aria-hidden className="size-[18px] shrink-0 text-[var(--signum-300)]" />
+                <span className="min-w-0">
+                  <span className="block text-sm font-medium">
+                    {pendingAction === role ? "Starting…" : `Enter as ${role}`}
+                  </span>
+                  <span className="block text-xs leading-5 text-[var(--muted)]">{label}</span>
+                </span>
+                <ArrowRight aria-hidden className="ml-auto size-4 shrink-0 text-[var(--muted)] transition-transform group-hover:translate-x-0.5" />
+              </button>
+            ))}
           </section>
         ) : null}
       </div>

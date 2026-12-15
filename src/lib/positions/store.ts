@@ -21,7 +21,6 @@ import { isAssetType } from "./math";
 import {
   UNASSIGNED_OWNER_ID,
   canEditPositionBook,
-  ownerKey,
   type PositionTeamMember,
 } from "./owners";
 import { bookIsBrokerageLinked, loadPositionSource } from "@/lib/brokerage/store";
@@ -181,9 +180,7 @@ export async function listStoredPositions(
     const data = await fetchAllRows(async (from, to) => {
       const { data: page, error } = await supabase
         .from("positions")
-        .select(
-          "id, firm_id, ticker, asset_type, side, quantity, multiplier, entry_price, entry_date, currency, strategy, notes, status, close_price, close_date, closed_at, created_by, book_id, source, brokerage_account_id, external_id, brokerage_name, fees, created_at, updated_at",
-        )
+        .select(POSITION_SELECT)
         .eq("firm_id", user.firmId)
         .order("created_at", { ascending: true })
         .order("id", { ascending: true })
@@ -218,12 +215,17 @@ export async function listPositionOwners(
 
   try {
     const supabase = await createClient();
-    const { data, error } = await supabase
-      .from("team_memberships")
-      .select("user_id, role, is_active, profiles(email, display_name)")
-      .eq("firm_id", user.firmId)
-      .eq("is_active", true);
-    if (error || !data) return [];
+    const data = await fetchAllRows(async (from, to) => {
+      const { data: page, error } = await supabase
+        .from("team_memberships")
+        .select("user_id, role, profiles(email, display_name)")
+        .eq("firm_id", user.firmId)
+        .eq("is_active", true)
+        .order("user_id")
+        .range(from, to);
+      if (error) throw error;
+      return page ?? [];
+    });
     const members: PositionTeamMember[] = [];
     for (const row of data as Array<{
       user_id: string;
@@ -257,11 +259,10 @@ const POSITION_SELECT =
   "id, firm_id, ticker, asset_type, side, quantity, multiplier, entry_price, entry_date, currency, strategy, notes, status, close_price, close_date, closed_at, created_by, book_id, source, brokerage_account_id, external_id, brokerage_name, fees, created_at, updated_at";
 
 const BOOK_SELECT =
-  "id, firm_id, owner_id, title, account_value, source, fees, sort_order";
+  "id, owner_id, title, account_value, source, fees, sort_order";
 
 type BookDbRow = {
   id: string;
-  firm_id: string;
   owner_id: string;
   title: string;
   account_value: number | string | null;
@@ -324,89 +325,22 @@ export async function listStoredBooks(
 
   try {
     const supabase = await createClient();
-    let query = supabase
-      .from("position_books")
-      .select(BOOK_SELECT)
-      .eq("firm_id", user.firmId)
-      .order("sort_order", { ascending: true })
-      .order("title", { ascending: true });
-    if (ownerId && ownerId !== UNASSIGNED_OWNER_ID) {
-      query = query.eq("owner_id", ownerId);
-    }
-    const { data, error } = await query;
-    if (error) throw error;
-    return (data as BookDbRow[] | null)?.map(mapBookRow) ?? [];
-  } catch {
-    return [];
-  }
-}
-
-/** Loads one owner's lots for a teammate view. Always scoped to firm_id. */
-export async function listStoredPositionsForOwner(
-  user: SessionUser,
-  ownerId: string,
-): Promise<PositionRecord[]> {
-  const persistence = resolvePersistenceMode(user);
-  if (persistence === "fixtures") {
-    return fixturePositions
-      .filter((row) => ownerKey(row.createdBy) === ownerId)
-      .map((row) => ({ ...row }));
-  }
-  if (
-    persistence !== "supabase" ||
-    !user.firmId ||
-    ownerId === UNASSIGNED_OWNER_ID
-  ) {
-    return [];
-  }
-
-  try {
-    const supabase = await createClient();
     const data = await fetchAllRows(async (from, to) => {
-      const { data: page, error } = await supabase
-        .from("positions")
-        .select(POSITION_SELECT)
+      let query = supabase
+        .from("position_books")
+        .select(BOOK_SELECT)
         .eq("firm_id", user.firmId)
-        .eq("created_by", ownerId)
-        .order("created_at", { ascending: true })
-        .order("id", { ascending: true })
-        .range(from, to);
+        .order("sort_order")
+        .order("title")
+        .order("id");
+      if (ownerId && ownerId !== UNASSIGNED_OWNER_ID) {
+        query = query.eq("owner_id", ownerId);
+      }
+      const { data: page, error } = await query.range(from, to);
       if (error) throw error;
-      return (page as DbRow[] | null) ?? [];
+      return (page as BookDbRow[] | null) ?? [];
     });
-    return data.map(mapPositionRow);
-  } catch {
-    return [];
-  }
-}
-
-export async function listStoredBooksForOwner(
-  user: SessionUser,
-  ownerId: string,
-): Promise<StoredBook[]> {
-  const persistence = resolvePersistenceMode(user);
-  if (persistence === "fixtures") {
-    return listStoredBooks(user, ownerId);
-  }
-  if (
-    persistence !== "supabase" ||
-    !user.firmId ||
-    ownerId === UNASSIGNED_OWNER_ID
-  ) {
-    return [];
-  }
-
-  try {
-    const supabase = await createClient();
-    const { data, error } = await supabase
-      .from("position_books")
-      .select(BOOK_SELECT)
-      .eq("firm_id", user.firmId)
-      .eq("owner_id", ownerId)
-      .order("sort_order", { ascending: true })
-      .order("title", { ascending: true });
-    if (error) throw error;
-    return (data as BookDbRow[] | null)?.map(mapBookRow) ?? [];
+    return data.map(mapBookRow);
   } catch {
     return [];
   }
@@ -871,10 +805,13 @@ export async function loadOpenPositionTickers(
   if (!canCreateAdminClient()) return [];
   try {
     const admin = createAdminClient();
-    let query = admin.from("positions").select("ticker").eq("status", "open");
-    if (firmId) query = query.eq("firm_id", firmId);
-    const { data, error } = await query;
-    if (error || !data) return [];
+    const data = await fetchAllRows(async (from, to) => {
+      let query = admin.from("positions").select("ticker").eq("status", "open");
+      if (firmId) query = query.eq("firm_id", firmId);
+      const { data: page, error } = await query.order("id").range(from, to);
+      if (error) throw error;
+      return page ?? [];
+    });
     return [
       ...new Set(
         data

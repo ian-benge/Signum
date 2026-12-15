@@ -257,7 +257,7 @@ export function PulseHistoryChart({
       </div>
 
       <div
-        className="relative min-h-[220px] flex-1 overflow-hidden rounded-[5px] border border-[var(--ib-border-subtle)] bg-[var(--ib-surface-2)] lg:min-h-[280px]"
+        className="relative min-h-[148px] flex-1 overflow-hidden rounded-[5px] border border-[var(--ib-border-subtle)] bg-[var(--ib-surface-2)] lg:min-h-[168px]"
         onMouseLeave={() => setHover(null)}
       >
         {series.length ? (

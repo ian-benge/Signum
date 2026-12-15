@@ -6,13 +6,14 @@ import {
   useId,
   useMemo,
   useState,
-  type KeyboardEvent as ReactKeyboardEvent,
+  useSyncExternalStore,
 } from "react";
+import dynamic from "next/dynamic";
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight } from "lucide-react";
-import { PositionInspector } from "@/components/positions/PositionInspector";
 import {
   MoneyValue,
   PriceValue,
+  QuantityValue,
   ShareValue,
   SignedValue,
   SideLabel,
@@ -31,11 +32,16 @@ import {
 import { TablePager } from "@/components/positions/TablePager";
 import { Badge } from "@/components/ui/Badge";
 import { cn } from "@/lib/utils/cn";
-import { formatQuantity } from "@/lib/utils/format";
+import { useHideValues } from "./privacy-context";
 import { groupLotsForBlotter } from "@/lib/positions/lot-groups";
 import { displayPositionTicker } from "@/lib/positions/option-symbol";
 import { isResidualBookLot } from "@/lib/positions/residual";
 import type { DailyClose, EnrichedPosition } from "@/lib/positions/types";
+
+const PositionInspector = dynamic(() =>
+  import("./PositionInspector").then((mod) => mod.PositionInspector),
+);
+const EMPTY_HISTORY: DailyClose[] = [];
 
 type SortKey =
   | "ticker"
@@ -66,6 +72,11 @@ function readClosedPageSize(): TablePageSize {
   }
 }
 
+function subscribePageSize(listener: () => void) {
+  window.addEventListener("storage", listener);
+  return () => window.removeEventListener("storage", listener);
+}
+
 function numeric(value: number | null | undefined) {
   return value == null || !Number.isFinite(value)
     ? Number.NEGATIVE_INFINITY
@@ -92,10 +103,10 @@ function SortButton({
       onClick={onClick}
       aria-pressed={active}
       className={cn(
-        "inline-flex items-center gap-1 font-mono text-[10px] font-medium uppercase tracking-[0.08em]",
+        "inline-flex min-h-8 items-center gap-1 text-[11px] font-medium",
         active
           ? "text-[var(--ib-text-primary)]"
-          : "text-[var(--ib-text-muted)] hover:text-[var(--ib-text-secondary)]",
+          : "text-[var(--ib-text-secondary)] hover:text-[var(--ib-text-primary)]",
         align === "right" && "ml-auto",
       )}
     >
@@ -145,23 +156,27 @@ export function PositionsTable({
 }) {
   const closed = variant === "closed";
   const tape = privacy === "tape";
+  const hideValues = useHideValues();
+  const hasHistory = !closed && !tape && rows.some((row) =>
+    (history[row.ticker.toUpperCase()]?.length ?? 0) >= 22,
+  );
+  const showPath = !tape && rows.some((row) => row.sparkline.length >= 2);
   const pageSizeId = useId();
   const [sortKey, setSortKey] = useState<SortKey>(
     tape ? "dayPnl" : closed ? "closeDate" : "weight",
   );
   const [descending, setDescending] = useState(true);
-  const [pageSize, setPageSize] = useState<TablePageSize>(
-    closed ? DEFAULT_CLOSED_PAGE_SIZE : DEFAULT_TABLE_PAGE_SIZE,
+  const storedPageSize = useSyncExternalStore(
+    subscribePageSize,
+    readClosedPageSize,
+    () => DEFAULT_CLOSED_PAGE_SIZE,
   );
-  const [page, setPage] = useState(1);
+  const [pageSizeOverride, setPageSize] = useState<TablePageSize>();
+  const pageSize = pageSizeOverride ?? (closed ? storedPageSize : DEFAULT_TABLE_PAGE_SIZE);
+  const [requestedPage, setPage] = useState(1);
   const [wide, setWide] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
-  const colSpan = tape ? 7 : closed ? 10 : 13;
-
-  useEffect(() => {
-    if (!closed) return;
-    setPageSize(readClosedPageSize());
-  }, [closed]);
+  const colSpan = (tape ? 7 : closed ? 9 : 10) + (hasHistory ? 2 : 0) + Number(showPath);
 
   useEffect(() => {
     const mq = window.matchMedia("(min-width: 1280px)");
@@ -170,14 +185,6 @@ export function PositionsTable({
     mq.addEventListener("change", sync);
     return () => mq.removeEventListener("change", sync);
   }, []);
-
-  useEffect(() => {
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape" && selectedId) onSelect(null);
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onSelect, selectedId]);
 
   const groups = useMemo(
     () =>
@@ -212,9 +219,9 @@ export function PositionsTable({
       if (sortKey === "returnPercent")
         result = numeric(a.returnPercent) - numeric(b.returnPercent);
       if (sortKey === "change1w")
-        result = numeric(a.change1w.pnl) - numeric(b.change1w.pnl);
+        result = numeric(a.change1w.percent) - numeric(b.change1w.percent);
       if (sortKey === "change1m")
-        result = numeric(a.change1m.pnl) - numeric(b.change1m.pnl);
+        result = numeric(a.change1m.percent) - numeric(b.change1m.percent);
       if (sortKey === "mark") result = numeric(a.mark) - numeric(b.mark);
       if (sortKey === "closePrice")
         result = numeric(a.closePrice) - numeric(b.closePrice);
@@ -232,29 +239,18 @@ export function PositionsTable({
     return next;
   }, [closed, descending, groups, sortKey]);
 
-  const pagedGroups = paginate(sortedGroups, page, pageSize);
-  const visibleGroups = closed ? pagedGroups.items : sortedGroups;
+  const selectedIndex = closed && selectedId
+    ? sortedGroups.findIndex((group) =>
+        group.id === selectedId || group.row.id === selectedId ||
+        group.fills.some((fill) => fill.id === selectedId),
+      )
+    : -1;
+  const page = selectedIndex < 0 ? requestedPage : Math.floor(selectedIndex / pageSize) + 1;
+  const visibleGroups = closed ? paginate(sortedGroups, page, pageSize).items : sortedGroups;
   const selectedRow =
     rows.find((row) => row.id === selectedId) ??
     groups.find((group) => group.id === selectedId)?.row ??
     null;
-
-  useEffect(() => {
-    setPage(1);
-  }, [pageSize, sortKey, descending, rows.length]);
-
-  useEffect(() => {
-    if (!closed || !selectedId) return;
-    const index = sortedGroups.findIndex(
-      (group) =>
-        group.id === selectedId ||
-        group.row.id === selectedId ||
-        group.fills.some((fill) => fill.id === selectedId),
-    );
-    if (index < 0) return;
-    const nextPage = Math.floor(index / pageSize) + 1;
-    setPage((current) => (current === nextPage ? current : nextPage));
-  }, [closed, pageSize, selectedId, sortedGroups]);
 
   function changePageSize(next: TablePageSize) {
     setPageSize(next);
@@ -315,11 +311,11 @@ export function PositionsTable({
 
   const paneInspector =
     wide && selectedRow ? (
-      <aside className="sticky top-24 hidden w-[min(100%,24rem)] shrink-0 border-l border-[var(--ib-border-subtle)] bg-[var(--ib-surface-inset)] xl:block">
+      <aside id={`position-lot-${selectedRow.id}`} className="sticky top-24 hidden w-[min(100%,26rem)] shrink-0 border-l border-[var(--ib-border-subtle)] bg-[var(--ib-surface-inset)] xl:block">
         <PositionInspector
-          key={`${selectedRow.id}:${selectedRow.last}:${selectedRow.entryPrice}:${selectedRow.quantity}`}
+          key={`${selectedRow.id}:${selectedRow.ticker}:${selectedRow.entryPrice}:${selectedRow.quantity}`}
           row={selectedRow}
-          history={history[selectedRow.ticker.toUpperCase()] ?? []}
+          history={history[selectedRow.ticker.toUpperCase()] ?? EMPTY_HISTORY}
           onClose={() => onSelect(null)}
           onEdit={onEdit}
           onClosePosition={onClosePosition}
@@ -341,8 +337,8 @@ export function PositionsTable({
     >
       <table
         className={cn(
-          "w-full min-w-[22rem] border-collapse text-left text-[12px] tabular-nums",
-          tape ? "md:min-w-[680px]" : "md:min-w-[760px] xl:min-w-[1100px]",
+          "w-full min-w-[22rem] border-collapse text-left text-[12px] tabular-nums max-md:[&_:is(th,td)]:px-2",
+          tape ? "md:min-w-[680px]" : "md:min-w-[760px]",
         )}
       >
         <caption className="sr-only">
@@ -374,17 +370,17 @@ export function PositionsTable({
               <th className="sticky top-0 z-10 hidden h-8 bg-[var(--ib-surface-2)] px-2.5 text-right font-medium md:table-cell">
                 Hold
               </th>
-            ) : (
+            ) : hasHistory ? (
               <>
                 {header("change1w", "1W")}
                 {header("change1m", "1M")}
               </>
-            )}
-            {tape ? null : (
+            ) : null}
+            {showPath ? (
               <th className="sticky top-0 z-10 hidden h-8 bg-[var(--ib-surface-2)] px-2.5 font-medium xl:table-cell">
                 Path
               </th>
-            )}
+            ) : null}
           </tr>
         </thead>
         <tbody>
@@ -412,27 +408,19 @@ export function PositionsTable({
               const inspectTarget =
                 group.fills.find((fill) => fill.id === selectedId) ??
                 (selectedId === group.id || selectedId === row.id ? row : null);
-              const detailId = `position-lot-${row.id}`;
+              const detailId = `position-lot-${inspectTarget?.id ?? row.id}`;
               function toggle() {
                 onSelect(selected && inspectTarget?.id === row.id ? null : row.id);
-              }
-              function onRowKey(event: ReactKeyboardEvent<HTMLTableRowElement>) {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  toggle();
-                }
               }
               return (
                 <Fragment key={group.id}>
                 <tr
                   id={`position-row-${row.id}`}
-                  tabIndex={0}
                   className={cn(
-                    "cursor-pointer border-b border-[var(--ib-border-subtle)] hover:bg-[var(--ib-surface-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--ib-maroon-500)]",
+                    "cursor-pointer scroll-mt-40 border-b border-[var(--ib-border-subtle)] hover:bg-[var(--ib-surface-hover)] focus-within:bg-[var(--ib-surface-hover)]",
                     selected && inspectTarget?.id === row.id && "bg-[var(--ib-surface-selected)]",
                   )}
                   onClick={toggle}
-                  onKeyDown={onRowKey}
                 >
                   <td className="whitespace-nowrap px-2.5">
                     <button
@@ -441,9 +429,9 @@ export function PositionsTable({
                         event.stopPropagation();
                         toggle();
                       }}
-                      className="flex items-center gap-2 text-left"
+                      className="flex min-h-11 items-center gap-1.5 text-left"
                       aria-expanded={selected}
-                      aria-controls={detailId}
+                      aria-controls={selected ? detailId : undefined}
                     >
                       <ChevronRight
                         aria-hidden="true"
@@ -459,7 +447,7 @@ export function PositionsTable({
                             Residual
                           </Badge>
                         ) : null}
-                        <span className="block whitespace-nowrap text-[10px] text-[var(--ib-text-muted)]">
+                        <span className="block max-w-[9rem] truncate text-[11px] text-[var(--ib-text-muted)] lg:max-w-[13rem]">
                           <span className="md:hidden">
                             {row.side === "short" ? "Short · " : "Long · "}
                             {closed ? null : (
@@ -480,6 +468,7 @@ export function PositionsTable({
                     {fillCount > 1 ? (
                       <button
                         type="button"
+                        aria-expanded={expanded}
                         className="ml-6 text-[10px] text-[var(--ib-text-muted)] underline-offset-2 hover:underline"
                         onClick={(event) => {
                           event.stopPropagation();
@@ -499,12 +488,7 @@ export function PositionsTable({
                     <SideLabel side={row.side} />
                   </td>
                   <td className="hidden px-2.5 font-mono md:table-cell">
-                    {formatQuantity(row.quantity)}
-                    {row.multiplier !== 1 ? (
-                      <span className="text-[var(--ib-text-muted)]">
-                        ×{formatQuantity(row.multiplier)}
-                      </span>
-                    ) : null}
+                    <QuantityValue quantity={row.quantity} multiplier={row.multiplier} />
                   </td>
                   {closed ? (
                     <td className="whitespace-nowrap px-2.5 font-mono text-[var(--ib-text-secondary)]">
@@ -549,6 +533,14 @@ export function PositionsTable({
                   {tape ? null : closed ? null : (
                     <td className="hidden px-2.5 text-right font-mono xl:table-cell">
                       <ShareValue value={row.weight} />
+                      {!hideValues && row.weight != null ? (
+                        <div aria-hidden="true" className="ml-auto mt-1 h-1 w-14 overflow-hidden rounded-sm bg-[var(--ib-border-subtle)]">
+                          <div
+                            className="h-full rounded-sm bg-[var(--ib-maroon-300)]"
+                            style={{ width: `${Math.min(100, row.weight)}%` }}
+                          />
+                        </div>
+                      ) : null}
                     </td>
                   )}
                   {closed ? null : (
@@ -593,17 +585,17 @@ export function PositionsTable({
                     <td className="hidden px-2.5 text-right font-mono md:table-cell">
                       {row.holdingDays == null ? "—" : `${row.holdingDays}d`}
                     </td>
-                  ) : (
+                  ) : hasHistory ? (
                     <>
                       <td className="hidden px-2.5 text-right xl:table-cell">
-                        <SignedValue value={row.change1w.percent} kind="percent" />
+                        <SignedValue value={history[row.ticker.toUpperCase()]?.length >= 6 ? row.change1w.percent : null} kind="percent" />
                       </td>
                       <td className="hidden px-2.5 text-right xl:table-cell">
-                        <SignedValue value={row.change1m.percent} kind="percent" />
+                        <SignedValue value={history[row.ticker.toUpperCase()]?.length >= 22 ? row.change1m.percent : null} kind="percent" />
                       </td>
                     </>
-                  )}
-                  {tape ? null : (
+                  ) : null}
+                  {showPath ? (
                     <td className="hidden px-2.5 xl:table-cell">
                       <Sparkline
                         values={
@@ -616,7 +608,7 @@ export function PositionsTable({
                         label={`${displayPositionTicker(row.ticker)} cumulative P&L path`}
                       />
                     </td>
-                  )}
+                  ) : null}
                 </tr>
                 {expanded && fillCount > 1
                   ? group.fills.map((fill) => (
@@ -639,11 +631,11 @@ export function PositionsTable({
                         }}
                       >
                         <td className="h-[30px] px-2.5 pl-10 font-mono text-[11px] text-[var(--ib-text-muted)]">
-                          Fill · {formatQuantity(fill.quantity)}
+                          Fill · <QuantityValue quantity={fill.quantity} />
                         </td>
                         <td className="hidden px-2.5 md:table-cell" />
                         <td className="hidden px-2.5 font-mono text-[11px] md:table-cell">
-                          {formatQuantity(fill.quantity)}
+                          <QuantityValue quantity={fill.quantity} />
                         </td>
                         {closed ? (
                           <td className="px-2.5 font-mono text-[11px] text-[var(--ib-text-muted)]">
@@ -685,13 +677,13 @@ export function PositionsTable({
                         )}
                         {tape ? null : closed ? (
                           <td className="hidden md:table-cell" />
-                        ) : (
+                        ) : hasHistory ? (
                           <>
                             <td className="hidden xl:table-cell" />
                             <td className="hidden xl:table-cell" />
                           </>
-                        )}
-                        {tape ? null : <td className="hidden xl:table-cell" />}
+                        ) : null}
+                        {showPath ? <td className="hidden xl:table-cell" /> : null}
                       </tr>
                     ))
                   : null}
@@ -699,9 +691,9 @@ export function PositionsTable({
                   <tr className="border-b border-[var(--ib-border-subtle)] last:border-b-0 xl:hidden">
                     <td colSpan={colSpan} className="p-0" id={detailId}>
                       <PositionInspector
-                        key={`${inspectTarget.id}:${inspectTarget.last}:${inspectTarget.entryPrice}:${inspectTarget.quantity}`}
+                        key={`${inspectTarget.id}:${inspectTarget.ticker}:${inspectTarget.entryPrice}:${inspectTarget.quantity}`}
                         row={inspectTarget}
-                        history={history[inspectTarget.ticker.toUpperCase()] ?? []}
+                        history={history[inspectTarget.ticker.toUpperCase()] ?? EMPTY_HISTORY}
                         onClose={() => onSelect(null)}
                         onEdit={onEdit}
                         onClosePosition={onClosePosition}
@@ -727,7 +719,10 @@ export function PositionsTable({
         pageSizeId={pageSizeId}
         navLabel="Past positions pages"
         pageSizeLabel="Past positions per page"
-        onPageChange={setPage}
+        onPageChange={(next) => {
+          if (selectedIndex >= 0) onSelect(null);
+          setPage(next);
+        }}
         onPageSizeChange={changePageSize}
       />
     ) : null}

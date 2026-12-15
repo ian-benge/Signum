@@ -214,33 +214,22 @@ export function buildEvidencePack(input: {
   for (const move of moves) {
     attributionByTicker[move.ticker] = move.attribution;
   }
-  const identity = {
+  const identity = evidenceHash({
     session: input.session ?? input.bundle.sources[0]?.id ?? null,
-    events: events.map((row) => [
-      row.id,
-      row.eventType,
-      row.materialityScore,
-      row.tickers,
-    ]),
-    moves: moves.map((row) => [
-      row.ticker,
-      row.attribution,
-      row.changePercent,
-      row.sourceIds,
-    ]),
-    quotes: quotes.map((row) => [row.ticker, row.changePercent, row.relativeVolume]),
+    // A provider correction can retain an event ID or a rounded percentage.
+    // Include the content actually used by the compiler, not the retrieval clock.
+    asOfDate: input.bundle.fetchedAt.slice(0, 10),
+    events,
+    sources: [...sourceMap.values()],
+    moves,
+    quotes,
     inBook: [...inBook].sort(),
     coverage: [...coverage].sort(),
-    positions: positions.map((row) => [
-      row.ticker,
-      row.side,
-      row.dayPercent,
-      row.weight,
-    ]),
-    calendar: calendar.map((row) => [row.id, row.scheduledAt, row.importance]),
+    positions,
+    calendar,
     ownerLocked: input.ownerLocked === true,
-    gaps: input.bundle.gaps.map((gap) => gap.code).sort(),
-  };
+    gaps: input.bundle.gaps.map(({ code, message }) => [code, message]),
+  });
   return {
     asOf: input.bundle.fetchedAt,
     session: input.session ?? null,

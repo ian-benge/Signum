@@ -10,7 +10,7 @@ import {
 import { parseTimeWindow } from "@/lib/intelligence/search-parse";
 import { searchIntelligence } from "@/lib/intelligence/service";
 import { inferUsEquitySession } from "@/lib/market-data/us-session";
-import { evidenceHash } from "./evidence";
+import { cachedOrGenerate, type BriefOwner } from "./brief-cache";
 import {
   generateAskAnswer,
   generateBookRisk,
@@ -22,88 +22,26 @@ import {
 } from "./generate";
 import { loadDeskPack } from "./context";
 import { hasAnyAiCredentials, deskIntelEnabled } from "./models";
-import { DESK_INTEL_PROMPT_VERSIONS } from "./prompts";
-import { firmIdFor, loadBrief, recordUsage, saveBrief } from "./store";
+import {
+  AskAnswerSchema,
+  BookRiskSchema,
+  MoveNarrativeSchema,
+  NewsDigestSchema,
+  SessionBriefSchema,
+} from "./schemas";
+import { sanitizeQuestion } from "./sanitize";
 import { mergeInterpretedQuery, queryLooksNatural } from "./query-interpret";
 import type {
   AskAnswer,
   BookRisk,
   DeskIntelEnvelope,
-  DeskIntelKind,
+  EvidencePack,
   MoveNarrative,
   NewsDigest,
   SessionBrief,
 } from "./types";
 
-const memory = new Map<string, DeskIntelEnvelope<unknown>>();
-
-function memKey(
-  firmId: string,
-  kind: DeskIntelKind,
-  subject: string,
-  hash: string,
-  promptVersion: string,
-): string {
-  return `${firmId}:${kind}:${subject}:${hash}:${promptVersion}`;
-}
-
-async function cachedOrGenerate<T>(input: {
-  user: SessionUser;
-  kind: DeskIntelKind;
-  subject: string;
-  hash: string;
-  promptVersion: string;
-  generate: () => Promise<DeskIntelEnvelope<T>>;
-  forceRefresh?: boolean;
-  rulesOnly?: boolean;
-}): Promise<DeskIntelEnvelope<T>> {
-  const firmId = firmIdFor(input.user.firmId);
-  const key = memKey(
-    firmId,
-    input.kind,
-    input.subject,
-    input.hash,
-    input.promptVersion,
-  );
-  if (!input.forceRefresh) {
-    const hit = memory.get(key) as DeskIntelEnvelope<T> | undefined;
-    if (hit) return { ...hit, cached: true };
-    const stored = await loadBrief<T>({
-      firmId,
-      kind: input.kind,
-      subject: input.subject,
-      evidenceHash: input.hash,
-      promptVersion: input.promptVersion,
-    });
-    if (stored) {
-      memory.set(key, stored);
-      return stored;
-    }
-  }
-  const started = Date.now();
-  const envelope = await input.generate();
-  if (input.rulesOnly) {
-    return envelope;
-  }
-  memory.set(key, envelope);
-  await saveBrief(firmId, envelope, input.user.id);
-  void recordUsage({
-    firmId,
-    purpose: input.kind,
-    providerName: envelope.providerName ?? envelope.method,
-    model: envelope.model,
-    ok: true,
-    latencyMs: Date.now() - started,
-    inputTokens: envelope.inputTokens ?? undefined,
-    outputTokens: envelope.outputTokens ?? undefined,
-    metadata: {
-      method: envelope.method,
-      evidenceHash: envelope.evidenceHash,
-      warningCount: envelope.warnings.length,
-    },
-  });
-  return envelope;
-}
+export { resetDeskIntelMemory } from "./brief-cache";
 
 export async function getSessionBrief(
   user: SessionUser,
@@ -112,14 +50,17 @@ export async function getSessionBrief(
   const env = options.env ?? getEnv();
   const pack =
     options.pack ?? (await loadDeskPack(user, { ingest: options.ingest }, env));
+  return sessionFromPack(user, pack, options);
+}
+
+function sessionFromPack(user: BriefOwner, pack: EvidencePack, options: GenerateOptions) {
   return cachedOrGenerate({
     user,
     kind: "session_brief",
     subject: "session",
-    hash: evidenceHash(pack.identity),
-    promptVersion: DESK_INTEL_PROMPT_VERSIONS.session_brief,
-    forceRefresh: options.forceRefresh,
-    rulesOnly: options.rulesOnly,
+    pack,
+    schema: SessionBriefSchema,
+    options,
     generate: () => generateSessionBrief(pack, options),
   });
 }
@@ -138,10 +79,9 @@ export async function getMoveNarrative(
     user,
     kind: "move_narrative",
     subject,
-    hash: evidenceHash(pack.identity),
-    promptVersion: DESK_INTEL_PROMPT_VERSIONS.move_narrative,
-    forceRefresh: options.forceRefresh,
-    rulesOnly: options.rulesOnly,
+    pack,
+    schema: MoveNarrativeSchema,
+    options,
     generate: () => generateMoveNarrative(pack, subject, options),
   });
 }
@@ -172,16 +112,27 @@ export async function getBookRisk(
   const env = options.env ?? getEnv();
   const pack =
     options.pack ?? (await loadDeskPack(user, { includePositions: true }, env));
+  return bookFromPack(user, pack, options);
+}
+
+function bookFromPack(user: BriefOwner, pack: EvidencePack, options: GenerateOptions) {
   return cachedOrGenerate({
     user,
     kind: "book_risk",
     subject: "book",
-    hash: evidenceHash(pack.identity),
-    promptVersion: DESK_INTEL_PROMPT_VERSIONS.book_risk,
-    forceRefresh: options.forceRefresh,
-    rulesOnly: options.rulesOnly,
+    pack,
+    schema: BookRiskSchema,
+    options,
     generate: () => generateBookRisk(pack, options),
   });
+}
+
+export function getScheduledDeskIntel(firmId: string, pack: EvidencePack, env: Env) {
+  const owner = { firmId, id: null };
+  return Promise.all([
+    sessionFromPack(owner, pack, { env }),
+    bookFromPack(owner, pack, { env }),
+  ]);
 }
 
 export async function getNewsDigest(
@@ -244,10 +195,9 @@ export async function getNewsDigest(
     user,
     kind: "news_digest",
     subject,
-    hash: evidenceHash(pack.identity),
-    promptVersion: DESK_INTEL_PROMPT_VERSIONS.news_digest,
-    forceRefresh: options.forceRefresh,
-    rulesOnly: options.rulesOnly,
+    pack,
+    schema: NewsDigestSchema,
+    options,
     generate: () => generateNewsDigest(pack, { ...options, subject }),
   });
 }
@@ -259,19 +209,19 @@ export async function askDesk(
 ): Promise<DeskIntelEnvelope<AskAnswer>> {
   const env = options.env ?? getEnv();
   const pack = options.pack ?? (await loadDeskPack(user, {}, env));
+  const clean = sanitizeQuestion(question);
   const subject = createHash("sha256")
-    .update(question.trim().toLowerCase())
+    .update(clean.toLowerCase())
     .digest("hex")
     .slice(0, 16);
   return cachedOrGenerate({
     user,
     kind: "grounded_ask",
     subject,
-    hash: evidenceHash({ q: question.trim().toLowerCase(), id: pack.identity }),
-    promptVersion: DESK_INTEL_PROMPT_VERSIONS.grounded_ask,
-    forceRefresh: options.forceRefresh,
-    rulesOnly: options.rulesOnly,
-    generate: () => generateAskAnswer(pack, question, options),
+    pack,
+    schema: AskAnswerSchema,
+    options,
+    generate: () => generateAskAnswer(pack, clean, options),
   });
 }
 
@@ -290,10 +240,6 @@ export async function interpretNewsQuery(
     pack.allowedTickers.includes(ticker.toUpperCase()),
   );
   return mergeInterpretedQuery(query, interpreted, new Date());
-}
-
-export function resetDeskIntelMemory() {
-  memory.clear();
 }
 
 export function rulesOnlyFromRequest(request: Request): boolean {

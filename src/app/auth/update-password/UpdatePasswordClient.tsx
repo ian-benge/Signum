@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AccessFrame } from "@/components/ui/AccessFrame";
+import { AccessFrame, EdgeActionLink } from "@/components/ui/AccessFrame";
 import { Button } from "@/components/ui/Button";
 import { canCreateBrowserClient, createClient } from "@/lib/supabase/client";
 
@@ -75,17 +75,20 @@ export default function UpdatePasswordClient() {
     <AccessFrame
       eyebrow="Account recovery"
       title="Set a new password"
-      description="Choose a password for your Signum account. Keep this tab on localhost while the local app is running."
+      description="Use at least 10 characters for your new password."
       titleId="update-password-title"
     >
       {!canCreateBrowserClient() ? (
-        <p className="text-sm text-[var(--down)]" role="alert">
-          Credential recovery is not configured.
-        </p>
+        <div className="space-y-4">
+          <p className="text-sm text-[var(--warn)]" role="alert">
+            Password recovery is unavailable in this environment.
+          </p>
+          <EdgeActionLink href="/login">Return to sign in</EdgeActionLink>
+        </div>
       ) : !ready ? (
         <p className="text-sm text-[var(--muted)]" role="status">
-          Waiting for a valid recovery session. Start the app with{" "}
-          <code>npm run dev</code>, then open a fresh reset email link.
+          Open the link in your latest recovery email to continue. If it has
+          expired, request a new link.
         </p>
       ) : (
         <form onSubmit={onSubmit} className="space-y-3">

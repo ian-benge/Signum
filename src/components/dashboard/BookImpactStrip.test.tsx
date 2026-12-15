@@ -46,6 +46,8 @@ describe("BookImpactStrip", () => {
     const onSelect = vi.fn();
     render(<BookImpactStrip book={book} onSelectSymbol={onSelect} />);
     expect(screen.getByText("Book impact")).toBeTruthy();
+    expect(screen.getByText("0.40%")).toBeTruthy();
+    expect(screen.queryByText("40% max wt")).toBeNull();
     expect(screen.getByText(/1 unexplained/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Select NVDA" }));
     expect(onSelect).toHaveBeenCalledWith("NVDA");

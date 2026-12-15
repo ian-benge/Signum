@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { History, RefreshCw, Unplug, X } from "lucide-react";
+import { WorkspaceDialog } from "./WorkspaceDialog";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ClientMarketTime } from "@/components/ui/ClientMarketTime";
@@ -109,7 +110,7 @@ export function BrokerageConnect({
     if (
       holdingsOnly &&
       lastLiveSyncRef.current &&
-      Date.now() - lastLiveSyncRef.current < 12_000
+      performance.now() - lastLiveSyncRef.current < 12_000
     ) {
       return;
     }
@@ -143,7 +144,7 @@ export function BrokerageConnect({
         return;
       }
       if (payload.snapshot && mountedRef.current) {
-        lastLiveSyncRef.current = Date.now();
+        lastLiveSyncRef.current = performance.now();
         onSnapshotRef.current(payload.snapshot);
       }
       const historyImported = payload.historyImported ?? 0;
@@ -340,8 +341,12 @@ export function BrokerageConnect({
     if (!snapshot.connectable || !connected || needsReconnect) return;
 
     let ticks = 0;
+    let lastTick = -Infinity;
     function tick() {
       if (document.visibilityState === "hidden") return;
+      const now = performance.now();
+      if (now - lastTick < 1_000) return;
+      lastTick = now;
       ticks += 1;
       const session = isUsEquityMonitorWindow();
       if (!session && ticks % 4 !== 0) return;
@@ -495,20 +500,14 @@ export function BrokerageConnect({
       ) : null}
 
       {panel ? (
-        <div
-          className="fixed inset-0 z-[60] flex items-start justify-center bg-black/70 px-3 pt-[8vh]"
-          onMouseDown={() => {
+        <WorkspaceDialog
+          labelledBy={titleId}
+          wide
+          onDismiss={() => {
             setPanel(null);
             setRedirectUri(null);
           }}
         >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby={titleId}
-            onMouseDown={(event) => event.stopPropagation()}
-            className="w-full max-w-xl overflow-hidden rounded-[8px] border border-[var(--ib-border-control)] bg-[var(--ib-surface-3)] shadow-[var(--shadow-float)]"
-          >
             <div className="flex items-center justify-between border-b border-[var(--ib-border-subtle)] px-4 py-3">
               <h2 id={titleId} className="text-sm font-semibold">
                 {panel === "manage"
@@ -713,8 +712,7 @@ export function BrokerageConnect({
                 </div>
               </div>
             ) : null}
-          </div>
-        </div>
+        </WorkspaceDialog>
       ) : null}
     </>
   );

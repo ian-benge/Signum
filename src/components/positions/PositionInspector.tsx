@@ -1,14 +1,16 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
-import { PositionPriceChart } from "@/components/positions/PositionPriceChart";
+import { useHideValues } from "@/components/positions/privacy-context";
 import {
   ASSET_TYPE_LABELS,
   MoneyValue,
   PriceValue,
+  QuantityValue,
   ShareValue,
   SignedValue,
   chicagoDateInput,
@@ -18,6 +20,11 @@ import { ClientMarketTime } from "@/components/ui/ClientMarketTime";
 import { formatQuantity } from "@/lib/utils/format";
 import { displayPositionTicker, formatOccStrike, parseOccOptionSymbol, positionUnderlying } from "@/lib/positions/option-symbol";
 import type { DailyClose, EnrichedPosition } from "@/lib/positions/types";
+
+const PositionPriceChart = dynamic(
+  () => import("./PositionPriceChart").then((mod) => mod.PositionPriceChart),
+  { loading: () => <div className="h-[168px]" aria-busy="true" /> },
+);
 
 function Metric({
   label,
@@ -132,55 +139,48 @@ export function PositionInspector({
   );
   const [closeDate, setCloseDate] = useState(chicagoDateInput());
   const [closeQuantity, setCloseQuantity] = useState(row.quantity);
-  const [liveHistory, setLiveHistory] = useState<DailyClose[]>(history);
-  const [loadingBars, setLoadingBars] = useState(
-    canFetchDailyBars(row) && history.length < 2,
-  );
+  const [liveHistory, setLiveHistory] = useState<DailyClose[] | null>(null);
+  const hideValues = useHideValues();
   const tape = privacy === "tape";
   const closed = row.status === "closed";
   const occ = parseOccOptionSymbol(row.ticker);
   const closedOption = closed && (row.assetType === "option" || Boolean(occ));
-  const fetchBars = canFetchDailyBars(row);
+  const fetchBars = !tape && !hideValues && canFetchDailyBars(row) &&
+    history.length < 2 && liveHistory == null;
 
   useEffect(() => {
-    setLiveHistory(history);
-    if (!fetchBars || history.length >= 2) {
-      setLoadingBars(false);
-      return;
-    }
-    let cancelled = false;
-    setLoadingBars(true);
+    if (!fetchBars) return;
+    const controller = new AbortController();
     const params = new URLSearchParams({
       symbol: row.ticker,
       interval: "1d",
       limit: "252",
       surface: "derived_charts",
     });
-    void fetch(`/api/market/bars?${params.toString()}`)
+    void fetch(`/api/market/bars?${params}`, { signal: controller.signal })
       .then((response) => (response.ok ? response.json() : null))
       .then((payload: { bars?: unknown } | null) => {
-        if (cancelled) return;
-        const closes = closesFromBars(payload?.bars);
-        if (closes.length) setLiveHistory(closes);
-        setLoadingBars(false);
+        if (!controller.signal.aborted) setLiveHistory(closesFromBars(payload?.bars));
       })
       .catch(() => {
-        if (!cancelled) setLoadingBars(false);
+        if (!controller.signal.aborted) setLiveHistory([]);
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [fetchBars, history, row.ticker]);
+    return () => controller.abort();
+  }, [fetchBars, row.ticker]);
 
-  const closes = tape ? [] : liveHistory.filter((bar) => Number.isFinite(bar.close));
+  const closes = useMemo(
+    () => (history.length >= 2 ? history : liveHistory ?? history)
+      .filter((bar) => Number.isFinite(bar.close)),
+    [history, liveHistory],
+  );
   const exitPrice = row.closePrice ?? row.mark;
   const fillPath =
-    closed && (closedOption || closes.length < 2) && !loadingBars;
+    closed && (closedOption || closes.length < 2);
 
   return (
     <section
       aria-label={`${row.ticker} lot blotter`}
-      className="bg-[var(--ib-surface-inset)] px-3 py-3"
+      className="@container bg-[var(--ib-surface-inset)] px-3 py-3"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
@@ -215,6 +215,12 @@ export function PositionInspector({
               >
                 Scanner
               </Link>
+              <Link
+                href={`/watchlists?ticker=${encodeURIComponent(positionUnderlying(row.ticker))}`}
+                className="text-[var(--ib-maroon-300)] hover:underline"
+              >
+                Watchlists
+              </Link>
             </p>
           )}
         </div>
@@ -228,7 +234,10 @@ export function PositionInspector({
                 type="button"
                 variant="danger"
                 size="sm"
-                onClick={() => setConfirmClose(true)}
+                onClick={() => {
+                  setClosePrice(row.last ?? row.entryPrice);
+                  setConfirmClose(true);
+                }}
                 disabled={confirmClose}
               >
                 Close position
@@ -256,13 +265,17 @@ export function PositionInspector({
         className={
           tape
             ? "mt-3"
-            : "mt-3 grid gap-3 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]"
+            : "mt-3 grid gap-3 @4xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]"
         }
       >
         {tape ? null : (
         <div className="min-w-0">
           {closed && fillPath ? (
             <ClosedFillPath row={row} />
+          ) : hideValues ? (
+            <p className="grid h-[168px] place-items-center text-xs text-[var(--ib-text-muted)]">
+              Price chart hidden
+            </p>
           ) : closes.length >= 2 ? (
             <PositionPriceChart
               ticker={row.ticker}
@@ -271,7 +284,7 @@ export function PositionInspector({
               side={row.side}
               className="h-[168px]"
             />
-          ) : loadingBars ? (
+          ) : fetchBars ? (
             <div className="grid h-[168px] place-items-center rounded-[4px] border border-[var(--ib-border-subtle)] bg-[var(--ib-surface-1)] text-[12px] text-[var(--ib-text-muted)]">
               Loading daily series…
             </div>
@@ -283,7 +296,7 @@ export function PositionInspector({
         </div>
         )}
         <div className="min-w-0">
-          <div className="grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-3">
+          <div className="grid grid-cols-2 gap-x-3 gap-y-2 @sm:grid-cols-3">
             {occ ? (
               <>
                 <Metric label="Underlying">{occ.underlying}</Metric>
@@ -307,8 +320,7 @@ export function PositionInspector({
             </Metric>
             )}
             <Metric label="Qty">
-              {formatQuantity(row.quantity)}
-              {row.multiplier !== 1 ? ` × ${formatQuantity(row.multiplier)}` : ""}
+              <QuantityValue quantity={row.quantity} multiplier={row.multiplier} />
             </Metric>
             {tape ? (
               <>
@@ -387,12 +399,16 @@ export function PositionInspector({
                 <Metric label="1D">
                   <SignedValue value={row.change1d.percent} kind="percent" />
                 </Metric>
-                <Metric label="1W">
-                  <SignedValue value={row.change1w.percent} kind="percent" />
-                </Metric>
-                <Metric label="1M">
-                  <SignedValue value={row.change1m.percent} kind="percent" />
-                </Metric>
+                {history.length >= 6 ? (
+                  <Metric label="1W">
+                    <SignedValue value={row.change1w.percent} kind="percent" />
+                  </Metric>
+                ) : null}
+                {history.length >= 22 ? (
+                  <Metric label="1M">
+                    <SignedValue value={row.change1m.percent} kind="percent" />
+                  </Metric>
+                ) : null}
               </>
             )}
               </>
@@ -449,7 +465,7 @@ export function PositionInspector({
           }}
         >
           <p className="text-[13px] font-medium">Close {row.ticker}</p>
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 @lg:grid-cols-3">
             <div>
               <label htmlFor="close-qty" className="mb-1 block text-xs text-[var(--ib-text-secondary)]">
                 Quantity to close

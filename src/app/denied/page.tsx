@@ -12,7 +12,7 @@ export default function DeniedPage() {
       code="403"
       eyebrow="Authorization"
       title="Access denied"
-      description="Your session is valid, but this account does not have permission to open the requested resource. No settings or data were changed."
+      description="Your account doesn’t have access to this view. Ask a desk administrator if your role needs to change."
       actions={
         <>
           <EdgeActionLink href="/dashboard" variant="primary">

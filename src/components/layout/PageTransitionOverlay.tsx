@@ -8,7 +8,6 @@ import {
   shouldStartPageTransition,
   subscribePageTransition,
 } from "@/lib/navigation/page-transition";
-import { WorkspaceLoading } from "@/components/layout/WorkspaceLoading";
 
 const SAFETY_MS = 20_000;
 
@@ -48,15 +47,9 @@ export function PageTransitionOverlay() {
       beginPageTransition();
     }
 
-    function onPopState() {
-      beginPageTransition();
-    }
-
     document.addEventListener("click", onClick, true);
-    window.addEventListener("popstate", onPopState);
     return () => {
       document.removeEventListener("click", onClick, true);
-      window.removeEventListener("popstate", onPopState);
     };
   }, []);
 
@@ -70,23 +63,13 @@ export function PageTransitionOverlay() {
 
   return (
     <div
-      className="absolute inset-0 z-20 min-h-[calc(100dvh-8rem)] overflow-hidden bg-[color-mix(in_oklab,var(--ib-canvas)_92%,transparent)]"
+      className="pointer-events-none fixed inset-x-0 top-12 z-40 h-0.5 overflow-hidden bg-[var(--ib-surface-2)] lg:left-[216px] lg:top-[52px]"
       role="status"
       aria-live="polite"
       aria-busy="true"
     >
-      <div
-        aria-hidden="true"
-        className="h-0.5 overflow-hidden bg-[var(--ib-surface-2)]"
-      >
-        <div className="ib-page-progress h-full w-1/3 bg-[var(--ib-maroon-300)]" />
-      </div>
-      <div className="px-1 pt-4">
-        <p className="mb-3 font-mono text-[11px] uppercase tracking-[0.12em] text-[var(--ib-maroon-300)]">
-          Loading page
-        </p>
-        <WorkspaceLoading announce={false} />
-      </div>
+      <span className="sr-only">Loading page</span>
+      <div className="ib-page-progress h-full w-1/3 bg-[var(--signum-500)]" />
     </div>
   );
 }

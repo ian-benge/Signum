@@ -25,4 +25,21 @@ describe("fetchAllRows", () => {
     const rows = await fetchAllRows(async () => []);
     expect(rows).toEqual([]);
   });
+
+  it("never requests pages larger than PostgREST can return", async () => {
+    const rows = await fetchAllRows(async (from, to) => {
+      expect(to - from + 1).toBe(SUPABASE_PAGE_SIZE);
+      return from === 0 ? Array<number>(SUPABASE_PAGE_SIZE).fill(1) : [2];
+    }, 2000);
+    expect(rows.at(-1)).toBe(2);
+  });
+
+  it("accepts an exact cap but rejects a truncated result", async () => {
+    const page = Array<number>(SUPABASE_PAGE_SIZE).fill(1);
+    const exact = await fetchAllRows(async (from) => (from < 100_000 ? page : []));
+    expect(exact).toHaveLength(100_000);
+    await expect(
+      fetchAllRows(async (from) => (from < 100_000 ? page : [2])),
+    ).rejects.toThrow(/safety limit/);
+  });
 });

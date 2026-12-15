@@ -19,6 +19,18 @@ export type StageRecord = {
   metrics?: Record<string, unknown>;
 };
 
+// Longer than the full retry budget of the three sequential drafting tasks.
+const STAGE_LEASE_MS = 30 * 60_000;
+
+export function canClaimStage(record: StageRecord): boolean {
+  if (record.status === "pending" || record.status === "failed") return true;
+  return (
+    record.status === "running" &&
+    !!record.startedAt &&
+    Date.now() - Date.parse(record.startedAt) >= STAGE_LEASE_MS
+  );
+}
+
 export type ReportRunRecord = {
   id: string;
   firmId: string;
@@ -65,11 +77,13 @@ export interface ReportJobStore {
     stage: PipelineStage,
     artifact?: unknown,
     metrics?: Record<string, unknown>,
+    claim?: ReportRunRecord,
   ): Promise<ReportRunRecord>;
   failStage(
     runId: string,
     stage: PipelineStage,
     errorMessage: string,
+    claim?: ReportRunRecord,
   ): Promise<ReportRunRecord>;
   setRunStatus(
     runId: string,
@@ -151,7 +165,7 @@ export class MemoryReportJobStore implements ReportJobStore {
     const record = run.stages.find((s) => s.stage === stage);
     if (!record) throw new Error(`Unknown stage ${stage} on run ${runId}`);
 
-    if (record.status === "completed") {
+    if (!canClaimStage(record)) {
       return { claimed: false, run: structuredClone(run) };
     }
 

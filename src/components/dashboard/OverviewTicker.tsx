@@ -140,17 +140,19 @@ function Track({
 function TickerRow({
   duration,
   reducedMotion,
+  label,
   renderTrack,
 }: {
   duration: number;
   reducedMotion: boolean;
+  label: string;
   renderTrack: (clone?: boolean) => ReactNode;
 }) {
   return (
     <div className="ib-ticker-row flex min-h-8 items-stretch">
       <div className="flex w-[3.25rem] shrink-0 items-center border-r border-[var(--ib-border-subtle)] bg-[var(--ib-surface-2)] px-2">
         <p className="font-mono text-[9px] font-semibold uppercase tracking-[0.16em] text-[var(--ib-text-muted)]">
-          Live
+          {label}
         </p>
       </div>
       <div
@@ -188,6 +190,7 @@ export function OverviewTicker({
   selectedSymbol,
   onSelectSymbol,
   onSelectTheme,
+  provenance = "Tape",
 }: {
   watchlistRows?: DashboardWatchlistRow[];
   deskSectors?: DashboardCoverageDigest["deskSectors"];
@@ -195,6 +198,7 @@ export function OverviewTicker({
   selectedSymbol?: string;
   onSelectSymbol?: (ticker: string) => void;
   onSelectTheme?: (themeId: string) => void;
+  provenance?: string;
 }) {
   const reducedMotion = usePrefersReducedMotion();
   const tape = listCrossAssetTapeItems(quotes).map((item) => ({
@@ -225,6 +229,7 @@ export function OverviewTicker({
           <TickerRow
             duration={Math.max(36, itemCount * 3)}
             reducedMotion={reducedMotion}
+            label={provenance}
             renderTrack={(clone) => (
               <Track
                 groups={groups}

@@ -1,3 +1,4 @@
+import { SignumMarkStatic } from "@/components/brand/SignumMark";
 import { ImageResponse } from "next/og";
 import { BRAND, BRAND_COLORS } from "@/lib/brand";
 
@@ -20,30 +21,7 @@ export default function OpenGraphImage() {
         }}
       >
         <div style={{ alignItems: "center", display: "flex", gap: 28 }}>
-          <svg width="72" height="72" viewBox="0 0 32 32">
-            <rect width="32" height="32" rx="4" fill={BRAND_COLORS.markFill} />
-            <rect
-              x="0"
-              y="0"
-              width="2.25"
-              height="32"
-              fill={BRAND_COLORS.markAccent}
-            />
-            <circle
-              cx="17"
-              cy="16"
-              r="8"
-              fill="none"
-              stroke={BRAND_COLORS.markAccent}
-              strokeWidth="1.75"
-            />
-            <path
-              d="M17 9.25 V22.75"
-              stroke={BRAND_COLORS.markTick}
-              strokeWidth="2"
-              strokeLinecap="square"
-            />
-          </svg>
+          <SignumMarkStatic size={72} />
           <div
             style={{
               color: BRAND_COLORS.ink,

@@ -37,6 +37,81 @@ describe("ReportPipeline archive persist resume", () => {
     vi.mocked(renderReportPdf).mockClear();
   });
 
+  const runInput = {
+    firmId: "firm-demo",
+    edition: "midday" as const,
+    tradingDate: "2026-08-10",
+    idempotencyKey: "test:midday",
+    useFixtures: true,
+  };
+
+  function setup() {
+    const store = new MemoryReportJobStore();
+    const persistArchive = vi.fn(async () => ({ reportId: "report-1" }));
+    const pipeline = new ReportPipeline({
+      store,
+      providers: {
+        marketData: new MockMarketDataProvider(),
+        news: new MockNewsProvider(),
+        email: new MockEmailProvider(),
+      },
+      skipEmail: true,
+      persistArchive,
+    });
+    return { store, persistArchive, pipeline };
+  }
+
+  it.each([
+    { ok: false, severity: "blocking", issues: [{ severity: "blocking", code: "uncited", message: "No source" }] },
+    { ok: true, severity: "invalid", issues: [] },
+    undefined,
+  ])("requires positive validation on resume: %j", async (quality) => {
+    const { store, pipeline, persistArchive } = setup();
+    const run = await store.createRun(runInput);
+    for (const stage of PIPELINE_STAGES) {
+      await store.claimStage(run.id, stage);
+      if (stage === "validating_claims") {
+        await store.completeStage(run.id, stage, { quality });
+        break;
+      }
+      await store.completeStage(run.id, stage, {});
+    }
+
+    const result = await pipeline.run(runInput);
+    expect(result.run.status).toBe("failed");
+    expect(result.run.errorMessage).toMatch(/Quality gate/);
+    expect(renderReportPdf).not.toHaveBeenCalled();
+    expect(persistArchive).not.toHaveBeenCalled();
+  });
+
+  it("isolates PDFs for distinct runs and keeps the same path on replay", async () => {
+    const { pipeline, persistArchive } = setup();
+    const first = await pipeline.run(runInput);
+    const second = await pipeline.run({ ...runInput, idempotencyKey: "on-demand" });
+    const replay = await pipeline.run(runInput);
+
+    expect(first.archivePath).toBe(
+      `reports/firm-demo/2026-08-10/midday/${first.run.id}/Signum_2026-08-10_Midday.pdf`,
+    );
+    expect(second.archivePath).toContain(`/${second.run.id}/`);
+    expect(first.archivePath).not.toBe(second.archivePath);
+    expect(replay.archivePath).toBe(first.archivePath);
+    expect(persistArchive).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not advance a stage when another worker wins the claim", async () => {
+    const { store, pipeline, persistArchive } = setup();
+    const run = await store.createRun(runInput);
+    const claim = vi.spyOn(store, "claimStage").mockResolvedValueOnce({
+      claimed: false,
+      run,
+    });
+    const result = await pipeline.run(runInput);
+    expect(claim).toHaveBeenCalledTimes(1);
+    expect(result.run.status).toBe("queued");
+    expect(persistArchive).not.toHaveBeenCalled();
+  });
+
   it("re-renders PDF bytes that were sanitized away before persist", async () => {
     const store = new MemoryReportJobStore();
     const input = {

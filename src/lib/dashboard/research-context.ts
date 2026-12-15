@@ -17,29 +17,38 @@ export type DashboardResearch = {
   intelligence: IntelligenceBundle | null;
 };
 
-type ResearchOptions = IntelligenceLoadOptions;
-
-let cached: DashboardResearch | null = null;
-let inflight: Promise<DashboardResearch> | null = null;
+// Calendar data is common to the desk. Quote attribution and personal
+// coverage are not: let the intelligence service bind those on every call.
+let calendarCache: {
+  expiresAt: number;
+  value: Promise<DashboardResearch["calendar"]>;
+} | null = null;
 
 export function resetDashboardResearchCache() {
-  cached = null;
-  inflight = null;
+  calendarCache = null;
   resetIntelligenceCache();
 }
 
-function emptyResearch(fetchedAt = new Date().toISOString()): DashboardResearch {
-  return { headlines: [], calendar: [], fetchedAt, intelligence: null };
+function calendarForDesk(env: Env, force = false) {
+  if (!force && calendarCache && calendarCache.expiresAt > Date.now()) {
+    return calendarCache.value;
+  }
+  const value = loadDashboardCatalystCalendar(env).catch(() => {
+    if (calendarCache?.value === value) calendarCache = null;
+    return [];
+  });
+  calendarCache = { value, expiresAt: Date.now() + RESEARCH_TTL_MS };
+  return value;
 }
 
-async function loadDashboardResearch(
+export async function getDashboardResearch(
   env: Env,
-  options?: ResearchOptions,
+  options?: IntelligenceLoadOptions,
 ): Promise<DashboardResearch> {
   const now = new Date();
   const [intelligenceResult, calendarResult] = await Promise.allSettled([
     getIntelligenceBundle(env, options),
-    loadDashboardCatalystCalendar(env),
+    calendarForDesk(env, options?.force),
   ]);
 
   const intelligence =
@@ -53,48 +62,4 @@ async function loadDashboardResearch(
     fetchedAt: intelligence?.fetchedAt ?? now.toISOString(),
     intelligence,
   };
-}
-
-export async function getDashboardResearch(
-  env: Env,
-  options?: ResearchOptions,
-): Promise<DashboardResearch> {
-  if (
-    !options?.force &&
-    cached &&
-    Date.now() - Date.parse(cached.fetchedAt) < RESEARCH_TTL_MS
-  ) {
-    if (options?.quotes?.length) {
-      const intelligence = await getIntelligenceBundle(env, {
-        ...options,
-        force: false,
-      });
-      return {
-        ...cached,
-        headlines: intelligence.headlines,
-        intelligence,
-      };
-    }
-    return cached;
-  }
-  if (inflight) return inflight;
-
-  inflight = loadDashboardResearch(env, options)
-    .then((bundle) => {
-      cached = bundle;
-      return bundle;
-    })
-    .catch((error) => {
-      if (cached) return cached;
-      throw error;
-    })
-    .finally(() => {
-      inflight = null;
-    });
-
-  try {
-    return await inflight;
-  } catch {
-    return emptyResearch();
-  }
 }

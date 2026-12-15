@@ -746,6 +746,7 @@ export function NewsWorkspace({
         <Panel
           className="xl:col-span-8"
           title="Event feed"
+          bodyClassName="min-h-[24rem] p-0"
           description={
             loading && tickers.length
               ? `Searching providers for ${tickers.join(", ")}…`
@@ -757,7 +758,6 @@ export function NewsWorkspace({
                     } · ${payload.sources.filter((row) => row.status === "ok").length} live sources`
                   : "No payload"
           }
-          bodyClassName="p-0"
         >
           {payload?.events.length ? (
             <div className="xl:max-h-[min(70vh,44rem)] xl:overflow-y-auto terminal-scroll">

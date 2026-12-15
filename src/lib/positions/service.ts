@@ -23,9 +23,7 @@ import {
   ensureMainBook,
   listPositionOwners,
   listStoredBooks,
-  listStoredBooksForOwner,
   listStoredPositions,
-  listStoredPositionsForOwner,
   getStoredAccountValue,
   resolvePersistenceMode,
 } from "./store";
@@ -54,23 +52,13 @@ export async function buildPositionsSnapshot(options: {
   }>;
   accountValue?: number | null;
 }): Promise<PositionsSnapshot> {
-  const persistence = resolvePersistenceMode(options.user);
-  let records = options.positions;
-  let storePersistence = persistence;
-  let allPositions: PositionRecord[] = options.positions ?? [];
-
-  if (!records) {
-    const stored = await listStoredPositions(options.user);
-    records = stored.positions;
-    allPositions = stored.positions;
-    storePersistence = stored.persistence;
-  } else {
-    const stored = await listStoredPositions(options.user).catch(() => ({
-      positions: [] as PositionRecord[],
-      persistence,
-    }));
-    allPositions = stored.positions.length ? stored.positions : records;
-  }
+  const [stored, team] = await Promise.all([
+    listStoredPositions(options.user),
+    listPositionOwners(options.user),
+  ]);
+  const storePersistence = options.positions
+    ? resolvePersistenceMode(options.user)
+    : stored.persistence;
 
   if (storePersistence === "unavailable" && !options.positions) {
     return emptyPositionsSnapshot(
@@ -79,9 +67,8 @@ export async function buildPositionsSnapshot(options: {
     );
   }
 
-  const team = await listPositionOwners(options.user);
   const countSource = overlayBookPositions(
-    allPositions,
+    stored.positions.length ? stored.positions : options.positions ?? [],
     options.bookId ?? undefined,
     options.positions,
   );
@@ -106,13 +93,10 @@ export async function buildPositionsSnapshot(options: {
     });
   }
 
-  const viewingOther =
-    ownerId !== options.user.id && ownerId !== UNASSIGNED_OWNER_ID;
-
-  if (viewingOther && !options.positions) {
-    records = await listStoredPositionsForOwner(options.user, ownerId);
-    allPositions = records;
-  }
+  const viewingOther = ownerId !== options.user.id;
+  // Firm-wide reads already contain teammate lots. Reuse the same ordered
+  // rows for counts and detail so a concurrent sync cannot split the two.
+  const ownerLots = options.positions ?? positionsForOwner(stored.positions, ownerId);
 
   const storedBooks: Array<{
     id: string;
@@ -132,36 +116,20 @@ export async function buildPositionsSnapshot(options: {
         brokerageName: book.brokerageName,
         sortOrder: book.sortOrder ?? index,
       }))
-    : [
-        ...(viewingOther
-          ? await listStoredBooksForOwner(options.user, ownerId)
-          : await listStoredBooks(options.user, ownerId)),
-      ];
+    : await listStoredBooks(options.user, ownerId);
 
-  if (
-    !storedBooks.length &&
-    ownerId !== UNASSIGNED_OWNER_ID &&
-    !options.books?.length
-  ) {
+  if (!storedBooks.length && !options.books?.length) {
     const main = await ensureMainBook(options.user, ownerId);
     if (main) storedBooks.push(main);
   }
 
-  const lotSource = viewingOther && !options.positions ? records : allPositions;
   const scopedBooks = booksForOwner(storedBooks, ownerId);
   const ownerBooks = decorateBooks(
     scopedBooks.length ? scopedBooks : storedBooks,
-    overlayBookPositions(
-      lotSource,
-      options.bookId ?? undefined,
-      options.positions,
-    ),
+    viewingOther && !options.positions ? ownerLots : countSource,
   );
   const bookId = resolveBookId(options.bookId, ownerBooks);
 
-  const ownerLots = options.positions
-    ? options.positions
-    : positionsForOwner(records, ownerId);
   const matchedBookLots = bookId
     ? positionsForBook(ownerLots, bookId)
     : ownerLots;
@@ -177,14 +145,13 @@ export async function buildPositionsSnapshot(options: {
   });
   const openLots = assembleLots.filter((row) => row.status === "open");
 
-  const market = await loadPositionMarketContext(
-    marketSymbolsForPositions(openLots),
-    { includeBars: includeHistory },
-  );
-  const brokerage = await loadBrokerageSnapshot(
-    options.user,
-    ownerId,
-  ).catch(() => EMPTY_BROKERAGE_SNAPSHOT);
+  const [market, brokerage, tradeEmails] = await Promise.all([
+    loadPositionMarketContext(marketSymbolsForPositions(openLots), {
+      includeBars: includeHistory,
+    }),
+    loadBrokerageSnapshot(options.user, ownerId).catch(() => EMPTY_BROKERAGE_SNAPSHOT),
+    ownerTradeEmailsEnabled(options.user, ownerId),
+  ]);
   const accountByBook = new Map(
     brokerage.connections.flatMap((connection) =>
       connection.accounts
@@ -205,10 +172,10 @@ export async function buildPositionsSnapshot(options: {
   const accountValue =
     options.accountValue !== undefined
       ? options.accountValue
-      : bookId
-        ? (activeBook?.accountValue ??
-          (await getStoredAccountValue(options.user, bookId)))
-        : null;
+      : activeBook?.accountValue ??
+        (options.books?.length && bookId
+          ? await getStoredAccountValue(options.user, bookId)
+          : null);
 
   const books: PositionBook[] = ownerBooks.map((book) => {
     const linked = accountByBook.get(book.id);
@@ -245,7 +212,7 @@ export async function buildPositionsSnapshot(options: {
       : books,
     bookId,
     viewerId: options.user.id,
-    tradeEmails: await ownerTradeEmailsEnabled(options.user, ownerId),
+    tradeEmails,
     canEdit: canEditPositionBook(options.user, ownerId),
     ownerLocked: false,
     brokerage,

@@ -21,11 +21,6 @@ function textGrounded(text: string, evidence: EvidenceBundle): boolean {
   return extractNumbersFromText(text).every((token) => supported(token, evidence));
 }
 
-function validSources(ids: string[], document: ReportDocumentModel): string[] {
-  const allowed = new Set(document.sources.map((source) => source.id));
-  return ids.filter((id) => allowed.has(id));
-}
-
 export function applyModelDraft(
   document: ReportDocumentModel,
   input: {
@@ -37,6 +32,10 @@ export function applyModelDraft(
 ): { document: ReportDocumentModel; applied: string[]; skipped: string[] } {
   const applied: string[] = [];
   const skipped: string[] = [];
+  const allowed = new Set(document.sources.map((source) => source.id));
+  function cited(ids: string[], material = true) {
+    return (!material || ids.length > 0) && ids.every((id) => allowed.has(id));
+  }
   let next: ReportDocumentModel = {
     ...document,
     sections: document.sections.map((section) => ({ ...section })),
@@ -45,13 +44,13 @@ export function applyModelDraft(
   };
 
   if (input.synthesis) {
-    const sourceIds = validSources(input.synthesis.sourceIds, next);
+    const sourceIds = input.synthesis.sourceIds;
     const claimsOk = input.synthesis.claims.every(
       (claim) =>
         textGrounded(claim.text, evidence) &&
-        validSources(claim.sourceIds, next).length === claim.sourceIds.length,
+        cited(claim.sourceIds, claim.material),
     );
-    if (textGrounded(input.synthesis.summary, evidence) && claimsOk) {
+    if (cited(sourceIds) && textGrounded(input.synthesis.summary, evidence) && claimsOk) {
       const target = next.sections.find((section) => section.sectionKey === "what_is_moving");
       if (target) {
         target.body = `Desk synthesis [${input.synthesis.causalStatus}] (cited):\n${input.synthesis.summary}\n\n${target.body}`;
@@ -64,7 +63,7 @@ export function applyModelDraft(
           id: claim.id,
           text: claim.text,
           material: claim.material,
-          sourceIds: validSources(claim.sourceIds, next),
+          sourceIds: claim.sourceIds,
           tickers: claim.tickers,
         });
       }
@@ -75,8 +74,10 @@ export function applyModelDraft(
   }
 
   if (input.executive) {
-    const bullets = input.executive.bullets.filter((bullet) =>
-      textGrounded(bullet.text, evidence),
+    const bullets = input.executive.bullets.filter(
+      (bullet) =>
+        cited(bullet.sourceIds, bullet.material) &&
+        textGrounded(bullet.text, evidence),
     );
     if (textGrounded(input.executive.headline, evidence) && bullets.length) {
       next = {
@@ -94,7 +95,12 @@ export function applyModelDraft(
   }
 
   if (input.editorial) {
-    if (input.editorial.flags.some((flag) => flag.severity === "blocking")) {
+    // The editor saw the original draft, including any rejected material.
+    if (
+      skipped.length ||
+      (input.executive && next.executiveBullets.length !== input.executive.bullets.length) ||
+      input.editorial.flags.some((flag) => flag.severity === "blocking")
+    ) {
       skipped.push("editorial_pass");
     } else {
       let used = false;

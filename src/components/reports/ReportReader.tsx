@@ -1,9 +1,9 @@
 import Link from "next/link";
 import {
   ChevronLeft,
+  ChevronDown,
   Download,
   ExternalLink,
-  FileText,
   List,
   LockKeyhole,
 } from "lucide-react";
@@ -15,7 +15,8 @@ import {
   formatTradingDate,
   reportSectionId,
 } from "@/components/reports/report-format";
-import { InstitutionalReportView } from "@/components/reports/InstitutionalReportView";
+import { buildInstitutionalReport } from "@/components/reports/InstitutionalReportView";
+import { buttonStyles } from "@/components/ui/Button";
 import type {
   FixtureReportDetail,
   FixtureReportSummary,
@@ -23,22 +24,25 @@ import type {
 
 type OutlineItem = {
   id: string;
-  label: string;
+  title: string;
 };
 
 function OutlineLinks({ items }: { items: OutlineItem[] }) {
   return (
-    <ol className="mt-3 space-y-1 border-l border-[var(--ib-border-strong)] pl-3">
+    <ol className="mt-2">
       {items.map((item, index) => (
         <li key={item.id}>
           <a
             href={`#${item.id}`}
-            className="block py-1 text-xs leading-5 text-[var(--ib-text-muted)] transition-colors hover:text-[var(--ib-text-primary)]"
+            className="flex min-h-9 items-baseline gap-2 rounded-[var(--radius-sm)] px-1.5 py-1.5 text-[13px] leading-5 text-[var(--ib-text-secondary)] hover:bg-[var(--ib-surface-hover)] hover:text-[var(--ib-text-primary)] xl:min-h-7 xl:py-1"
           >
-            <span className="mr-2 font-mono text-[10px] text-[var(--ib-maroon-300)]">
-              {String(index + 1).padStart(2, "0")}{" "}
+            <span
+              aria-hidden="true"
+              className="shrink-0 font-mono text-[11px] text-[var(--ib-maroon-300)]"
+            >
+              {String(index + 1).padStart(2, "0")}
             </span>
-            {item.label}
+            {item.title}
           </a>
         </li>
       ))}
@@ -48,13 +52,17 @@ function OutlineLinks({ items }: { items: OutlineItem[] }) {
 
 function MobileOutline({ items }: { items: OutlineItem[] }) {
   return (
-    <details className="border border-[var(--ib-border-strong)] bg-[var(--ib-surface-1)] p-3 xl:hidden">
-      <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2 text-sm font-semibold text-[var(--ib-text-primary)] marker:hidden">
+    <details className="group rounded-[var(--radius-md)] border border-[var(--ib-border-subtle)] bg-[var(--ib-surface-1)] px-3 xl:hidden">
+      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 text-[13px] font-semibold text-[var(--ib-text-primary)] marker:hidden">
         <List
           aria-hidden="true"
           className="size-4 text-[var(--ib-maroon-300)]"
         />
         On this page
+        <ChevronDown
+          aria-hidden="true"
+          className="ml-auto size-4 group-open:rotate-180"
+        />
       </summary>
       <nav aria-label="Report section outline">
         <OutlineLinks items={items} />
@@ -65,69 +73,60 @@ function MobileOutline({ items }: { items: OutlineItem[] }) {
 
 function ReportMetadata({ report }: { report: FixtureReportDetail }) {
   return (
-    <div className="mt-6 border-y border-[var(--report-rule)] py-4">
-      <dl className="grid grid-cols-2 gap-x-5 gap-y-4 sm:grid-cols-4">
-        <div>
-          <dt className="text-[10px] font-semibold uppercase tracking-[0.1em] text-[var(--report-ink-secondary)]">
-            Trading date
-          </dt>
-          <dd className="mt-1 font-mono text-xs text-[var(--report-ink)]">
-            {formatTradingDate(report.tradingDate)}
-          </dd>
-        </div>
-        <div>
-          <dt className="text-[10px] font-semibold uppercase tracking-[0.1em] text-[var(--report-ink-secondary)]">
-            Generated
-          </dt>
-          <dd className="mt-1 font-mono text-xs leading-5 text-[var(--report-ink)]">
-            <time dateTime={report.completedAt ?? undefined}>
-              {formatReportTimestamp(report.completedAt)}
-            </time>
-          </dd>
-        </div>
-        <div>
-          <dt className="text-[10px] font-semibold uppercase tracking-[0.1em] text-[var(--report-ink-secondary)]">
-            Edition
-          </dt>
-          <dd className="mt-1 text-xs font-semibold text-[var(--report-ink)]">
-            {formatEdition(report.edition)}
-          </dd>
-        </div>
-        <div>
-          <dt className="text-[10px] font-semibold uppercase tracking-[0.1em] text-[var(--report-ink-secondary)]">
-            Report status
-          </dt>
-          <dd className="mt-1 text-xs font-semibold text-[var(--report-ink)]">
-            {formatReportStatus(report.status)}
-          </dd>
-        </div>
-      </dl>
-
-      <div className="mt-4">
-        <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-[var(--report-ink-secondary)]">
-          Covered tickers
-        </p>
-        <p className="mt-1 font-mono text-xs leading-5 text-[var(--report-ink)]">
-          {report.tickers.length ? report.tickers.join(" · ") : "—"}
-        </p>
+    <header className="space-y-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <h1 className="text-[22px] font-semibold leading-tight tracking-[-0.02em] sm:text-2xl">
+          {formatEdition(report.edition)} market brief
+        </h1>
+        <time
+          dateTime={report.tradingDate}
+          className="font-mono text-[13px] font-medium"
+        >
+          <span className="sr-only">Trading date: </span>
+          {formatTradingDate(report.tradingDate)}
+        </time>
       </div>
-    </div>
+      {report.document ? (
+        <p className="text-[13px] leading-5 text-[var(--report-ink-secondary)]">
+          {report.document.firmName} · Data cutoff{" "}
+          <time dateTime={report.document.dataCutoff}>
+            {formatReportTimestamp(report.document.dataCutoff)}
+          </time>
+          {report.document.isDemo ? " · DEMO fixtures — not for trading" : null}
+        </p>
+      ) : (
+        <p className="text-sm leading-6">{report.headlineSummary}</p>
+      )}
+      <p className="flex items-start gap-1.5 text-xs leading-5 text-[var(--report-ink-secondary)]">
+        <LockKeyhole aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+        Archived snapshot · Values and sources do not refresh.
+      </p>
+    </header>
   );
 }
 
 function JobMetadata({ report }: { report: FixtureReportDetail }) {
   return (
-    <section
+    <details
       id="run-metadata"
-      aria-labelledby="run-metadata-heading"
-      className="scroll-mt-20 border border-[var(--report-rule)] bg-[var(--report-paper-inset)] p-4 sm:p-5"
+      className="scroll-mt-20 rounded-[var(--radius-sm)] border border-[var(--report-rule)] bg-[var(--report-paper-inset)] px-3 pb-3 text-xs leading-5"
     >
-      <h2
-        id="run-metadata-heading"
-        className="text-sm font-semibold uppercase tracking-[0.08em] text-[var(--report-ink)]"
-      >
-        Generation record
-      </h2>
+      <summary className="cursor-pointer pt-3 text-sm font-semibold">
+        Generation record &amp; coverage
+      </summary>
+      <p className="mt-3">
+        Report ID: <span className="font-mono">{report.id}</span>
+      </p>
+      <p>
+        Generated{" "}
+        <time dateTime={report.completedAt ?? undefined}>
+          {formatReportTimestamp(report.completedAt)}
+        </time>
+      </p>
+      <p>
+        Covered tickers:{" "}
+        <span className="font-mono">{report.tickers.join(" · ") || "—"}</span>
+      </p>
       {report.job ? (
         <dl className="mt-3 grid grid-cols-2 gap-x-5 gap-y-4 sm:grid-cols-4">
           <div>
@@ -170,7 +169,7 @@ function JobMetadata({ report }: { report: FixtureReportDetail }) {
           No report-run metadata is attached to this archived record.
         </p>
       )}
-    </section>
+    </details>
   );
 }
 
@@ -179,13 +178,14 @@ function SameDayEditionNav({ siblings }: { siblings: FixtureReportSummary[] }) {
   return (
     <nav
       aria-label="Same-day editions"
-      className="mt-2 flex flex-wrap gap-2 text-xs"
+      className="flex flex-wrap items-center gap-2 text-xs text-[var(--ib-text-secondary)]"
     >
+      Other editions:
       {siblings.map((row) => (
         <Link
           key={row.id}
           href={`/reports/${row.id}`}
-          className="rounded-[var(--radius-sm)] border border-[var(--ib-border-strong)] px-2 py-1 text-[var(--ib-text-secondary)] hover:text-[var(--ib-text-primary)]"
+          className="inline-flex min-h-9 items-center rounded-[var(--radius-sm)] px-1 text-[var(--ib-maroon-300)] hover:underline"
         >
           {formatEdition(row.edition)}
         </Link>
@@ -201,171 +201,129 @@ export function ReportReader({
   report: FixtureReportDetail;
   sameDayEditions?: FixtureReportSummary[];
 }) {
-  const sectionItems = report.sections.map((section, index) => ({
-    id: reportSectionId(section.title, index),
-    label: section.title,
-  }));
+  const institutional = report.document
+    ? buildInstitutionalReport(report.document)
+    : null;
+  const blocks =
+    institutional?.blocks ??
+    report.sections.map((section, index) => ({
+      id: reportSectionId(section.title, index),
+      title: section.title,
+      node: (
+        <p className="whitespace-pre-wrap text-[15px] leading-7 text-[var(--report-ink-secondary)]">
+          {section.body}
+        </p>
+      ),
+    }));
   const outlineItems: OutlineItem[] = [
-    { id: "run-metadata", label: "Generation record" },
-    ...sectionItems,
-    { id: "citations", label: "Citations" },
+    ...blocks,
+    { id: "citations", title: "Citations" },
+    { id: "run-metadata", title: "Generation record & coverage" },
   ];
 
   return (
-    <div className="min-w-0 space-y-4">
-      <header className="mx-auto flex max-w-[1080px] flex-col gap-3 border-b border-[var(--ib-border-strong)] pb-4 sm:flex-row sm:items-end sm:justify-between">
-        <div className="min-w-0">
-          <Link
-            href="/archive"
-            className="inline-flex min-h-8 items-center gap-1 text-xs font-semibold uppercase tracking-[0.08em] text-[var(--ib-text-muted)] transition-colors hover:text-[var(--ib-text-primary)]"
-          >
-            <ChevronLeft aria-hidden="true" className="size-4" />
-            Research Archive
-          </Link>
-          <p className="mt-1 font-mono text-xs text-[var(--ib-text-muted)]">
-            {report.id}
-          </p>
+    <div className="mx-auto min-w-0 max-w-[860px] space-y-3 xl:max-w-[1160px]">
+      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+        <Link
+          href="/archive"
+          className="inline-flex min-h-11 items-center gap-1 text-[13px] font-medium text-[var(--ib-text-secondary)] hover:text-[var(--ib-text-primary)] sm:min-h-9"
+        >
+          <ChevronLeft aria-hidden="true" className="size-4" />
+          Research Archive
+        </Link>
+        <div className="order-last flex w-full items-center justify-between gap-2 sm:order-none sm:w-auto sm:flex-1">
           <SameDayEditionNav siblings={sameDayEditions} />
+          <div className="ml-auto">
+            <ReportStatusBadge status={report.status} />
+          </div>
         </div>
-
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <ReportStatusBadge status={report.status} />
-          {report.pdfAvailable ? (
-            <a
-              href={`/api/reports/${report.id}/pdf`}
-              download
-              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-[var(--radius-sm)] bg-[var(--ib-maroon-800)] px-4 text-sm font-semibold text-[var(--ib-text-primary)] transition-colors hover:bg-[var(--ib-maroon-650)] sm:min-h-9"
-            >
-              <Download aria-hidden="true" className="size-4" />
-              Download PDF
-            </a>
-          ) : null}
-        </div>
+        {report.pdfAvailable ? (
+          <a
+            href={`/api/reports/${report.id}/pdf`}
+            download
+            className={buttonStyles({ variant: "primary", size: "sm" })}
+          >
+            <Download aria-hidden="true" className="size-4" />
+            Download PDF
+          </a>
+        ) : null}
       </header>
 
-      <div className="mx-auto max-w-[860px] xl:hidden">
-        <MobileOutline items={outlineItems} />
-      </div>
+      <MobileOutline items={outlineItems} />
 
-      <div className="mx-auto grid min-w-0 max-w-[1080px] items-start gap-4 xl:grid-cols-[minmax(0,1fr)_12rem]">
-        <article className="min-w-0 overflow-hidden rounded-[var(--radius-md)] border border-[var(--report-rule)] bg-[var(--report-paper)] text-[var(--report-ink)]">
-          <header className="px-5 py-6 sm:px-8 sm:py-8 lg:px-12 lg:py-10">
-            <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--ib-maroon-650)]">
-              <FileText aria-hidden="true" className="size-3.5" />
-              Signum · Research Archive
-            </div>
-            <h1 className="mt-4 max-w-2xl font-[family-name:var(--font-display)] text-2xl font-semibold leading-tight tracking-[-0.02em] text-[var(--report-ink)] sm:text-3xl">
-              {formatEdition(report.edition)} market brief
-            </h1>
-            <p className="mt-4 max-w-2xl text-base leading-7 text-[var(--report-ink-secondary)] sm:text-lg sm:leading-8">
-              {report.document
-                ? `${report.document.firmName} · cutoff ${formatReportTimestamp(report.document.dataCutoff)}${
-                    report.document.isDemo
-                      ? " · DEMO fixtures — not for trading"
-                      : ""
-                  }`
-                : report.headlineSummary}
-            </p>
-            <ReportMetadata report={report} />
-          </header>
-
-          <div className="space-y-8 px-5 pb-8 sm:px-8 sm:pb-10 lg:px-12 lg:pb-12">
-            <aside className="flex gap-3 border-l-2 border-[var(--ib-maroon-650)] bg-[var(--report-paper-inset)] px-4 py-3">
-              <LockKeyhole
-                aria-hidden="true"
-                className="mt-0.5 size-4 shrink-0 text-[var(--ib-maroon-650)]"
-              />
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.08em] text-[var(--report-ink)]">
-                  Immutable research snapshot
-                </p>
-                <p className="mt-1 text-sm leading-6 text-[var(--report-ink-secondary)]">
-                  Values and cited sources are presented as captured for this
-                  report. They do not refresh with Market Overview.
-                </p>
-              </div>
-            </aside>
-
-            <JobMetadata report={report} />
-
-            {report.document ? (
-              <InstitutionalReportView document={report.document} />
-            ) : (
-              report.sections.map((section, index) => {
-                const id = sectionItems[index].id;
-                return (
-                  <section
-                    key={id}
-                    id={id}
-                    aria-labelledby={`${id}-heading`}
-                    className="scroll-mt-20 border-t border-[var(--report-rule)] pt-6 first:border-t-0 first:pt-0"
-                  >
-                    <p className="font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--ib-maroon-650)]">
-                      Section {String(index + 1).padStart(2, "0")}
-                    </p>
-                    <h2
-                      id={`${id}-heading`}
-                      className="mt-2 text-xl font-semibold tracking-[-0.01em] text-[var(--report-ink)]"
-                    >
-                      {section.title}
-                    </h2>
-                    <p className="mt-3 text-[15px] leading-7 text-[var(--report-ink-secondary)]">
-                      {section.body}
-                    </p>
-                  </section>
-                );
-              })
-            )}
-
+      <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_15rem]">
+        <article className="min-w-0 space-y-5 rounded-[var(--radius-md)] border border-[var(--report-rule)] bg-[var(--report-paper)] p-4 text-[var(--report-ink)] [overflow-wrap:anywhere] [--ib-focus:var(--report-ink)] sm:p-7">
+          <ReportMetadata report={report} />
+          {institutional?.snapshot}
+          {blocks.map((block, index) => (
             <section
-              id="citations"
-              aria-labelledby="citations-heading"
-              className="scroll-mt-20 border-t border-[var(--report-rule)] pt-6"
+              key={block.id}
+              id={block.id}
+              aria-labelledby={`${block.id}-heading`}
+              className="scroll-mt-20 border-t border-[var(--report-rule)] pt-4"
             >
-              <p className="font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--ib-maroon-650)]">
-                Sources
-              </p>
               <h2
-                id="citations-heading"
-                className="mt-2 text-xl font-semibold tracking-[-0.01em] text-[var(--report-ink)]"
+                id={`${block.id}-heading`}
+                className="flex items-baseline gap-2 text-lg font-semibold tracking-[-0.01em]"
               >
-                Citations
+                <span
+                  aria-hidden="true"
+                  className="font-mono text-xs text-[var(--report-ink-secondary)]"
+                >
+                  {String(index + 1).padStart(2, "0")}
+                </span>
+                {block.title}
               </h2>
-              {report.citations.length === 0 ? (
-                <p className="mt-3 text-sm leading-6 text-[var(--report-ink-secondary)]">
-                  No external citations are attached to this archived report.
-                </p>
-              ) : (
-                <ol className="mt-4 divide-y divide-[var(--report-rule)] border-y border-[var(--report-rule)]">
-                  {report.citations.map((citation, index) => (
-                    <li
-                      key={citation.id}
-                      className="grid grid-cols-[2rem_minmax(0,1fr)] gap-2 py-3"
-                    >
-                      <span className="font-mono text-xs text-[var(--report-ink-secondary)]">
-                        [{index + 1}]
-                      </span>
-                      <a
-                        href={citation.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex min-w-0 items-start gap-1.5 text-sm font-medium leading-6 text-[var(--ib-maroon-650)] underline decoration-[var(--report-rule)] underline-offset-4 hover:decoration-[var(--ib-maroon-650)]"
-                      >
-                        <span>{citation.label}</span>
-                        <ExternalLink
-                          aria-hidden="true"
-                          className="mt-1 size-3.5 shrink-0"
-                        />
-                      </a>
-                    </li>
-                  ))}
-                </ol>
-              )}
+              <div className="mt-2">{block.node}</div>
             </section>
-          </div>
+          ))}
+
+          <section
+            id="citations"
+            aria-labelledby="citations-heading"
+            className="scroll-mt-20 border-t border-[var(--report-rule)] pt-4"
+          >
+            <h2
+              id="citations-heading"
+              className="text-lg font-semibold tracking-[-0.01em] text-[var(--report-ink)]"
+            >
+              Citations
+            </h2>
+            {report.citations.length === 0 ? (
+              <p className="mt-3 text-sm leading-6 text-[var(--report-ink-secondary)]">
+                No external citations are attached to this archived report.
+              </p>
+            ) : (
+              <ol className="mt-4 divide-y divide-[var(--report-rule)] border-y border-[var(--report-rule)]">
+                {report.citations.map((citation, index) => (
+                  <li
+                    key={citation.id}
+                    className="grid grid-cols-[2rem_minmax(0,1fr)] gap-2 py-3"
+                  >
+                    <span className="font-mono text-xs text-[var(--report-ink-secondary)]">
+                      [{index + 1}]
+                    </span>
+                    <a
+                      href={citation.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex min-w-0 items-start gap-1.5 text-sm font-medium leading-6 text-[var(--report-ink)] underline decoration-[var(--report-ink-secondary)] underline-offset-4 hover:decoration-[var(--ib-maroon-650)]"
+                    >
+                      <span>{citation.label}</span>
+                      <ExternalLink
+                        aria-hidden="true"
+                        className="mt-1 size-3.5 shrink-0"
+                      />
+                    </a>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </section>
+          <JobMetadata report={report} />
         </article>
 
-        <aside className="sticky top-4 hidden border border-[var(--ib-border-strong)] bg-[var(--ib-surface-1)] p-4 xl:block">
+        <aside className="terminal-scroll sticky top-16 hidden max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-[var(--radius-md)] border border-[var(--ib-border-subtle)] bg-[var(--ib-surface-1)] p-3 xl:block">
           <div className="flex items-center gap-2">
             <List
               aria-hidden="true"

@@ -3,14 +3,14 @@ import { BRAND } from "@/lib/brand";
 import { cn } from "@/lib/utils/cn";
 
 const MARK_PX = {
-  sm: 32,
-  lg: 40,
+  sm: 27,
+  lg: 34,
 } as const;
 
 export function BrandMark({
   compact = false,
   size = "sm",
-  subtitle = BRAND.tagline,
+  subtitle,
   className,
 }: {
   compact?: boolean;
@@ -26,12 +26,14 @@ export function BrandMark({
       <SignumMark size={MARK_PX[size]} decorative />
       {!compact ? (
         <span className="min-w-0 leading-tight">
-          <span className="block truncate text-[13px] font-semibold tracking-[-0.02em] text-[var(--ib-text-primary)]">
+          <span className="block truncate text-[19px] font-semibold tracking-[-0.04em] text-[var(--ib-text-primary)]">
             {BRAND.name}
           </span>
-          <span className="block truncate font-mono text-[9px] tracking-[0.04em] text-[var(--ib-text-muted)]">
-            {subtitle}
-          </span>
+          {subtitle && (
+            <span className="block truncate text-[12px] text-[var(--ib-text-muted)]">
+              {subtitle}
+            </span>
+          )}
         </span>
       ) : null}
     </span>

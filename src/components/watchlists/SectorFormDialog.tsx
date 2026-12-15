@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { X } from "lucide-react";
+import { WorkspaceDialog } from "@/components/positions/WorkspaceDialog";
 import { Button } from "@/components/ui/Button";
 import { AddTickersRow } from "@/components/watchlists/AddTickersRow";
 import { CoverageError, DESCRIPTION_MAX_LEN, NAME_MAX_LEN, normalizeName } from "@/lib/watchlists/symbols";
@@ -52,7 +53,6 @@ export function SectorFormDialog({
   canConvertIdentity?: boolean;
 }) {
   const titleId = useId();
-  const dialogRef = useRef<HTMLDivElement>(null);
   const [name, setName] = useState(initial?.name ?? "");
   const [description, setDescription] = useState(initial?.description ?? "");
   const [kind, setKind] = useState<SectorKind>(initial?.kind ?? "theme");
@@ -72,15 +72,6 @@ export function SectorFormDialog({
   const [error, setError] = useState<string | null>(null);
   const showIdentity = mode === "edit" && canConvertIdentity;
   const savingAsWatchlist = showIdentity && identity === "watchlist";
-
-  useEffect(() => {
-    dialogRef.current?.querySelector<HTMLElement>("input")?.focus();
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -106,18 +97,7 @@ export function SectorFormDialog({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-[60] flex items-start justify-center bg-black/70 px-3 pt-[8vh]"
-      onMouseDown={onClose}
-    >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        onMouseDown={(event) => event.stopPropagation()}
-        className="w-full max-w-lg overflow-hidden rounded-[8px] border border-[var(--ib-border-control)] bg-[var(--ib-surface-3)]"
-      >
+    <WorkspaceDialog labelledBy={titleId} onDismiss={onClose}>
         <div className="flex items-center justify-between border-b border-[var(--ib-border-subtle)] px-4 py-3">
           <h2 id={titleId} className="text-sm font-semibold">
             {mode === "create" ? "Create theme / basket" : `Edit ${initial?.name ?? "sector"}`}
@@ -341,7 +321,7 @@ export function SectorFormDialog({
             disabled={submitting}
             onAdd={setSymbols}
           />
-          {error ? <p className="text-xs text-[var(--market-negative)]">{error}</p> : null}
+          {error ? <p role="alert" className="text-xs text-[var(--market-negative)]">{error}</p> : null}
           <div className="flex flex-wrap items-center gap-2 border-t border-[var(--ib-border-subtle)] pt-3">
             {mode === "edit" && (onArchive || onDelete) ? (
               <div className="mr-auto flex flex-wrap gap-1">
@@ -371,7 +351,6 @@ export function SectorFormDialog({
             </div>
           </div>
         </form>
-      </div>
-    </div>
+    </WorkspaceDialog>
   );
 }

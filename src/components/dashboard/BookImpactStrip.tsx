@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { ArrowUpRight } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Panel } from "@/components/ui/Panel";
 import type { DashboardBookImpact } from "@/lib/dashboard/book-impact";
@@ -8,13 +9,14 @@ import { cn } from "@/lib/utils/cn";
 import {
   formatSignedCurrency,
   formatSignedPercent,
+  formatMarketTime,
   marketToneClass,
 } from "@/lib/utils/format";
 
 function weightLabel(weight: number | null) {
   if (weight == null || !Number.isFinite(weight)) return null;
-  const pct = weight <= 1 ? weight * 100 : weight;
-  return `${Math.round(pct)}% max wt`;
+  // Portfolio weights are already percentage points, including values < 1.
+  return `${weight.toFixed(2)}%`;
 }
 
 export function BookImpactStrip({
@@ -30,25 +32,18 @@ export function BookImpactStrip({
     (ticker) =>
       !book.contributors.some((row) => row.ticker.toUpperCase() === ticker.toUpperCase()),
   );
-  const description = unavailable
-      ? "Blotter is not connected. No P&L was invented."
-      : empty
-        ? undefined
-        : "Session P&L from cached marks. Unexplained uses Material News attribution.";
-
   return (
     <Panel
       id="book-impact"
       title="Book impact"
-      description={description}
-      className="scroll-mt-[11.5rem]"
-      bodyClassName="p-2.5"
+      className="scroll-mt-20"
+      bodyClassName="px-3.5 py-3"
       actions={
         <Link
           href="/positions"
-          className="text-[11px] font-medium text-[var(--ib-maroon-300)] hover:underline"
+          className="inline-flex items-center gap-1 text-xs font-medium text-[var(--signum-300)] hover:underline"
         >
-          Open Positions
+          Open Positions <ArrowUpRight aria-hidden className="size-3.5" />
         </Link>
       }
     >
@@ -62,66 +57,64 @@ export function BookImpactStrip({
             : "No open lots in the active book."}
         </p>
       ) : empty ? null : (
-        <div className="flex min-w-0 flex-wrap items-stretch gap-2">
-          <dl className="grid min-w-[13.5rem] flex-1 grid-cols-4 gap-1.5 font-mono text-[11px]">
-            <div className="rounded-[4px] border border-[var(--ib-border-subtle)] bg-[var(--ib-surface-inset)] px-2 py-1">
-              <dt className="text-[9px] uppercase tracking-[0.08em] text-[var(--ib-text-muted)]">
+        <div className="min-w-0 space-y-3">
+          <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-[11px] text-[var(--ib-text-muted)] sm:grid-cols-4 xl:grid-cols-2 2xl:grid-cols-[1.35fr_1fr_0.7fr_1fr]">
+            <div>
+              <dt>
                 Day P&L
               </dt>
-              <dd className={cn("mt-0.5 text-[13px] tabular-nums", marketToneClass(book.dayPnl))}>
+              <dd className={cn("mt-0.5 text-[15px] font-medium tabular-nums", marketToneClass(book.dayPnl))}>
                 {book.ownerLocked ? "Locked" : formatSignedCurrency(book.dayPnl, { compact: true })}
               </dd>
             </div>
-            <div className="rounded-[4px] border border-[var(--ib-border-subtle)] bg-[var(--ib-surface-inset)] px-2 py-1">
-              <dt className="text-[9px] uppercase tracking-[0.08em] text-[var(--ib-text-muted)]">
-                Day %
+            <div>
+              <dt>
+                Day return
               </dt>
-              <dd className={cn("mt-0.5 text-[13px] tabular-nums", marketToneClass(book.dayPercent))}>
+              <dd className={cn("mt-0.5 text-[15px] font-medium tabular-nums", marketToneClass(book.dayPercent))}>
                 {book.ownerLocked ? "Locked" : formatSignedPercent(book.dayPercent)}
               </dd>
             </div>
-            <div className="rounded-[4px] border border-[var(--ib-border-subtle)] bg-[var(--ib-surface-inset)] px-2 py-1">
-              <dt className="text-[9px] uppercase tracking-[0.08em] text-[var(--ib-text-muted)]">
-                Open
+            <div>
+              <dt>
+                Open lots
               </dt>
-              <dd className="mt-0.5 text-[13px] tabular-nums text-[var(--ib-text-primary)]">
+              <dd className="mt-0.5 text-[15px] font-medium tabular-nums text-[var(--ib-text-primary)]">
                 {book.openCount}
-                {book.unexplainedTickers.length ? (
-                  <span className="ml-1 text-[10px] text-[var(--state-warning)]">
-                    · {book.unexplainedTickers.length} unexplained
-                  </span>
-                ) : null}
               </dd>
             </div>
-            <div className="rounded-[4px] border border-[var(--ib-border-subtle)] bg-[var(--ib-surface-inset)] px-2 py-1">
-              <dt className="text-[9px] uppercase tracking-[0.08em] text-[var(--ib-text-muted)]">
-                Concentration
+            <div>
+              <dt>
+                Max weight
               </dt>
-              <dd className="mt-0.5 text-[13px] tabular-nums text-[var(--ib-text-primary)]">
+              <dd className="mt-0.5 text-[15px] font-medium tabular-nums text-[var(--ib-text-primary)]">
                 {book.ownerLocked ? "Locked" : (weightLabel(book.largestWeight) ?? "—")}
               </dd>
             </div>
           </dl>
           {book.contributors.length || extraUnexplained.length ? (
-            <ul className="flex min-w-0 flex-[2] flex-wrap content-center gap-1.5">
-              {book.contributors.map((row) => (
-                <li key={row.ticker}>
+            <ul className="divide-y divide-[var(--ib-border-subtle)] border-y border-[var(--ib-border-subtle)]">
+              {book.contributors.map((row, index) => (
+                <li key={`${row.ticker}-${index}`}>
                   <button
                     type="button"
                     onClick={() => onSelectSymbol?.(row.ticker)}
-                    className="inline-flex items-center gap-1.5 rounded-[3px] border border-[var(--ib-border-subtle)] bg-[var(--ib-surface-2)] px-2 py-1 hover:border-[var(--ib-border-control)]"
+                    className="flex min-h-8 w-full items-center gap-3 py-1.5 text-left hover:bg-[var(--ib-surface-hover)] max-sm:min-h-10"
                     aria-label={`Select ${row.ticker}`}
                   >
-                    <span className="font-mono text-[11px] font-semibold text-[var(--ib-text-primary)]">
+                    <span className="min-w-12 text-[13px] font-semibold text-[var(--ib-text-primary)]">
                       {row.ticker}
                     </span>
                     <span className="font-mono text-[10px] uppercase text-[var(--ib-text-muted)]">
                       {row.side}
                     </span>
-                    <span className={cn("font-mono text-[11px] tabular-nums", marketToneClass(row.dayPercent))}>
+                    {row.unexplained ? <Badge tone="warn">Unexplained</Badge> : null}
+                    <span className={cn("ml-auto text-xs tabular-nums", marketToneClass(row.dayPnl))}>
+                      {book.ownerLocked ? "—" : formatSignedCurrency(row.dayPnl, { compact: true })}
+                    </span>
+                    <span className={cn("w-16 text-right text-xs tabular-nums", marketToneClass(row.dayPercent))}>
                       {book.ownerLocked ? "—" : formatSignedPercent(row.dayPercent)}
                     </span>
-                    {row.unexplained ? <Badge tone="warn">Unexplained</Badge> : null}
                   </button>
                 </li>
               ))}
@@ -148,8 +141,14 @@ export function BookImpactStrip({
           )}
         </div>
       )}
-      {book.usingFixtures ? (
-        <p className="mt-1.5 text-[10px] text-[var(--ib-text-muted)]">DEMO fixture blotter.</p>
+      {!unavailable ? (
+        <p className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--ib-text-muted)]">
+          {book.stale && <span className="text-[var(--state-warning)]">Stale ·</span>}
+          {book.usingFixtures ? "Demo fixture" : "Cached marks"} · {formatMarketTime(book.asOf)}
+          {book.unexplainedTickers.length > 0 && (
+            <span className="ml-auto text-[var(--state-warning)]">{book.unexplainedTickers.length} unexplained</span>
+          )}
+        </p>
       ) : null}
     </Panel>
   );

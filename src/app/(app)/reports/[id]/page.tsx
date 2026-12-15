@@ -1,10 +1,11 @@
+import { cache } from "react";
 import { notFound } from "next/navigation";
 import { ReportReader } from "@/components/reports/ReportReader";
 import { formatEdition } from "@/components/reports/report-format";
 import { StatePanel } from "@/components/ui/StatePanel";
 import { requirePermission } from "@/lib/auth/authorize";
 import { isDemoAuthEnabled } from "@/lib/auth/demo";
-import { getFixtureReport, listFixtureReports } from "@/lib/fixtures/reports";
+import { fixtureReports, getFixtureReport } from "@/lib/fixtures/reports";
 import {
   getLiveReport,
   isLiveReportsAvailable,
@@ -13,6 +14,8 @@ import {
 import { resolveFirmId } from "@/lib/reports/run-on-demand";
 
 export const dynamic = "force-dynamic";
+
+const getDemoReport = cache(getFixtureReport);
 
 export async function generateMetadata({
   params,
@@ -23,7 +26,7 @@ export async function generateMetadata({
   const { id } = await params;
   const firmId = resolveFirmId(user.firmId);
   const report = isDemoAuthEnabled()
-    ? getFixtureReport(id)
+    ? getDemoReport(id)
     : isLiveReportsAvailable()
       ? await getLiveReport(id, firmId)
       : null;
@@ -42,9 +45,9 @@ export default async function ReportDetailPage({
   const user = await requirePermission("viewReports");
   const { id } = await params;
   if (isDemoAuthEnabled()) {
-    const report = getFixtureReport(id);
+    const report = getDemoReport(id);
     if (!report) notFound();
-    const sameDayEditions = listFixtureReports().filter(
+    const sameDayEditions = fixtureReports.filter(
       (row) => row.tradingDate === report.tradingDate && row.id !== report.id,
     );
     return <ReportReader report={report} sameDayEditions={sameDayEditions} />;

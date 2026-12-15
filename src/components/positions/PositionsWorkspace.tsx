@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { MoreHorizontal, Plus } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
@@ -14,10 +15,8 @@ import {
   BrokerageConnect,
   type BrokerageConnectHandle,
 } from "@/components/positions/BrokerageConnect";
-import {
-  PositionFormDialog,
-  type PositionFormValues,
-} from "@/components/positions/PositionFormDialog";
+import type { PositionFormValues } from "@/components/positions/PositionFormDialog";
+import { useSnapshotRefresh } from "@/components/positions/useSnapshotRefresh";
 import { PositionActivity } from "@/components/positions/PositionActivity";
 import {
   PastPositionsMetrics,
@@ -27,7 +26,7 @@ import {
 import { PositionsOwnerTabs } from "@/components/positions/PositionsOwnerTabs";
 import { PositionsBookTabs } from "@/components/positions/PositionsBookTabs";
 import { PositionsTable } from "@/components/positions/PositionsTable";
-import { PositionsPrivacyProvider } from "@/components/positions/privacy-context";
+import { PositionsPrivacyProvider, useHideValues } from "@/components/positions/privacy-context";
 import { PositionsValuePrivacyToggle } from "@/components/positions/PositionsPrivacy";
 import { PositionsTrustStrip } from "@/components/positions/PositionsTrustStrip";
 import { TradeEmailsToggle } from "@/components/positions/TradeEmailsToggle";
@@ -59,8 +58,9 @@ import {
 } from "@/lib/positions/option-symbol";
 import { cn } from "@/lib/utils/cn";
 
-const POLL_MS = 15_000;
-const CLOSED_REFRESH_MS = 10 * 60 * 1000;
+const PositionFormDialog = dynamic(() =>
+  import("./PositionFormDialog").then((mod) => mod.PositionFormDialog),
+);
 
 type SideFilter = "all" | "long" | "short";
 
@@ -87,6 +87,11 @@ function matchesPositionFilters(
 
 function recordsFromSnapshot(snapshot: PositionsSnapshot): PositionRecord[] {
   return snapshot.positions.map(toPositionRecord);
+}
+
+function VisibleBookRisk({ tickers }: { tickers: string[] }) {
+  const hidden = useHideValues();
+  return hidden ? null : <BookRiskPanel openTickers={tickers} />;
 }
 
 export function PositionsWorkspace({
@@ -290,18 +295,22 @@ export function PositionsWorkspace({
   }, [displaySnapshot.positions]);
 
   function inspectLot(id: string) {
+    setQuery("");
+    setSide("all");
+    setClosedScope("auto");
     setSelectedId(id);
     window.requestAnimationFrame(() => {
-      document.getElementById(`position-row-${id}`)?.scrollIntoView({
-        block: "nearest",
-        behavior: "smooth",
-      });
+      const row = document.getElementById(`position-row-${id}`);
+      row?.scrollIntoView({ block: "center" });
+      row?.querySelector("button")?.focus({ preventScroll: true });
     });
   }
 
   async function loadNamedBook(ownerId: string, requestedBookId?: string) {
     viewedOwnerRef.current = ownerId;
     setSelectedId(null);
+    setQuery("");
+    setSide("all");
     setViewBusy(true);
     setPollError(null);
     setClosedScope("auto");
@@ -367,6 +376,9 @@ export function PositionsWorkspace({
       if (sessionAccountValues[resolved.bookId] === undefined) {
         rememberAccountValue(resolved.bookId, resolved.accountValue);
       }
+    } catch (error) {
+      viewedOwnerRef.current = snapshotRef.current.ownerId;
+      throw error;
     } finally {
       setViewBusy(false);
     }
@@ -499,188 +511,78 @@ export function PositionsWorkspace({
     }
   }
 
-  useEffect(() => {
-    if (!demo) return;
-    let cancelled = false;
-    async function pull() {
-      if (document.visibilityState === "hidden") return;
+  const pauseRefresh = viewBusy || bookBusy || submitting || closing ||
+    savingAccountValue || savingTradeEmails || (!demo && snapshot.persistence !== "supabase");
+  useSnapshotRefresh(
+    pauseRefresh ? null : `${snapshot.ownerId}:${snapshot.bookId}`,
+    async (signal) => {
+      const { ownerId, bookId, books } = snapshot;
+      if (viewedOwnerRef.current !== ownerId) return;
+      const params = new URLSearchParams({ includeClosed: "1", owner: ownerId });
+      if (bookId) params.set("book", bookId);
       try {
-        const response = await fetch("/api/positions/snapshot", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            positions: book,
-            includeClosed: true,
-            includeHistory: false,
-            ownerId: snapshot.ownerId,
-            bookId: snapshot.bookId,
-            books: snapshot.books,
-            accountValue: accountValueForBook,
-          }),
-        });
-        if (!response.ok || cancelled) return;
+        const response = demo
+          ? await fetch("/api/positions/snapshot", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              signal,
+              body: JSON.stringify({
+                positions: book,
+                includeClosed: true,
+                includeHistory: false,
+                ownerId,
+                bookId,
+                books,
+                accountValue: accountValueForBook,
+              }),
+            })
+          : await fetch(`/api/positions?${params}`, { cache: "no-store", signal });
+        if (!response.ok) throw new Error("Refresh failed");
         const next = (await response.json()) as PositionsSnapshot;
-        if (!cancelled && snapshotBelongsToView(next, viewedOwnerRef.current)) {
-          setPollError(null);
+        if (
+          signal.aborted ||
+          snapshotRef.current !== snapshot ||
+          !snapshotBelongsToView(next, viewedOwnerRef.current) ||
+          (next.bookId && next.bookId !== bookId)
+        ) return;
+        setPollError(null);
+        if (demo) {
           setSnapshot({
             ...next,
-            books: mergeOwnerBooks(
-              next.books,
-              next.ownerId || snapshot.ownerId,
-            ),
-            bookId: next.bookId || snapshot.bookId,
+            books: mergeOwnerBooks(next.books, ownerId),
+            bookId: next.bookId || bookId,
           });
-        }
-      } catch {
-        if (!cancelled) {
-          setPollError(
-            "Live marks did not refresh. Showing last good snapshot.",
-          );
-        }
-      }
-    }
-    const timeout = window.setTimeout(pull, 2_000);
-    const interval = window.setInterval(pull, POLL_MS);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timeout);
-      window.clearInterval(interval);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- quotes poll keyed to book + owner; books array would retrigger
-  }, [accountValueForBook, book, demo, snapshot.bookId, snapshot.ownerId]);
-
-  useEffect(() => {
-    if (demo || snapshot.persistence !== "supabase") {
-      return;
-    }
-    let cancelled = false;
-    async function pull() {
-      if (document.visibilityState === "hidden") return;
-      const ownerId = viewedOwnerRef.current;
-      if (ownerId !== snapshot.ownerId) return;
-      try {
-        const params = new URLSearchParams({
-          includeClosed: "1",
-          owner: ownerId,
-        });
-        if (snapshot.bookId) params.set("book", snapshot.bookId);
-        const response = await fetch(`/api/positions?${params}`, {
-          cache: "no-store",
-        });
-        if (!response.ok || cancelled) {
-          if (!response.ok && !cancelled) {
-            setPollError(
-              "Live marks did not refresh. Showing last good snapshot.",
-            );
+        } else {
+          const merged = mergePolledSnapshot(snapshot, next);
+          setSnapshot(merged);
+          if (!merged.ownerLocked) {
+            rememberLots(merged.bookId || merged.ownerId, recordsFromSnapshot(merged));
           }
-          return;
-        }
-        const next = (await response.json()) as PositionsSnapshot;
-        if (cancelled || !snapshotBelongsToView(next, viewedOwnerRef.current)) {
-          return;
-        }
-        const merged = mergePolledSnapshot(snapshotRef.current, next);
-        setPollError(null);
-        setSnapshot(merged);
-        if (!merged.ownerLocked) {
-          rememberLots(
-            merged.bookId || merged.ownerId,
-            recordsFromSnapshot(merged),
-          );
         }
       } catch {
-        if (!cancelled) {
-          setPollError(
-            "Live marks did not refresh. Showing last good snapshot.",
-          );
-        }
+        if (!signal.aborted) setPollError("Marks did not refresh. Showing the last snapshot.");
       }
-    }
-    const timeout = window.setTimeout(pull, 2_000);
-    const interval = window.setInterval(pull, POLL_MS);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timeout);
-      window.clearInterval(interval);
-    };
-  }, [
-    demo,
-    snapshot.bookId,
-    snapshot.ownerId,
-    snapshot.ownerLocked,
-    snapshot.persistence,
-  ]);
-
-  useEffect(() => {
-    if (demo || snapshot.persistence !== "supabase") return;
-    let cancelled = false;
-    async function pullClosed() {
-      if (document.visibilityState === "hidden") return;
-      const ownerId = viewedOwnerRef.current;
-      if (ownerId !== snapshot.ownerId) return;
-      try {
-        const params = new URLSearchParams({
-          includeClosed: "1",
-          owner: ownerId,
-        });
-        if (snapshot.bookId) params.set("book", snapshot.bookId);
-        const response = await fetch(`/api/positions?${params}`, {
-          cache: "no-store",
-        });
-        if (!response.ok || cancelled) return;
-        const next = (await response.json()) as PositionsSnapshot;
-        if (cancelled || !snapshotBelongsToView(next, viewedOwnerRef.current)) {
-          return;
-        }
-        setSnapshot(next);
-        if (!next.ownerLocked) {
-          rememberLots(next.bookId || next.ownerId, recordsFromSnapshot(next));
-        }
-      } catch {
-        /* keep last valid closed lots */
-      }
-    }
-    function onVisible() {
-      if (document.visibilityState === "visible") void pullClosed();
-    }
-    const interval = window.setInterval(pullClosed, CLOSED_REFRESH_MS);
-    window.addEventListener("focus", onVisible);
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      cancelled = true;
-      window.clearInterval(interval);
-      window.removeEventListener("focus", onVisible);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [
-    demo,
-    snapshot.bookId,
-    snapshot.ownerId,
-    snapshot.ownerLocked,
-    snapshot.persistence,
-  ]);
+    },
+  );
 
   useEffect(() => {
     if (!moreOpen) return;
     function onPointer(event: MouseEvent) {
       if (!moreRef.current?.contains(event.target as Node)) setMoreOpen(false);
     }
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") setMoreOpen(false);
-    }
     window.addEventListener("mousedown", onPointer);
-    window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("mousedown", onPointer);
-      window.removeEventListener("keydown", onKey);
     };
   }, [moreOpen]);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (event.key !== "/") return;
+      if (event.defaultPrevented || event.isComposing || event.ctrlKey ||
+          event.metaKey || event.altKey || (event.key !== "/" && event.key !== "Escape")) return;
       const target = event.target;
       if (
+        document.querySelector('[aria-modal="true"]') ||
         target instanceof HTMLInputElement ||
         target instanceof HTMLTextAreaElement ||
         target instanceof HTMLSelectElement ||
@@ -688,12 +590,22 @@ export function PositionsWorkspace({
       ) {
         return;
       }
-      event.preventDefault();
-      document.getElementById("pos-filter")?.focus();
+      if (event.key === "/") {
+        const filter = document.getElementById("pos-filter");
+        if (!filter) return;
+        event.preventDefault();
+        filter.focus();
+      } else if (moreOpen) {
+        setMoreOpen(false);
+        moreRef.current?.querySelector("button")?.focus();
+      } else if (selectedId) {
+        document.getElementById(`position-row-${selectedId}`)?.querySelector("button")?.focus();
+        setSelectedId(null);
+      }
     }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [moreOpen, selectedId]);
 
   async function handleCreate(values: PositionFormValues) {
     setSubmitting(true);
@@ -1168,9 +1080,9 @@ export function PositionsWorkspace({
         <PageHeader
           compact
           title="Positions"
-          className="mb-2"
+          className="mb-1 gap-2"
           actions={
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <PositionsValuePrivacyToggle />
                 {snapshot.ownerId !== UNASSIGNED_OWNER_ID ? (
                   <TradeEmailsToggle
@@ -1255,7 +1167,6 @@ export function PositionsWorkspace({
                       variant="ghost"
                       size="sm"
                       aria-expanded={moreOpen}
-                      aria-haspopup="menu"
                       onClick={() => setMoreOpen((value) => !value)}
                     >
                       <MoreHorizontal aria-hidden="true" className="size-3.5" />
@@ -1263,7 +1174,6 @@ export function PositionsWorkspace({
                     </Button>
                     {moreOpen ? (
                       <div
-                        role="menu"
                         className="absolute right-0 z-20 mt-1 w-64 rounded-[4px] border border-[var(--ib-border-strong)] bg-[var(--ib-surface-1)] p-2 shadow-lg"
                       >
                         <p className="px-1 pb-2 text-[11px] leading-4 text-[var(--ib-text-muted)]">
@@ -1305,12 +1215,12 @@ export function PositionsWorkspace({
 
         {snapshot.owners.length > 0 ? (
           <div
-            id={`positions-owner-${snapshot.ownerId}`}
-            className="sticky top-12 z-20 -mx-3 space-y-1.5 border-b border-[var(--ib-border-subtle)] bg-[var(--ib-canvas)] px-3 py-1.5 lg:top-11"
+            className="min-w-0 bg-[var(--ib-canvas)] lg:sticky lg:top-11 lg:z-20 lg:flex lg:items-center lg:gap-3"
           >
             <PositionsOwnerTabs
               owners={snapshot.owners}
               ownerId={snapshot.ownerId}
+              busy={viewBusy || bookBusy}
               onSelect={(id) => {
                 void loadNamedBook(id).catch((error: unknown) => {
                   setFeedback({
@@ -1325,6 +1235,7 @@ export function PositionsWorkspace({
             />
             {(snapshot.books.length > 0 || snapshot.canEdit) ? (
               <PositionsBookTabs
+                key={snapshot.ownerId}
                 books={snapshot.books}
                 bookId={snapshot.bookId}
                 canEdit={snapshot.canEdit}
@@ -1381,7 +1292,14 @@ export function PositionsWorkspace({
             ) : null}
 
             <div
+              id={`positions-owner-${snapshot.ownerId}`}
+              role="tabpanel"
+              aria-labelledby={`tab-owner-${snapshot.ownerId}`}
+            >
+            <div
               id={`positions-book-${snapshot.bookId}`}
+              role={activeBookRow ? "tabpanel" : undefined}
+              aria-labelledby={activeBookRow ? `tab-book-${snapshot.bookId}` : undefined}
               className={cn(
                 "flex min-w-0 flex-col gap-3",
                 (viewBusy || bookBusy) && "pointer-events-none opacity-60",
@@ -1408,20 +1326,15 @@ export function PositionsWorkspace({
               <div className="min-w-0 space-y-3">
                 <Panel
                   title={flatBook ? "Recent closes" : "Position blotter"}
-                  description={
-                    flatBook
-                      ? `Flat · ${activeBookRow?.brokerageName || activeBookRow?.title || "book"} · 0 open · last month`
-                      : "Open lots with live marks. Brokerage lots stay in their linked book. Click a row for the lot blotter."
-                  }
                   actions={
                     <div className="flex flex-wrap items-center justify-end gap-2">
                       {!flatBook &&
                       openRows.length > 0 ? (
                         <Link
                           href="/scanner?book=1"
-                          className="font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--ib-maroon-300)] hover:underline"
+                          className="text-xs text-[var(--ib-maroon-300)] hover:underline"
                         >
-                          Book in scanner
+                          Scan positions
                         </Link>
                       ) : null}
                       <Badge tone="neutral">
@@ -1433,14 +1346,15 @@ export function PositionsWorkspace({
                   }
                   bodyClassName="p-0"
                 >
-                  <div className="flex flex-wrap items-end gap-2 border-b border-[var(--ib-border-subtle)] px-3 py-2.5">
+                  <div className="flex flex-wrap items-center gap-2 px-3 py-2">
                     <div className="min-w-[160px] flex-1">
                       <label htmlFor="pos-filter" className="sr-only">
                         Filter positions
                       </label>
                       <input
                         id="pos-filter"
-                        className="field-control"
+                        className="field-control scroll-mt-40 sm:h-8 sm:min-h-8 sm:py-1 sm:text-xs"
+                        aria-keyshortcuts="/"
                         placeholder="Filter ticker, strategy, notes  (/)"
                         value={query}
                         onChange={(event) => setQuery(event.target.value)}
@@ -1472,7 +1386,7 @@ export function PositionsWorkspace({
                       </label>
                       <select
                         id="pos-side"
-                        className="field-control w-auto"
+                        className="field-control w-auto sm:h-8 sm:min-h-8 sm:py-1 sm:text-xs"
                         value={side}
                         onChange={(event) =>
                           setSide(event.target.value as SideFilter)
@@ -1553,7 +1467,7 @@ export function PositionsWorkspace({
                 </Panel>
 
                 {openLotCount > 0 ? (
-                  <BookRiskPanel openTickers={openRiskTickers} />
+                  <VisibleBookRisk tickers={openRiskTickers} />
                 ) : null}
                 <PositionsAttribution
                     key={snapshot.bookId}
@@ -1566,7 +1480,7 @@ export function PositionsWorkspace({
                   <>
                     <Panel
                       title="Past positions"
-                      description="Closed lots from the last month. Fills for still-open names stay available even when the original fill is older."
+                      description="Closed lots from the last month."
                       actions={
                         <Badge tone="neutral">
                           {secondaryClosed.length} closed
@@ -1596,34 +1510,8 @@ export function PositionsWorkspace({
                       />
                     </Panel>
 
-                    {sameDayRoundTrips && !showFillTape ? (
-                      <button
-                        type="button"
-                        className="text-left text-[12px] text-[var(--ib-text-muted)] underline-offset-2 hover:underline"
-                        onClick={() => setShowFillTape(true)}
-                      >
-                        Show fill tape
-                      </button>
-                    ) : (
-                      <Panel
-                        title="Entries & exits"
-                        description="Every open and close on this book, newest first. Still-open names keep their fills even when older than one month."
-                        actions={
-                          <Badge tone="neutral">{activity.length} events</Badge>
-                        }
-                        bodyClassName="p-0"
-                      >
-                        <PositionActivity
-                          events={activity}
-                          selectedId={selectedId}
-                          onSelect={setSelectedId}
-                        />
-                      </Panel>
-                    )}
                   </>
                 )}
-                {flatBook ? (
-                  <>
                     {sameDayRoundTrips && !showFillTape ? (
                       <button
                         type="button"
@@ -1635,24 +1523,24 @@ export function PositionsWorkspace({
                     ) : (
                       <Panel
                         title="Entries & exits"
-                        description="Fill tape for this book."
+                        description="Newest fills first, including older fills for open names."
                         actions={
                           <Badge tone="neutral">{activity.length} events</Badge>
                         }
                         bodyClassName="p-0"
                       >
                         <PositionActivity
+                          key={bookKey}
                           events={activity}
                           selectedId={selectedId}
-                          onSelect={setSelectedId}
+                          onSelect={(id) => id ? inspectLot(id) : setSelectedId(null)}
                         />
                       </Panel>
                     )}
-                  </>
-                ) : null}
               </div>
             </div>
 
+            </div>
         {formMode ? (
           <PositionFormDialog
             mode={formMode}

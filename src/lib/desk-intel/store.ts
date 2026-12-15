@@ -17,7 +17,7 @@ type BriefRow = {
   output: unknown;
   grounding: unknown;
   sources: unknown;
-  created_at: string;
+  updated_at: string;
 };
 
 export function firmIdFor(userFirmId?: string | null): string {
@@ -37,7 +37,7 @@ export async function loadBrief<T>(input: {
     let query = supabase
       .from("desk_intelligence_briefs")
       .select(
-        "kind, subject, evidence_hash, prompt_version, method, model, provider_name, output, grounding, sources, created_at",
+        "kind, subject, evidence_hash, prompt_version, method, model, provider_name, output, grounding, sources, updated_at",
       )
       .eq("firm_id", input.firmId)
       .eq("kind", input.kind)
@@ -58,7 +58,7 @@ export async function loadBrief<T>(input: {
       providerName: row.provider_name,
       promptVersion: row.prompt_version,
       evidenceHash: row.evidence_hash,
-      generatedAt: row.created_at,
+      generatedAt: row.updated_at,
       cached: true,
       warnings: grounding.warnings ?? [],
       sources: Array.isArray(row.sources)

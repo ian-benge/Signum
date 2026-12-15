@@ -6,11 +6,10 @@ import {
 } from "@/lib/api/http";
 import { authorizeScheduledCron } from "@/lib/brokerage/cron-auth";
 import { getEnv } from "@/lib/env";
-import { generateBookRisk, generateSessionBrief } from "@/lib/desk-intel/generate";
+import { getScheduledDeskIntel } from "@/lib/desk-intel/service";
 import { loadCronDeskPack } from "@/lib/desk-intel/context";
 import { scheduleUnexplainedBookAlerts } from "@/lib/desk-intel/book-alerts";
 import { DEFAULT_FIRM_UUID } from "@/lib/reports/editions";
-import { saveBrief } from "@/lib/desk-intel/store";
 
 export const maxDuration = 60;
 
@@ -28,15 +27,14 @@ export async function POST(request: Request) {
     }
     const env = getEnv();
     const pack = await loadCronDeskPack(env);
-    const envelope = await generateSessionBrief(pack, { env });
     const firmId = env.FIRM_ID ?? DEFAULT_FIRM_UUID;
-    await saveBrief(firmId, envelope, null);
-    const risk = await generateBookRisk(pack, { env });
-    await saveBrief(firmId, risk, null);
+    const [envelope, risk] = await getScheduledDeskIntel(firmId, pack, env);
     scheduleUnexplainedBookAlerts({ firmId, pack, risk: risk.data });
     return jsonOk({
       ok: true,
       method: envelope.method,
+      sessionCached: envelope.cached,
+      bookCached: risk.cached,
       evidenceHash: envelope.evidenceHash,
       warnings: envelope.warnings.map((row) => row.code),
       newsEvents: pack.events.length,

@@ -300,6 +300,7 @@ export async function generateSessionBrief(
       pack,
       warnings,
       data: rules,
+      ...modelUsage(modeled),
     });
   }
   return envelope({
@@ -413,7 +414,7 @@ export async function generateBookRisk(
   const env = options.env ?? getEnv();
   const rules = compileBookRisk(pack);
   const warnings: DeskIntelWarning[] = [];
-  if (!shouldCallModel(env, options)) {
+  if (!pack.inBookTickers.length || !shouldCallModel(env, options)) {
     return envelope({
       kind: "book_risk",
       subject: "book",

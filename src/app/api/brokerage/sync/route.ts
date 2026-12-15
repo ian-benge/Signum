@@ -34,7 +34,10 @@ export async function POST(request: Request) {
     });
     return jsonOk({
       ...result,
-      brokerage: await loadBrokerageSnapshot(user, owner.id),
+      brokerage:
+        snapshot.ownerId === owner.id && snapshot.brokerage
+          ? snapshot.brokerage
+          : await loadBrokerageSnapshot(user, owner.id),
       snapshot,
     });
   } catch (error) {

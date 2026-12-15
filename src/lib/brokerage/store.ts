@@ -47,14 +47,11 @@ type AccountRow = {
   id: string;
   connection_id: string;
   user_id: string;
-  firm_id: string;
   snaptrade_account_id: string;
   name: string;
   number_masked: string | null;
   account_type: string | null;
   book_id: string | null;
-  sync_enabled: boolean;
-  cash_balance: number | string | null;
   last_sync_at: string | null;
 };
 
@@ -86,7 +83,7 @@ const CONNECTION_SELECT =
   "id, user_id, firm_id, snaptrade_authorization_id, brokerage_slug, brokerage_name, status, last_sync_at, last_sync_error";
 
 const ACCOUNT_SELECT =
-  "id, connection_id, user_id, firm_id, snaptrade_account_id, name, number_masked, account_type, book_id, sync_enabled, cash_balance, last_sync_at";
+  "id, connection_id, user_id, snaptrade_account_id, name, number_masked, account_type, book_id, last_sync_at";
 
 const ALERT_POSITION_SELECT =
   "id, firm_id, ticker, asset_type, side, quantity, multiplier, entry_price, entry_date, currency, strategy, notes, status, close_price, close_date, closed_at, created_by, book_id, source, brokerage_account_id, external_id, brokerage_name, fees, created_at, updated_at";
@@ -183,7 +180,8 @@ export async function loadSnapTradeCreds(
     .eq("user_id", user.id)
     .eq("firm_id", user.firmId)
     .maybeSingle();
-  if (error || !data) return null;
+  if (error) throw new BrokerageError("Unable to read the brokerage mapping.", 503);
+  if (!data) return null;
   const row = data as Pick<SnaptradeUserRow, "snaptrade_user_id" | "user_secret">;
   return { userId: row.snaptrade_user_id, userSecret: row.user_secret };
 }
@@ -211,14 +209,19 @@ export async function listStoredConnections(
 ): Promise<StoredBrokerageConnection[]> {
   if (!user.firmId) return [];
   const supabase = await brokerageDb();
-  const { data, error } = await supabase
-    .from("brokerage_connections")
-    .select(CONNECTION_SELECT)
-    .eq("firm_id", user.firmId)
-    .eq("user_id", ownerId)
-    .order("created_at", { ascending: true });
-  if (error || !data) return [];
-  return (data as ConnectionRow[]).map(mapConnection);
+  const rows = await fetchAllRows(async (from, to) => {
+    const { data, error } = await supabase
+      .from("brokerage_connections")
+      .select(CONNECTION_SELECT)
+      .eq("firm_id", user.firmId)
+      .eq("user_id", ownerId)
+      .order("created_at")
+      .order("id")
+      .range(from, to);
+    if (error || !data) throw new BrokerageError("Unable to load brokerage connections.", 503);
+    return data as ConnectionRow[];
+  });
+  return rows.map(mapConnection);
 }
 
 export async function listStoredAccounts(
@@ -227,14 +230,19 @@ export async function listStoredAccounts(
 ): Promise<StoredBrokerageAccount[]> {
   if (!user.firmId) return [];
   const supabase = await brokerageDb();
-  const { data, error } = await supabase
-    .from("brokerage_accounts")
-    .select(ACCOUNT_SELECT)
-    .eq("firm_id", user.firmId)
-    .eq("user_id", ownerId)
-    .order("name", { ascending: true });
-  if (error || !data) return [];
-  return (data as AccountRow[]).map(mapAccount);
+  const rows = await fetchAllRows(async (from, to) => {
+    const { data, error } = await supabase
+      .from("brokerage_accounts")
+      .select(ACCOUNT_SELECT)
+      .eq("firm_id", user.firmId)
+      .eq("user_id", ownerId)
+      .order("name")
+      .order("id")
+      .range(from, to);
+    if (error || !data) throw new BrokerageError("Unable to load brokerage accounts.", 503);
+    return data as AccountRow[];
+  });
+  return rows.map(mapAccount);
 }
 
 export async function loadStoredConnection(
@@ -296,12 +304,14 @@ export async function upsertStoredConnection(
 ): Promise<StoredBrokerageConnection> {
   if (!user.firmId) throw new BrokerageError("No firm is associated with this session.", 400);
   const supabase = await brokerageDb();
-  const { data: existing } = await supabase
+  const { data: existing, error: lookupError } = await supabase
     .from("brokerage_connections")
-    .select(CONNECTION_SELECT)
+    .select("id")
     .eq("firm_id", user.firmId)
+    .eq("user_id", user.id)
     .eq("snaptrade_authorization_id", input.snaptradeAuthorizationId)
     .maybeSingle();
+  if (lookupError) throw new BrokerageError("Unable to look up the brokerage connection.", 503);
   if (existing) {
     const { data, error } = await supabase
       .from("brokerage_connections")
@@ -310,7 +320,7 @@ export async function upsertStoredConnection(
         brokerage_name: input.brokerageName,
         status: input.status,
       })
-      .eq("id", (existing as ConnectionRow).id)
+      .eq("id", existing.id)
       .eq("user_id", user.id)
       .select(CONNECTION_SELECT)
       .single();
@@ -368,21 +378,24 @@ async function ensureBrokerageBook(
 ): Promise<string> {
   if (!user.firmId) throw new BrokerageError("No firm is associated with this session.", 400);
   const supabase = await brokerageDb();
-  const { data: existing } = await supabase
-    .from("position_books")
-    .select("id, title, sort_order")
-    .eq("firm_id", user.firmId)
-    .eq("owner_id", user.id);
-  const match = (existing ?? []).find(
+  const existing = await fetchAllRows(async (from, to) => {
+    const { data, error } = await supabase
+      .from("position_books")
+      .select("id, title, sort_order")
+      .eq("firm_id", user.firmId)
+      .eq("owner_id", user.id)
+      .order("id")
+      .range(from, to);
+    if (error || !data) throw new BrokerageError("Unable to load brokerage books.", 503);
+    return data;
+  });
+  const match = existing.find(
     (row) => String(row.title).toLowerCase() === title.toLowerCase(),
   );
   if (match?.id) return match.id as string;
 
   const sortOrder =
-    Math.max(
-      -1,
-      ...(existing ?? []).map((row) => Number(row.sort_order) || 0),
-    ) + 1;
+    existing.reduce((max, row) => Math.max(max, Number(row.sort_order) || 0), -1) + 1;
   const { data, error } = await supabase
     .from("position_books")
     .insert({
@@ -422,14 +435,16 @@ export async function upsertStoredAccount(
   if (!user.firmId) throw new BrokerageError("No firm is associated with this session.", 400);
   const supabase = await brokerageDb();
   const masked = maskAccountNumber(input.number);
-  const { data: existing } = await supabase
+  const { data: existing, error: lookupError } = await supabase
     .from("brokerage_accounts")
-    .select(ACCOUNT_SELECT)
+    .select("id, book_id")
     .eq("firm_id", user.firmId)
+    .eq("user_id", user.id)
     .eq("snaptrade_account_id", input.snaptradeAccountId)
     .maybeSingle();
+  if (lookupError) throw new BrokerageError("Unable to look up the brokerage account.", 503);
 
-  let bookId = existing ? (existing as AccountRow).book_id : null;
+  let bookId = existing?.book_id ?? null;
   if (!bookId) {
     bookId = await ensureBrokerageBook(
       user,
@@ -461,7 +476,9 @@ export async function upsertStoredAccount(
     const { data, error } = await supabase
       .from("brokerage_accounts")
       .update(payload)
-      .eq("id", (existing as AccountRow).id)
+      .eq("id", existing.id)
+      .eq("firm_id", user.firmId)
+      .eq("user_id", user.id)
       .select(ACCOUNT_SELECT)
       .single();
     if (error || !data) {
@@ -487,15 +504,20 @@ export async function listOpenSyncedPositions(
 ): Promise<SyncedPositionRow[]> {
   if (!user.firmId) return [];
   const supabase = await brokerageDb();
-  const { data, error } = await supabase
-    .from("positions")
-    .select("id, ticker, quantity, entry_price, entry_date, status, external_id, brokerage_account_id")
-    .eq("firm_id", user.firmId)
-    .eq("brokerage_account_id", brokerageAccountId)
-    .eq("source", "snaptrade")
-    .eq("status", "open");
-  if (error || !data) return [];
-  return (data as Array<Record<string, unknown>>).map((row) => ({
+  const rows = await fetchAllRows(async (from, to) => {
+    const { data, error } = await supabase
+      .from("positions")
+      .select("id, ticker, quantity, entry_price, entry_date, external_id")
+      .eq("firm_id", user.firmId)
+      .eq("brokerage_account_id", brokerageAccountId)
+      .eq("source", "snaptrade")
+      .eq("status", "open")
+      .order("id")
+      .range(from, to);
+    if (error || !data) throw new BrokerageError("Unable to load synced positions.", 503);
+    return data;
+  });
+  return rows.map((row) => ({
     id: String(row.id),
     ticker: String(row.ticker),
     quantity: Number(row.quantity),
@@ -503,7 +525,7 @@ export async function listOpenSyncedPositions(
     entryDate: String(row.entry_date).slice(0, 10),
     status: "open",
     externalId: row.external_id ? String(row.external_id) : null,
-    brokerageAccountId: String(row.brokerage_account_id),
+    brokerageAccountId,
   }));
 }
 
@@ -513,18 +535,22 @@ export async function listManualOpenKeys(
 ): Promise<Set<string>> {
   if (!user.firmId) return new Set();
   const supabase = await brokerageDb();
-  const { data } = await supabase
-    .from("positions")
-    .select("ticker, side")
-    .eq("firm_id", user.firmId)
-    .eq("book_id", bookId)
-    .eq("source", "manual")
-    .eq("status", "open");
+  const rows = await fetchAllRows(async (from, to) => {
+    const { data, error } = await supabase
+      .from("positions")
+      .select("ticker, side")
+      .eq("firm_id", user.firmId)
+      .eq("book_id", bookId)
+      .eq("source", "manual")
+      .eq("status", "open")
+      .order("id")
+      .range(from, to);
+    if (error || !data) throw new BrokerageError("Unable to load manual positions.", 503);
+    return data;
+  });
   const keys = new Set<string>();
-  for (const row of data ?? []) {
-    keys.add(
-      `${String((row as { ticker: string }).ticker).toUpperCase()}:${(row as { side: string }).side}`,
-    );
+  for (const row of rows) {
+    keys.add(`${String(row.ticker).toUpperCase()}:${row.side}`);
   }
   return keys;
 }
@@ -630,18 +656,17 @@ export async function loadSyncedPositionRecord(
 export async function listConnectedBrokerageUserIds(): Promise<string[]> {
   if (!canCreateAdminClient()) return [];
   const supabase = createAdminClient();
-  const { data, error } = await supabase
-    .from("brokerage_connections")
-    .select("user_id")
-    .eq("status", "connected");
-  if (error || !data) return [];
-  return [
-    ...new Set(
-      data
-        .map((row) => String((row as { user_id?: string }).user_id ?? ""))
-        .filter(Boolean),
-    ),
-  ];
+  const rows = await fetchAllRows(async (from, to) => {
+    const { data, error } = await supabase
+      .from("brokerage_connections")
+      .select("user_id")
+      .eq("status", "connected")
+      .order("id")
+      .range(from, to);
+    if (error || !data) throw new BrokerageError("Unable to load connected users.", 503);
+    return data;
+  });
+  return [...new Set(rows.map((row) => String(row.user_id ?? "")).filter(Boolean))];
 }
 
 export async function listImportedHistoryIds(
@@ -660,9 +685,9 @@ export async function listImportedHistoryIds(
       .like("external_id", `${HISTORY_EXTERNAL_PREFIX}%`)
       .order("id", { ascending: true })
       .range(from, to);
-    if (error) throw error;
-    return page ?? [];
-  }).catch(() => []);
+    if (error || !page) throw new BrokerageError("Unable to load imported history.", 503);
+    return page;
+  });
   const ids = new Map<string, string>();
   for (const row of data) {
     const externalId = (row as { external_id?: string | null }).external_id;
@@ -786,6 +811,9 @@ export async function deleteSyncedPosition(
 }
 
 const DELETE_CHUNK = 100;
+// SQL NOT LIKE alone would also discard legacy placeholders with NULL identities.
+const HOLDINGS_CLOSE_FILTER =
+  `external_id.is.null,external_id.not.like."${HISTORY_EXTERNAL_PREFIX}%"`;
 
 /** Drop holdings-sourced closed lots (not `hist:` FIFO fills). Those rows are
  *  placeholders closed at average cost when a SnapTrade holding disappeared. */
@@ -816,11 +844,12 @@ export async function deleteHoldingsSourcedClosedLots(
       .eq("brokerage_account_id", brokerageAccountId)
       .eq("source", "snaptrade")
       .eq("status", "closed")
+      .or(HOLDINGS_CLOSE_FILTER)
       .order("id", { ascending: true })
       .range(from, to);
-    if (error) throw error;
-    return page ?? [];
-  }).catch(() => []);
+    if (error || !page) throw new BrokerageError("Unable to load brokerage closes.", 503);
+    return page;
+  });
 
   const ids: string[] = [];
   for (const row of rows) {
@@ -842,7 +871,9 @@ export async function deleteHoldingsSourcedClosedLots(
       .delete({ count: "exact" })
       .in("id", chunk)
       .eq("firm_id", user.firmId)
+      .eq("brokerage_account_id", brokerageAccountId)
       .eq("source", "snaptrade")
+      .or(HOLDINGS_CLOSE_FILTER)
       .eq("status", "closed");
     if (error) {
       throw new BrokerageError(
@@ -893,12 +924,13 @@ export async function loadPositionSource(
 ): Promise<"manual" | "snaptrade" | null> {
   if (!user.firmId) return null;
   const supabase = await brokerageDb();
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("positions")
     .select("source")
     .eq("id", positionId)
     .eq("firm_id", user.firmId)
     .maybeSingle();
+  if (error) throw new BrokerageError("Unable to verify the position source.", 503);
   const source = (data as { source?: string } | null)?.source;
   return source === "snaptrade" ? "snaptrade" : source === "manual" ? "manual" : null;
 }
@@ -909,11 +941,12 @@ export async function bookIsBrokerageLinked(
 ): Promise<boolean> {
   if (!user.firmId || !bookId) return false;
   const supabase = await brokerageDb();
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("brokerage_accounts")
     .select("id")
     .eq("firm_id", user.firmId)
     .eq("book_id", bookId)
     .maybeSingle();
+  if (error) throw new BrokerageError("Unable to verify the brokerage link.", 503);
   return Boolean(data);
 }

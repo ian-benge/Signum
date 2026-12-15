@@ -17,6 +17,7 @@ export function TradeEmailsToggle({
       type="button"
       variant="secondary"
       size="sm"
+      className="max-sm:size-11 max-sm:px-0"
       disabled={busy}
       aria-pressed={enabled}
       aria-label={
@@ -31,7 +32,7 @@ export function TradeEmailsToggle({
       ) : (
         <MailX aria-hidden="true" className="size-3.5" />
       )}
-      {enabled ? "Trade emails on" : "Trade emails off"}
+      <span className="hidden sm:inline">{enabled ? "Trade emails on" : "Trade emails off"}</span>
     </Button>
   );
 }

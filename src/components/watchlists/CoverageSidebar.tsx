@@ -196,10 +196,9 @@ export function CoverageSidebar({
     return { group, items: ordered };
   }).filter((entry) => entry.items.length);
   const avgById = new Map(sectorBoard.map((row) => [row.id, row.avg1dPercent]));
-  const listIds = lists.map((list) => `watchlist:${list.id}`);
-  const sectorIds = groupedSectors.flatMap((entry) =>
-    entry.items.map((sector) => `sector:${sector.id}`),
-  );
+  const activeListId = lists.find((list) => list.id === selectedId)?.id ?? lists[0]?.id;
+  const activeSectorId = groups.find((sector) => sector.id === selectedId)?.id ??
+    groupedSectors[0]?.items[0]?.id;
   const showingWatchlists = pane === "watchlists";
 
   return (
@@ -279,24 +278,21 @@ export function CoverageSidebar({
           role="tablist"
           aria-label="Watchlists"
           className="h-72 overflow-y-auto overscroll-contain terminal-scroll"
-          onKeyDown={(event) =>
-            tabListKeyDown(event, {
-              ids: listIds,
-              selectedId: selection?.type === "watchlist" ? `watchlist:${selection.id}` : "",
-              onSelect: (id) => onSelect({ type: "watchlist", id: id.slice("watchlist:".length) }),
-            })
-          }
+          aria-orientation="vertical"
+          onKeyDown={tabListKeyDown}
         >
           {lists.length ? (
             lists.map((list) => {
               const selected =
                 selection?.type === "watchlist" && selection.id === list.id;
               return (
-                <li key={list.id} className="flex items-stretch">
+                <li role="presentation" key={list.id} className="flex items-stretch">
                   <button
                     type="button"
                     role="tab"
                     aria-selected={selected}
+                    aria-controls={selected ? "coverage-collection" : undefined}
+                    tabIndex={list.id === activeListId ? 0 : -1}
                     onClick={() => onSelect({ type: "watchlist", id: list.id })}
                     className={cn(
                       "flex min-w-0 flex-1 items-start justify-between gap-2 px-3 py-2 text-left hover:bg-[var(--ib-surface-hover)]",
@@ -354,13 +350,8 @@ export function CoverageSidebar({
           role="tablist"
           aria-label="Sectors and themes"
           className="h-[min(40rem,70vh)] overflow-y-auto overscroll-contain terminal-scroll"
-          onKeyDown={(event) =>
-            tabListKeyDown(event, {
-              ids: sectorIds,
-              selectedId: selection?.type === "sector" ? `sector:${selection.id}` : "",
-              onSelect: (id) => onSelect({ type: "sector", id: id.slice("sector:".length) }),
-            })
-          }
+          aria-orientation="vertical"
+          onKeyDown={tabListKeyDown}
         >
           {groupedSectors.length ? (
             groupedSectors.map((entry) => (
@@ -372,11 +363,13 @@ export function CoverageSidebar({
                   const selected =
                     selection?.type === "sector" && selection.id === sector.id;
                   return (
-                    <li key={sector.id} className="flex items-stretch">
+                    <li role="presentation" key={sector.id} className="flex items-stretch">
                       <button
                         type="button"
                         role="tab"
                         aria-selected={selected}
+                        aria-controls={selected ? "coverage-collection" : undefined}
+                        tabIndex={sector.id === activeSectorId ? 0 : -1}
                         onClick={() => onSelect({ type: "sector", id: sector.id })}
                         className={cn(
                           "flex min-w-0 flex-1 items-start justify-between gap-2 px-3 py-2 text-left hover:bg-[var(--ib-surface-hover)]",

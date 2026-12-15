@@ -244,8 +244,10 @@ async function syncAccountHoldings(
     );
     return { imported: 0, updated: 0, closed: 0, skipped: skipped.length, warnings };
   }
-  const manualKeys = await listManualOpenKeys(user, account.bookId);
-  const existing = await listOpenSyncedPositions(user, account.id);
+  const [manualKeys, existing] = await Promise.all([
+    listManualOpenKeys(user, account.bookId),
+    listOpenSyncedPositions(user, account.id),
+  ]);
   const existingByExternal = new Map(
     existing
       .filter((row) => row.externalId)
@@ -546,8 +548,10 @@ export async function importBrokerageHistory(
   }
 
   const startDate = historyLookbackStart(lookback);
-  const connections = await listStoredConnections(user, user.id);
-  const accounts = await listStoredAccounts(user, user.id);
+  const [connections, accounts] = await Promise.all([
+    listStoredConnections(user, user.id),
+    listStoredAccounts(user, user.id),
+  ]);
   const warnings: string[] = [];
   let pending = false;
   let imported = 0;

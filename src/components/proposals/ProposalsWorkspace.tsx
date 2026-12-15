@@ -1,9 +1,8 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { memo, useRef, useState, type FormEvent } from "react";
 import { Badge, type BadgeProps } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { DataTable } from "@/components/ui/DataTable";
 import { Panel } from "@/components/ui/Panel";
 import type { FixtureProposal } from "@/lib/fixtures/proposals";
 
@@ -75,7 +74,7 @@ function proposalTypeLabel(type: ProposalType): string {
 }
 
 function statusTone(status: FixtureProposal["status"]): BadgeProps["tone"] {
-  if (status === "approved") return "success";
+  if (status === "approved") return "positive";
   if (status === "rejected") return "error";
   if (status === "pending") return "info";
   return "neutral";
@@ -88,85 +87,114 @@ function formatDateTime(value: string): string {
     : dateTimeFormatter.format(parsed);
 }
 
-function reviewCopy(row: ProposalRow) {
-  if (!row.reviewedBy && !row.reviewedAt) {
-    return (
-      <span className="text-[var(--ib-text-muted)]">Awaiting admin review</span>
-    );
-  }
+const ReviewQueue = memo(function ReviewQueue({
+  rows,
+}: {
+  rows: ProposalRow[];
+}) {
+  const pendingCount = rows.filter((row) => row.status === "pending").length;
+  const reviewedCount = rows.filter(
+    (row) => row.reviewedBy || row.reviewedAt,
+  ).length;
   return (
-    <span>
-      {row.reviewedBy ? `Reviewed by ${row.reviewedBy}` : "Reviewed"}
-      {row.reviewedAt ? (
-        <>
-          <br />
-          <span className="font-mono text-[11px] text-[var(--ib-text-muted)]">
-            {formatDateTime(row.reviewedAt)}
-          </span>
-        </>
+    <Panel
+      title="Review queue"
+      actions={
+        <div className="flex items-center gap-1.5">
+          <Badge tone="info">{pendingCount} pending</Badge>
+          <Badge tone="neutral">{reviewedCount} reviewed</Badge>
+        </div>
+      }
+      bodyClassName="p-0"
+    >
+      {!rows.length ? (
+        <p className="p-3 text-sm text-[var(--ib-text-secondary)]">
+          No proposals yet.
+        </p>
       ) : null}
-    </span>
-  );
-}
-
-function ProposalCards({ rows }: { rows: ProposalRow[] }) {
-  return (
-    <div className="space-y-2 md:hidden">
-      {rows.map((row) => (
-        <article
-          key={row.id}
-          className="min-w-0 rounded-[4px] border border-[var(--ib-border-subtle)] bg-[var(--ib-surface-2)] p-3"
-        >
-          <div className="flex min-w-0 items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p className="font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--ib-text-muted)]">
-                {proposalTypeLabel(row.type)}
+      <ul
+        aria-label="Proposal review queue"
+        className="@container divide-y divide-[var(--ib-border-subtle)]"
+      >
+        {rows.map((row) => (
+          <li
+            key={row.id}
+            className="min-w-0 space-y-2 p-3 [overflow-wrap:anywhere]"
+          >
+            <div className="flex min-w-0 items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold leading-5 text-[var(--ib-text-primary)]">
+                  {row.title}
+                </h3>
+                <p className="mt-0.5 text-xs text-[var(--ib-maroon-300)]">
+                  {proposalTypeLabel(row.type)}
+                </p>
+              </div>
+              <Badge tone={statusTone(row.status)}>{row.status}</Badge>
+            </div>
+            {row.detail.length > 180 ? (
+              <details className="text-[13px] leading-5 text-[var(--ib-text-secondary)]">
+                <summary className="cursor-pointer py-1 font-medium">
+                  Read rationale
+                </summary>
+                <p className="whitespace-pre-wrap">{row.detail}</p>
+              </details>
+            ) : (
+              <p className="whitespace-pre-wrap text-[13px] leading-5 text-[var(--ib-text-secondary)]">
+                {row.detail}
               </p>
-              <h3 className="mt-1 text-sm font-semibold leading-5 text-[var(--ib-text-primary)]">
-                {row.title}
-              </h3>
-            </div>
-            <Badge tone={statusTone(row.status)}>{row.status}</Badge>
-          </div>
-          <p className="mt-2 text-xs leading-5 text-[var(--ib-text-secondary)]">
-            {row.detail}
-          </p>
-          <dl className="mt-3 grid gap-2 border-t border-[var(--ib-border-subtle)] pt-3 text-xs">
-            <div>
-              <dt className="text-[10px] uppercase tracking-[0.08em] text-[var(--ib-text-muted)]">
-                Submitted
-              </dt>
-              <dd className="mt-0.5 break-words text-[var(--ib-text-secondary)]">
-                {row.submittedBy}
-                <br />
-                <span className="font-mono text-[11px] text-[var(--ib-text-muted)]">
-                  {formatDateTime(row.submittedAt)}
-                </span>
-              </dd>
-            </div>
-            <div>
-              <dt className="text-[10px] uppercase tracking-[0.08em] text-[var(--ib-text-muted)]">
-                Review
-              </dt>
-              <dd className="mt-0.5 break-words text-[var(--ib-text-secondary)]">
-                {reviewCopy(row)}
-              </dd>
-            </div>
-          </dl>
-          {row.sessionState ? (
-            <div className="mt-3">
-              <Badge tone={row.sessionState === "submitting" ? "warn" : "mock"}>
-                {row.sessionState === "submitting"
-                  ? "Submitting"
-                  : "Session only"}
-              </Badge>
-            </div>
-          ) : null}
-        </article>
-      ))}
-    </div>
+            )}
+            <dl className="grid gap-2 text-xs leading-5 text-[var(--ib-text-secondary)] @sm:grid-cols-2">
+              <div>
+                <dt className="inline text-[var(--ib-text-muted)]">
+                  Submitted by{" "}
+                </dt>
+                <dd className="inline">
+                  {row.submittedBy}
+                  <time
+                    dateTime={row.submittedAt}
+                    className="block text-[var(--ib-text-muted)]"
+                  >
+                    {formatDateTime(row.submittedAt)}
+                  </time>
+                </dd>
+              </div>
+              {row.reviewedBy || row.reviewedAt ? (
+                <div>
+                  <dt className="inline text-[var(--ib-text-muted)]">
+                    Reviewed{row.reviewedBy ? " by " : ""}
+                  </dt>
+                  <dd className="inline">
+                    {row.reviewedBy}
+                    {row.reviewedAt ? (
+                      <time
+                        dateTime={row.reviewedAt}
+                        className="block text-[var(--ib-text-muted)]"
+                      >
+                        {formatDateTime(row.reviewedAt)}
+                      </time>
+                    ) : null}
+                  </dd>
+                </div>
+              ) : null}
+            </dl>
+            {row.sessionState ? (
+              <div>
+                <Badge
+                  tone={row.sessionState === "submitting" ? "warn" : "mock"}
+                >
+                  {row.sessionState === "submitting"
+                    ? "Submitting"
+                    : "Session only"}
+                </Badge>
+              </div>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </Panel>
   );
-}
+});
 
 export function ProposalsWorkspace({
   initialProposals,
@@ -180,6 +208,8 @@ export function ProposalsWorkspace({
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [feedback, setFeedback] = useState<Feedback>(null);
   const [submitting, setSubmitting] = useState(false);
+  const titleRef = useRef<HTMLInputElement>(null);
+  const detailRef = useRef<HTMLTextAreaElement>(null);
 
   function validate(): FieldErrors {
     const errors: FieldErrors = {};
@@ -197,7 +227,10 @@ export function ProposalsWorkspace({
     setFeedback(null);
     const errors = validate();
     setFieldErrors(errors);
-    if (Object.keys(errors).length > 0) return;
+    if (errors.title || errors.detail) {
+      (errors.title ? titleRef : detailRef).current?.focus();
+      return;
+    }
 
     const temporaryId = `session-proposal-${Date.now()}`;
     const submittedAt = new Date().toISOString();
@@ -288,7 +321,7 @@ export function ProposalsWorkspace({
         tone: "success",
         message:
           payload.demo === true
-            ? "Proposal accepted for admin review and added to this session. Demo fixture changes reset when the page reloads."
+            ? "Proposal accepted for admin review. This demo request resets on reload."
             : "Proposal submitted for administrator review.",
       });
     } catch (error) {
@@ -305,19 +338,11 @@ export function ProposalsWorkspace({
     }
   }
 
-  const pendingCount = rows.filter((row) => row.status === "pending").length;
-  const reviewedCount = rows.filter(
-    (row) => row.reviewedBy || row.reviewedAt,
-  ).length;
   const selectedType = PROPOSAL_TYPES.find((option) => option.value === type)!;
 
   return (
-    <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(290px,0.72fr)_minmax(0,1.6fr)]">
-      <Panel
-        title="Submit proposal"
-        description="Member request for an administrator decision. Submission does not apply the change."
-        actions={<Badge tone="brand">Member action</Badge>}
-      >
+    <div className="grid min-w-0 items-start gap-3 md:grid-cols-[minmax(300px,0.85fr)_minmax(0,1.5fr)]">
+      <Panel title="New proposal">
         <form
           className="space-y-3"
           onSubmit={handleSubmit}
@@ -333,7 +358,7 @@ export function ProposalsWorkspace({
             </label>
             <select
               id="proposal-type"
-              className="field-control"
+              className="field-control text-sm"
               value={type}
               onChange={(event) => setType(event.target.value as ProposalType)}
               aria-describedby="proposal-type-help"
@@ -347,7 +372,7 @@ export function ProposalsWorkspace({
             </select>
             <p
               id="proposal-type-help"
-              className="mt-1 text-[11px] leading-4 text-[var(--ib-text-muted)]"
+              className="mt-1 text-xs leading-4 text-[var(--ib-text-muted)]"
             >
               {selectedType.description}
             </p>
@@ -362,11 +387,16 @@ export function ProposalsWorkspace({
             </label>
             <input
               id="proposal-title"
-              className="field-control"
+              ref={titleRef}
+              className="field-control text-sm"
               value={title}
               onChange={(event) => {
                 setTitle(event.target.value);
-                setFieldErrors((current) => ({ ...current, title: undefined }));
+                if (fieldErrors.title)
+                  setFieldErrors((current) => ({
+                    ...current,
+                    title: undefined,
+                  }));
               }}
               aria-invalid={Boolean(fieldErrors.title)}
               aria-describedby={
@@ -395,14 +425,17 @@ export function ProposalsWorkspace({
             </label>
             <textarea
               id="proposal-detail"
-              className="field-control min-h-32 resize-y"
+              ref={detailRef}
+              rows={4}
+              className="field-control resize-y text-sm"
               value={detail}
               onChange={(event) => {
                 setDetail(event.target.value);
-                setFieldErrors((current) => ({
-                  ...current,
-                  detail: undefined,
-                }));
+                if (fieldErrors.detail)
+                  setFieldErrors((current) => ({
+                    ...current,
+                    detail: undefined,
+                  }));
               }}
               aria-invalid={Boolean(fieldErrors.detail)}
               aria-describedby={
@@ -416,10 +449,10 @@ export function ProposalsWorkspace({
             />
             <p
               id="proposal-detail-help"
-              className="mt-1 text-[11px] leading-4 text-[var(--ib-text-muted)]"
+              className="mt-1 text-xs leading-4 text-[var(--ib-text-muted)]"
             >
-              Include the affected watchlist, sector, symbol, or threshold and
-              the operational reason for the change.
+              Name the symbol, list or threshold and explain why it should
+              change.
             </p>
             {fieldErrors.detail ? (
               <p
@@ -444,10 +477,9 @@ export function ProposalsWorkspace({
             </div>
           ) : null}
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--ib-border-subtle)] pt-3">
-            <p className="max-w-xs text-[11px] leading-4 text-[var(--ib-text-muted)]">
-              Session preview: accepted fixture requests remain local to this
-              browser page.
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ib-border-subtle)] pt-3">
+            <p className="text-xs leading-4 text-[var(--ib-text-muted)]">
+              Demo · Session only
             </p>
             <Button
               type="submit"
@@ -462,107 +494,7 @@ export function ProposalsWorkspace({
         </form>
       </Panel>
 
-      <Panel
-        title="Review queue"
-        description="Member requests and administrator decisions, including review attribution when available."
-        actions={
-          <div className="flex items-center gap-1.5">
-            <Badge tone="info">{pendingCount} pending</Badge>
-            <Badge tone="neutral">{reviewedCount} reviewed</Badge>
-          </div>
-        }
-        bodyClassName="p-0"
-      >
-        <div className="p-3 md:hidden">
-          <ProposalCards rows={rows} />
-        </div>
-        <div className="hidden md:block">
-          <DataTable
-            rows={rows}
-            rowKey={(row) => row.id}
-            caption="Proposal review queue"
-            rowClassName={(row) =>
-              row.sessionState === "submitting"
-                ? "bg-[var(--ib-surface-selected)]"
-                : undefined
-            }
-            columns={[
-              {
-                key: "proposal",
-                header: "Proposal",
-                width: "37%",
-                render: (row) => (
-                  <div className="min-w-52">
-                    <div className="font-medium leading-5 text-[var(--ib-text-primary)]">
-                      {row.title}
-                    </div>
-                    <div className="mt-0.5 text-[11px] leading-4 text-[var(--ib-text-muted)]">
-                      {row.detail}
-                    </div>
-                    {row.sessionState ? (
-                      <div className="mt-1.5">
-                        <Badge
-                          tone={
-                            row.sessionState === "submitting" ? "warn" : "mock"
-                          }
-                        >
-                          {row.sessionState === "submitting"
-                            ? "Submitting"
-                            : "Session only"}
-                        </Badge>
-                      </div>
-                    ) : null}
-                  </div>
-                ),
-              },
-              {
-                key: "type",
-                header: "Type",
-                priority: "medium",
-                width: "150px",
-                render: (row) => (
-                  <span className="text-xs text-[var(--ib-text-secondary)]">
-                    {proposalTypeLabel(row.type)}
-                  </span>
-                ),
-              },
-              {
-                key: "status",
-                header: "Status",
-                width: "94px",
-                render: (row) => (
-                  <Badge tone={statusTone(row.status)}>{row.status}</Badge>
-                ),
-              },
-              {
-                key: "submitted",
-                header: "Submitted",
-                priority: "medium",
-                width: "190px",
-                render: (row) => (
-                  <span className="break-words text-xs text-[var(--ib-text-secondary)]">
-                    {row.submittedBy}
-                    <br />
-                    <span className="font-mono text-[11px] text-[var(--ib-text-muted)]">
-                      {formatDateTime(row.submittedAt)}
-                    </span>
-                  </span>
-                ),
-              },
-              {
-                key: "review",
-                header: "Review",
-                width: "210px",
-                render: (row) => (
-                  <span className="break-words text-xs leading-4 text-[var(--ib-text-secondary)]">
-                    {reviewCopy(row)}
-                  </span>
-                ),
-              },
-            ]}
-          />
-        </div>
-      </Panel>
+      <ReviewQueue rows={rows} />
     </div>
   );
 }

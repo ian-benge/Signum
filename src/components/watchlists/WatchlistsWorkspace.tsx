@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import dynamic from "next/dynamic";
 import { ChevronRight } from "lucide-react";
+import { useSnapshotRefresh } from "@/components/positions/useSnapshotRefresh";
 import {
   CoverageHeatmap,
   SectorHeatmapBoard,
@@ -10,9 +12,6 @@ import { CoverageSidebar } from "@/components/watchlists/CoverageSidebar";
 import { CoverageSummary } from "@/components/watchlists/CoverageSummary";
 import { CoverageTable } from "@/components/watchlists/CoverageTable";
 import { SectorBoard } from "@/components/watchlists/SectorBoard";
-import { SectorFormDialog } from "@/components/watchlists/SectorFormDialog";
-import { TickerInspector } from "@/components/watchlists/TickerInspector";
-import { WatchlistFormDialog } from "@/components/watchlists/WatchlistFormDialog";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ClientMarketTime } from "@/components/ui/ClientMarketTime";
@@ -39,7 +38,15 @@ import type {
   WatchlistVisibility,
 } from "@/lib/watchlists/types";
 
-const POLL_MS = 15_000;
+const WatchlistFormDialog = dynamic(() =>
+  import("./WatchlistFormDialog").then((mod) => mod.WatchlistFormDialog),
+);
+const SectorFormDialog = dynamic(() =>
+  import("./SectorFormDialog").then((mod) => mod.SectorFormDialog),
+);
+const TickerInspector = dynamic(() =>
+  import("./TickerInspector").then((mod) => mod.TickerInspector),
+);
 
 function withSymbols<T extends { symbols: string[]; items: CoverageItem[] }>(
   row: T,
@@ -101,6 +108,7 @@ export function WatchlistsWorkspace({
   const [sectorForm, setSectorForm] = useState<"create" | "edit" | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<Feedback>(null);
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const [createName, setCreateName] = useState("");
   const [createDescription, setCreateDescription] = useState("");
   const [createSymbols, setCreateSymbols] = useState("");
@@ -200,65 +208,32 @@ export function WatchlistsWorkspace({
         selectedSector)
       : selectedSector;
 
-  useEffect(() => {
-    if (demo || snapshot.persistence !== "supabase") return;
-    let cancelled = false;
-    let inFlight = false;
-    async function pull() {
-      if (inFlight) return;
-      inFlight = true;
+  useSnapshotRefresh(
+    demo || snapshot.persistence !== "supabase" || submitting
+      ? null
+      : `${selection?.type}:${selection?.id}:${showArchived}`,
+    async (signal) => {
       const params = new URLSearchParams();
       if (selection?.type === "watchlist") params.set("listId", selection.id);
       if (selection?.type === "sector") params.set("sectorId", selection.id);
       if (showArchived) params.set("includeArchived", "1");
       try {
-        const response = await fetch(`/api/watchlists?${params.toString()}`);
-        if (!response.ok || cancelled) return;
+        const response = await fetch(`/api/watchlists?${params}`, { signal });
+        if (!response.ok) throw new Error("Refresh failed");
         const next = (await response.json()) as CoverageSnapshot;
-        if (cancelled) return;
+        if (signal.aborted) return;
         if (!Array.isArray(next.watchlists) || !Array.isArray(next.sectors))
-          return;
+          throw new Error("Incomplete snapshot");
+        setRefreshFailed(false);
         setSnapshot(next);
         setLists(next.watchlists);
         setSectors(next.sectors);
       } catch {
-        /* keep the last good snapshot */
-      } finally {
-        inFlight = false;
+        if (!signal.aborted) setRefreshFailed(true);
       }
-    }
-    void pull();
-    const timer = window.setInterval(() => {
-      void pull();
-    }, POLL_MS);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [
-    demo,
-    snapshot.persistence,
-    selection?.type,
-    selection?.id,
-    showArchived,
-  ]);
-
-  async function refreshSelection(nextSelection = selection) {
-    const params = new URLSearchParams();
-    if (nextSelection?.type === "watchlist")
-      params.set("listId", nextSelection.id);
-    if (nextSelection?.type === "sector")
-      params.set("sectorId", nextSelection.id);
-    if (showArchived) params.set("includeArchived", "1");
-    const response = await fetch(`/api/watchlists?${params.toString()}`);
-    if (!response.ok) return;
-    const next = (await response.json()) as CoverageSnapshot;
-    setSnapshot(next);
-    if (!demo) {
-      setLists(next.watchlists);
-      setSectors(next.sectors);
-    }
-  }
+    },
+    true,
+  );
 
   function applyCreatedList(list: CoverageWatchlist, message: string) {
     setLists((current) => [
@@ -395,8 +370,6 @@ export function WatchlistsWorkspace({
         setSnapshot(payload.snapshot);
         setLists(payload.snapshot.watchlists);
         setSectors(payload.snapshot.sectors);
-      } else if (!payload.demo) {
-        await refreshSelection({ type: "watchlist", id: saved.id });
       }
       return true;
     } catch (error) {
@@ -532,8 +505,6 @@ export function WatchlistsWorkspace({
         setSnapshot(payload.snapshot);
         setLists(payload.snapshot.watchlists);
         setSectors(payload.snapshot.sectors);
-      } else if (!payload.demo) {
-        await refreshSelection({ type: "sector", id: saved.id });
       }
       return true;
     } catch (error) {
@@ -1029,7 +1000,7 @@ export function WatchlistsWorkspace({
           description="This environment has no watchlist repository. Lists are not saved across sessions. Connect Supabase to enable shared and personal coverage."
         />
       ) : null}
-      {display.stale ? <StaleBanner asOf={display.asOf} /> : null}
+      {display.stale || refreshFailed ? <StaleBanner asOf={display.asOf} /> : null}
       {selectedTicker && !selectedRow ? (
         <StatePanel
           kind="no-results"
@@ -1338,7 +1309,12 @@ export function WatchlistsWorkspace({
           />
         </div>
 
-        <div className="min-w-0 space-y-3">
+        <div
+          id="coverage-collection"
+          role="tabpanel"
+          aria-label={selectedCollectionName}
+          className="min-w-0 space-y-3"
+        >
           {selectedList || selectedSector ? (
             <>
               <CoverageSummary
