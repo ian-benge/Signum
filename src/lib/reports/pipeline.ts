@@ -203,12 +203,13 @@ export class ReportPipeline {
         try {
           const artifact = await this.executeStage(stage, { run, input, artifacts });
           artifacts[stage] = artifact;
-          run = await this.store.completeStage(run.id, stage, artifact, {
+          const metrics = {
             keys: artifact && typeof artifact === "object" ? Object.keys(artifact) : [],
-          });
+          };
+          run = await this.store.completeStage(run.id, stage, artifact, metrics, claim.run);
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
-          run = await this.store.failStage(run.id, stage, message);
+          run = await this.store.failStage(run.id, stage, message, claim.run);
           return result();
         }
       }
