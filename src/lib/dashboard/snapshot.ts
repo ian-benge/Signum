@@ -25,8 +25,8 @@ import {
 import { createProviders } from "@/lib/providers/registry";
 import { loadOpenPositionTickers } from "@/lib/positions/store";
 import {
+  getLatestLiveReport,
   isLiveReportsAvailable,
-  listLiveReports,
 } from "@/lib/reports/live-reports";
 import { resolveFirmId } from "@/lib/reports/run-on-demand";
 import {
@@ -84,8 +84,7 @@ async function latestLiveReport(
 ): Promise<DashboardSnapshot["latestReport"]> {
   try {
     if (!isLiveReportsAvailable()) return null;
-    const reports = await listLiveReports({}, resolveFirmId(firmId));
-    const first = reports[0];
+    const first = await getLatestLiveReport(resolveFirmId(firmId));
     if (!first) return null;
     return {
       id: first.id,
