@@ -1100,7 +1100,7 @@ export function ScannerWorkspace({
       </div>
 
       {loading && !payload ? (
-        <div className="grid min-h-[420px] flex-1 gap-2 lg:grid-cols-[152px_minmax(0,1fr)_minmax(268px,300px)]">
+        <div className="grid min-h-[420px] min-w-0 flex-1 gap-2 lg:min-h-0 lg:grid-cols-[minmax(140px,152px)_minmax(0,1fr)_minmax(268px,300px)]">
           <Skeleton className="h-full min-h-[240px]" />
           <Skeleton className="h-full min-h-[320px]" />
           <Skeleton className="h-full min-h-[320px] max-lg:hidden" />

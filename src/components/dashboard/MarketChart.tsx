@@ -1,8 +1,16 @@
 "use client";
 
 import { AlertTriangle, BarChart3, ChevronDown, RefreshCw } from "lucide-react";
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { MarketChartCanvas } from "@/components/dashboard/chart/MarketChartCanvas";
+
+const MarketChartCanvas = dynamic(
+  () =>
+    import("@/components/dashboard/chart/MarketChartCanvas").then(
+      (module) => module.MarketChartCanvas,
+    ),
+  { ssr: false, loading: () => <div className="h-full" aria-hidden="true" /> },
+);
 import { MarketChartToolbar } from "@/components/dashboard/chart/MarketChartToolbar";
 import {
   CHART_RANGES,

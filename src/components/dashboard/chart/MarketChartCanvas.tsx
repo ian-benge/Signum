@@ -34,6 +34,17 @@ import {
 import { formatMarketDateTime, formatPrice } from "@/lib/utils/format";
 import { useTheme } from "@/components/providers/ThemeProvider";
 
+const dailyTicks = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Chicago",
+  month: "short",
+  day: "numeric",
+});
+const intradayTicks = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Chicago",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
 function cssVar(name: string, fallback: string) {
   if (typeof window === "undefined") return fallback;
   const value = getComputedStyle(document.documentElement)
@@ -182,12 +193,9 @@ export function MarketChartCanvas({
         tickMarkFormatter: (time: Time) => {
           const bar = barsRef.current[Number(time)];
           if (!bar) return "";
-          return new Intl.DateTimeFormat("en-US", {
-            timeZone: "America/Chicago",
-            ...(bar.interval === "1d"
-              ? { month: "short", day: "numeric" }
-              : { hour: "numeric", minute: "2-digit" }),
-          }).format(new Date(bar.barStart));
+          return (bar.interval === "1d" ? dailyTicks : intradayTicks).format(
+            new Date(bar.barStart),
+          );
         },
       },
       localization: {

@@ -567,6 +567,15 @@ export function LiveMarketOverview({
 
       <div aria-hidden="true" className="h-10" />
       <OverviewTicker
+        provenance={
+          data.latencyClass === "mock"
+            ? "Mock"
+            : data.latencyClass === "realtime"
+              ? "Live"
+              : data.latencyClass === "stale" || stale
+                ? "Stale"
+                : "Tape"
+        }
         watchlistRows={watchlist?.rows}
         deskSectors={data.coverage?.deskSectors}
         quotes={data.tape}

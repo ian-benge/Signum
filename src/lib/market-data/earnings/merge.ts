@@ -29,9 +29,15 @@ export function mergeCalendarEvents(
   finnhub: CalendarSourceEvent[],
   alphaVantage: CalendarSourceEvent[],
 ): { events: MergedCalendarEvent[]; stats: MergeStats } {
-  const groups: CalendarSourceEvent[][] = [];
+  const bySymbol = new Map<string, CalendarSourceEvent[][]>();
 
   for (const event of [...finnhub, ...alphaVantage]) {
+    const symbol = event.canonicalSymbol;
+    let groups = bySymbol.get(symbol);
+    if (!groups) {
+      groups = [];
+      bySymbol.set(symbol, groups);
+    }
     const existing = groups.find((group) =>
       group.some((member) => sameReportingPeriod(member, event)),
     );
@@ -39,7 +45,7 @@ export function mergeCalendarEvents(
     else groups.push([event]);
   }
 
-  const events = groups.map(mergeGroup);
+  const events = [...bySymbol.values()].flatMap((groups) => groups.map(mergeGroup));
   events.sort((a, b) => {
     const date = a.reportDate.localeCompare(b.reportDate);
     if (date !== 0) return date;
@@ -77,7 +83,6 @@ function sameReportingPeriod(
   left: CalendarSourceEvent,
   right: CalendarSourceEvent,
 ): boolean {
-  if (left.canonicalSymbol !== right.canonicalSymbol) return false;
   const gap = Math.abs(calendarDayDiff(left.reportDate, right.reportDate));
   const datesClose =
     Number.isFinite(gap) && gap <= EARNINGS_DATE_PROXIMITY_DAYS;
