@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Landmark, Plus } from "lucide-react";
+import { Landmark, Pencil, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/utils/cn";
 import { DEFAULT_BOOK_TITLE, moveBookInList } from "@/lib/positions/books";
@@ -89,11 +89,11 @@ export function PositionsBookTabs({
   }
 
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
       <div
         role="tablist"
         aria-label="Named books"
-        className="flex min-w-0 gap-1 overflow-x-auto overscroll-x-contain terminal-scroll pb-0.5"
+        className="flex min-w-0 gap-1 overflow-x-auto overscroll-x-contain terminal-scroll p-1 max-sm:flex-1"
         onKeyDown={tabListKeyDown}
       >
         {books.map((book) => {
@@ -330,20 +330,24 @@ export function PositionsBookTabs({
             variant="ghost"
             size="sm"
             disabled={busy}
+            className="size-8 max-sm:size-11"
+            aria-label={`Rename ${selected.title}`}
+            title="Rename book"
             onClick={() => {
               setDeleteTarget(null);
               setRenamingId(selected.id);
               setRenameTitle(selected.title);
             }}
           >
-            Rename
+            <Pencil aria-hidden="true" className="size-3.5" />
           </Button>
           <Button
             type="button"
             variant={confirmDelete ? "danger" : "ghost"}
             size="sm"
             disabled={busy || Boolean(deleteBlocked)}
-            title={deleteBlocked ?? undefined}
+            className={confirmDelete ? undefined : "size-8 max-sm:size-11"}
+            title={deleteBlocked ?? "Delete book"}
             aria-label={
               deleteBlocked
                 ? deleteBlocked
@@ -366,7 +370,7 @@ export function PositionsBookTabs({
               ? selected.positionCount === 1
                 ? "Confirm delete (1 lot)"
                 : `Confirm delete (${selected.positionCount} lots)`
-              : "Delete"}
+              : <Trash2 aria-hidden="true" className="size-3.5" />}
           </Button>
         </div>
       ) : null}

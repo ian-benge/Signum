@@ -10,6 +10,7 @@ import {
   ASSET_TYPE_LABELS,
   MoneyValue,
   PriceValue,
+  QuantityValue,
   ShareValue,
   SignedValue,
   chicagoDateInput,
@@ -179,7 +180,7 @@ export function PositionInspector({
   return (
     <section
       aria-label={`${row.ticker} lot blotter`}
-      className="bg-[var(--ib-surface-inset)] px-3 py-3"
+      className="@container bg-[var(--ib-surface-inset)] px-3 py-3"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
@@ -213,6 +214,12 @@ export function PositionInspector({
                 className="text-[var(--ib-maroon-300)] hover:underline"
               >
                 Scanner
+              </Link>
+              <Link
+                href={`/watchlists?ticker=${encodeURIComponent(positionUnderlying(row.ticker))}`}
+                className="text-[var(--ib-maroon-300)] hover:underline"
+              >
+                Watchlists
               </Link>
             </p>
           )}
@@ -258,7 +265,7 @@ export function PositionInspector({
         className={
           tape
             ? "mt-3"
-            : "mt-3 grid gap-3 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]"
+            : "mt-3 grid gap-3 @4xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]"
         }
       >
         {tape ? null : (
@@ -289,7 +296,7 @@ export function PositionInspector({
         </div>
         )}
         <div className="min-w-0">
-          <div className="grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-3">
+          <div className="grid grid-cols-2 gap-x-3 gap-y-2 @sm:grid-cols-3">
             {occ ? (
               <>
                 <Metric label="Underlying">{occ.underlying}</Metric>
@@ -313,8 +320,7 @@ export function PositionInspector({
             </Metric>
             )}
             <Metric label="Qty">
-              {formatQuantity(row.quantity)}
-              {row.multiplier !== 1 ? ` × ${formatQuantity(row.multiplier)}` : ""}
+              <QuantityValue quantity={row.quantity} multiplier={row.multiplier} />
             </Metric>
             {tape ? (
               <>
@@ -393,12 +399,16 @@ export function PositionInspector({
                 <Metric label="1D">
                   <SignedValue value={row.change1d.percent} kind="percent" />
                 </Metric>
-                <Metric label="1W">
-                  <SignedValue value={row.change1w.percent} kind="percent" />
-                </Metric>
-                <Metric label="1M">
-                  <SignedValue value={row.change1m.percent} kind="percent" />
-                </Metric>
+                {history.length >= 6 ? (
+                  <Metric label="1W">
+                    <SignedValue value={row.change1w.percent} kind="percent" />
+                  </Metric>
+                ) : null}
+                {history.length >= 22 ? (
+                  <Metric label="1M">
+                    <SignedValue value={row.change1m.percent} kind="percent" />
+                  </Metric>
+                ) : null}
               </>
             )}
               </>
@@ -455,7 +465,7 @@ export function PositionInspector({
           }}
         >
           <p className="text-[13px] font-medium">Close {row.ticker}</p>
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 @lg:grid-cols-3">
             <div>
               <label htmlFor="close-qty" className="mb-1 block text-xs text-[var(--ib-text-secondary)]">
                 Quantity to close

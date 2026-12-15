@@ -26,7 +26,7 @@ import {
 import { PositionsOwnerTabs } from "@/components/positions/PositionsOwnerTabs";
 import { PositionsBookTabs } from "@/components/positions/PositionsBookTabs";
 import { PositionsTable } from "@/components/positions/PositionsTable";
-import { PositionsPrivacyProvider } from "@/components/positions/privacy-context";
+import { PositionsPrivacyProvider, useHideValues } from "@/components/positions/privacy-context";
 import { PositionsValuePrivacyToggle } from "@/components/positions/PositionsPrivacy";
 import { PositionsTrustStrip } from "@/components/positions/PositionsTrustStrip";
 import { TradeEmailsToggle } from "@/components/positions/TradeEmailsToggle";
@@ -87,6 +87,11 @@ function matchesPositionFilters(
 
 function recordsFromSnapshot(snapshot: PositionsSnapshot): PositionRecord[] {
   return snapshot.positions.map(toPositionRecord);
+}
+
+function VisibleBookRisk({ tickers }: { tickers: string[] }) {
+  const hidden = useHideValues();
+  return hidden ? null : <BookRiskPanel openTickers={tickers} />;
 }
 
 export function PositionsWorkspace({
@@ -290,18 +295,22 @@ export function PositionsWorkspace({
   }, [displaySnapshot.positions]);
 
   function inspectLot(id: string) {
+    setQuery("");
+    setSide("all");
+    setClosedScope("auto");
     setSelectedId(id);
     window.requestAnimationFrame(() => {
-      document.getElementById(`position-row-${id}`)?.scrollIntoView({
-        block: "nearest",
-        behavior: "smooth",
-      });
+      const row = document.getElementById(`position-row-${id}`);
+      row?.scrollIntoView({ block: "center" });
+      row?.querySelector("button")?.focus({ preventScroll: true });
     });
   }
 
   async function loadNamedBook(ownerId: string, requestedBookId?: string) {
     viewedOwnerRef.current = ownerId;
     setSelectedId(null);
+    setQuery("");
+    setSide("all");
     setViewBusy(true);
     setPollError(null);
     setClosedScope("auto");
@@ -1071,9 +1080,9 @@ export function PositionsWorkspace({
         <PageHeader
           compact
           title="Positions"
-          className="mb-2"
+          className="mb-1 gap-2"
           actions={
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <PositionsValuePrivacyToggle />
                 {snapshot.ownerId !== UNASSIGNED_OWNER_ID ? (
                   <TradeEmailsToggle
@@ -1158,7 +1167,6 @@ export function PositionsWorkspace({
                       variant="ghost"
                       size="sm"
                       aria-expanded={moreOpen}
-                      aria-haspopup="menu"
                       onClick={() => setMoreOpen((value) => !value)}
                     >
                       <MoreHorizontal aria-hidden="true" className="size-3.5" />
@@ -1166,7 +1174,6 @@ export function PositionsWorkspace({
                     </Button>
                     {moreOpen ? (
                       <div
-                        role="menu"
                         className="absolute right-0 z-20 mt-1 w-64 rounded-[4px] border border-[var(--ib-border-strong)] bg-[var(--ib-surface-1)] p-2 shadow-lg"
                       >
                         <p className="px-1 pb-2 text-[11px] leading-4 text-[var(--ib-text-muted)]">
@@ -1208,7 +1215,7 @@ export function PositionsWorkspace({
 
         {snapshot.owners.length > 0 ? (
           <div
-            className="sticky top-12 z-20 -mx-3 space-y-1.5 border-b border-[var(--ib-border-subtle)] bg-[var(--ib-canvas)] px-3 py-1.5 lg:top-11"
+            className="min-w-0 bg-[var(--ib-canvas)] lg:sticky lg:top-11 lg:z-20 lg:flex lg:items-center lg:gap-3"
           >
             <PositionsOwnerTabs
               owners={snapshot.owners}
@@ -1319,20 +1326,15 @@ export function PositionsWorkspace({
               <div className="min-w-0 space-y-3">
                 <Panel
                   title={flatBook ? "Recent closes" : "Position blotter"}
-                  description={
-                    flatBook
-                      ? `Flat · ${activeBookRow?.brokerageName || activeBookRow?.title || "book"} · 0 open · last month`
-                      : "Open lots with live marks. Brokerage lots stay in their linked book. Click a row for the lot blotter."
-                  }
                   actions={
                     <div className="flex flex-wrap items-center justify-end gap-2">
                       {!flatBook &&
                       openRows.length > 0 ? (
                         <Link
                           href="/scanner?book=1"
-                          className="font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--ib-maroon-300)] hover:underline"
+                          className="text-xs text-[var(--ib-maroon-300)] hover:underline"
                         >
-                          Book in scanner
+                          Scan positions
                         </Link>
                       ) : null}
                       <Badge tone="neutral">
@@ -1344,14 +1346,14 @@ export function PositionsWorkspace({
                   }
                   bodyClassName="p-0"
                 >
-                  <div className="flex flex-wrap items-end gap-2 border-b border-[var(--ib-border-subtle)] px-3 py-2.5">
+                  <div className="flex flex-wrap items-center gap-2 px-3 py-2">
                     <div className="min-w-[160px] flex-1">
                       <label htmlFor="pos-filter" className="sr-only">
                         Filter positions
                       </label>
                       <input
                         id="pos-filter"
-                        className="field-control"
+                        className="field-control scroll-mt-40 sm:h-8 sm:min-h-8 sm:py-1 sm:text-xs"
                         aria-keyshortcuts="/"
                         placeholder="Filter ticker, strategy, notes  (/)"
                         value={query}
@@ -1384,7 +1386,7 @@ export function PositionsWorkspace({
                       </label>
                       <select
                         id="pos-side"
-                        className="field-control w-auto"
+                        className="field-control w-auto sm:h-8 sm:min-h-8 sm:py-1 sm:text-xs"
                         value={side}
                         onChange={(event) =>
                           setSide(event.target.value as SideFilter)
@@ -1465,7 +1467,7 @@ export function PositionsWorkspace({
                 </Panel>
 
                 {openLotCount > 0 ? (
-                  <BookRiskPanel openTickers={openRiskTickers} />
+                  <VisibleBookRisk tickers={openRiskTickers} />
                 ) : null}
                 <PositionsAttribution
                     key={snapshot.bookId}
@@ -1478,7 +1480,7 @@ export function PositionsWorkspace({
                   <>
                     <Panel
                       title="Past positions"
-                      description="Closed lots from the last month. Fills for still-open names stay available even when the original fill is older."
+                      description="Closed lots from the last month."
                       actions={
                         <Badge tone="neutral">
                           {secondaryClosed.length} closed
@@ -1508,34 +1510,8 @@ export function PositionsWorkspace({
                       />
                     </Panel>
 
-                    {sameDayRoundTrips && !showFillTape ? (
-                      <button
-                        type="button"
-                        className="text-left text-[12px] text-[var(--ib-text-muted)] underline-offset-2 hover:underline"
-                        onClick={() => setShowFillTape(true)}
-                      >
-                        Show fill tape
-                      </button>
-                    ) : (
-                      <Panel
-                        title="Entries & exits"
-                        description="Every open and close on this book, newest first. Still-open names keep their fills even when older than one month."
-                        actions={
-                          <Badge tone="neutral">{activity.length} events</Badge>
-                        }
-                        bodyClassName="p-0"
-                      >
-                        <PositionActivity
-                          events={activity}
-                          selectedId={selectedId}
-                          onSelect={setSelectedId}
-                        />
-                      </Panel>
-                    )}
                   </>
                 )}
-                {flatBook ? (
-                  <>
                     {sameDayRoundTrips && !showFillTape ? (
                       <button
                         type="button"
@@ -1547,21 +1523,20 @@ export function PositionsWorkspace({
                     ) : (
                       <Panel
                         title="Entries & exits"
-                        description="Fill tape for this book."
+                        description="Newest fills first, including older fills for open names."
                         actions={
                           <Badge tone="neutral">{activity.length} events</Badge>
                         }
                         bodyClassName="p-0"
                       >
                         <PositionActivity
+                          key={bookKey}
                           events={activity}
                           selectedId={selectedId}
-                          onSelect={setSelectedId}
+                          onSelect={(id) => id ? inspectLot(id) : setSelectedId(null)}
                         />
                       </Panel>
                     )}
-                  </>
-                ) : null}
               </div>
             </div>
 

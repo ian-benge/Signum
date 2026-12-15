@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Panel } from "@/components/ui/Panel";
@@ -45,14 +45,14 @@ function Metric({
   return (
     <div
       className={cn(
-        "min-w-0 border-b border-[var(--ib-border-subtle)] px-3 py-2 sm:border-b-0 sm:border-r sm:py-2.5 last:border-r-0",
+        "min-w-0 px-3 py-2 [overflow-wrap:anywhere]",
         className,
       )}
     >
-      <p className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--ib-text-muted)]">
+      <p className="text-[11px] font-medium text-[var(--ib-text-secondary)]">
         {label}
       </p>
-      <div className="mt-1 font-mono text-[16px] leading-5 tabular-nums text-[var(--ib-text-primary)] sm:text-[18px] sm:leading-6">
+      <div className="mt-0.5 font-mono text-[16px] font-medium leading-5 tabular-nums text-[var(--ib-text-primary)] sm:text-[18px] sm:leading-6">
         {children}
       </div>
       {hint ? (
@@ -263,41 +263,24 @@ function PositionsMetricsStripInner({
   const lifetimeWindow = pnlWindow === "max";
   const showSeparateToday = pnlWindow !== "1d";
   const flat = summary.openCount === 0;
-  const showPortfolio = !flat;
-  const showPersonalBalances = ownBook;
-  const metricCount =
-    (showSeparateToday ? 1 : 0) +
-    1 +
-    (lifetimeWindow ? 1 : 0) +
-    (showPersonalBalances ? 1 : 0) +
-    (showPortfolio ? 1 : 0) +
-    (showPersonalBalances ? 1 : 0);
+  // Today's amount includes closes, but summary.dayPercent is open lots only.
+  const showDayPercent = flat || !summary.realizedTodayPnl;
   const hasAccountValue = snapshot.accountValue != null;
   const activeBook = snapshot.books.find((book) => book.id === snapshot.bookId);
   const brokerageBook = activeBook?.source === "snaptrade";
-  const accountHint = !ownBook
-    ? brokerageBook || snapshot.accountValueKind === "broker"
-      ? "Account (broker)"
-      : summary.accountValue != null
-        ? "Account (manual)"
-        : undefined
+  const accountHint = !hasAccountValue
+    ? "Long market value only"
     : snapshot.accountValueKind === "broker_cash"
-      ? "Cash balance (broker)"
+      ? "Cash balance · broker"
       : snapshot.accountValueKind === "broker" || brokerageBook
-        ? summary.openCount === 0
-          ? "Account (broker) · cash ≈ NAV"
-          : "Account (broker)"
-        : summary.accountValue != null
-          ? "Account (manual)"
-          : "Set account value to include cash";
+        ? "Account value · broker"
+        : "Account value · manual";
   const canEditAccount =
     Boolean(snapshot.canEdit && onAccountValueChange) && !brokerageBook;
   const [draft, setDraft] = useState(
     snapshot.accountValue != null ? String(snapshot.accountValue) : "",
   );
-  const [editingAccount, setEditingAccount] = useState(
-    !hasAccountValue && !brokerageBook,
-  );
+  const [editingAccount, setEditingAccount] = useState(false);
 
   function commitAccountValue() {
     if (!onAccountValueChange || !canEditAccount) return;
@@ -321,53 +304,33 @@ function PositionsMetricsStripInner({
   return (
     <Panel
       title="Book snapshot"
-      description={
-        flat
-          ? ownBook
-            ? "Today, windowed P&L, fees, and cash. No open lots on this book."
-            : "Today and windowed P&L. No open lots on this book."
-          : ownBook
-            ? "Today, windowed P&L, cash, and open exposure."
-            : "Today, windowed P&L, and open exposure."
-      }
       actions={
         <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
-          <Badge tone={flat ? "neutral" : "info"}>
+          <Badge className="max-sm:hidden" tone={flat ? "neutral" : "info"}>
             {flat ? "Flat" : `${summary.openCount} open`}
           </Badge>
-          <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--ib-text-muted)]">
+          <span className="hidden text-xs text-[var(--ib-text-muted)] md:inline">
             {summary.closedCount} closed
           </span>
+          <BookPnlWindowToggle
+            windows={pnlWindowsForBook(ownBook)}
+            value={pnlWindow}
+          />
         </div>
       }
       bodyClassName="p-0"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ib-border-subtle)] px-3 py-1.5">
-        <p className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--ib-text-muted)]">
-          P&L window
-        </p>
-        <BookPnlWindowToggle
-          windows={pnlWindowsForBook(ownBook)}
-          value={pnlWindow}
-        />
-      </div>
       <div
         className={cn(
-          "grid grid-cols-2 sm:grid-cols-3",
-          metricCount >= 6
-            ? "xl:grid-cols-6"
-            : metricCount === 5
-              ? "xl:grid-cols-5"
-              : metricCount === 4
-                ? "xl:grid-cols-4"
-                : "xl:grid-cols-3",
+          "grid grid-cols-2 sm:grid-flow-col sm:auto-cols-fr sm:grid-cols-none",
+          !showSeparateToday && flat && !ownBook && "grid-cols-1",
         )}
       >
         {showSeparateToday ? (
-          <Metric label="Today" hint={today.hint}>
+          <Metric label="Today" hint={flat ? today.hint : "Realized + open day P&L"}>
             <div className="flex flex-wrap items-baseline gap-x-2">
               <SignedValue value={today.afterFees ?? today.beforeFees} compact />
-              {today.percent == null ? null : (
+              {!showDayPercent || today.percent == null ? null : (
                 <SignedValue
                   value={today.percent}
                   kind="percent"
@@ -383,7 +346,7 @@ function PositionsMetricsStripInner({
               ? "Total P&L (with fees)"
               : `P&L (${BOOK_PNL_WINDOW_LABELS[pnlWindow]})`
           }
-          hint={windowed.hint}
+          hint={lifetimeWindow || pnlWindow === "1d" ? windowed.hint : "Based on recorded fills"}
         >
           <div className="flex flex-wrap items-baseline gap-x-2">
             <SignedValue
@@ -394,7 +357,7 @@ function PositionsMetricsStripInner({
               }
               compact
             />
-            {windowed.percent == null ? null : (
+            {windowed.percent == null || (pnlWindow === "1d" && !showDayPercent) ? null : (
               <SignedValue
                 value={windowed.percent}
                 kind="percent"
@@ -403,43 +366,17 @@ function PositionsMetricsStripInner({
             )}
           </div>
         </Metric>
-        {lifetimeWindow ? (
-          <Metric
-            label="P&L (before fees)"
-            hint="Gross result before commissions and account fees"
-          >
-            <SignedValue value={windowed.beforeFees} compact />
-          </Metric>
-        ) : null}
-        {showPersonalBalances ? (
-          <Metric
-            label="Total fees"
-            hint={
-              lifetimeWindow
-                ? summary.fees &&
-                  summary.portfolioValue != null &&
-                  summary.fees > Math.abs(summary.portfolioValue)
-                  ? "Lifetime commissions — not a charge against current NAV"
-                  : summary.fees && summary.fees > 0
-                    ? "Commissions and account fees from brokerage history"
-                    : "No brokerage fees on this book"
-                : `Lifetime fees — not ${BOOK_PNL_WINDOW_LABELS[pnlWindow]} P&L`
-            }
-          >
-            <MoneyValue value={summary.fees} compact />
-          </Metric>
-        ) : null}
-        {showPortfolio ? (
+        {!flat ? (
           <Metric label="Portfolio" hint={accountHint}>
-            <MoneyValue value={summary.portfolioValue} compact />
+            <MoneyValue value={summary.portfolioValue} />
           </Metric>
         ) : null}
-        {showPersonalBalances ? (
+        {ownBook ? (
           <Metric
-            label="Cash"
+            label={flat ? "Cash" : "Est. cash"}
             hint={
               summary.cash == null
-                ? "Derived from account value"
+                ? "Set account value"
                 : summary.cash < 0
                   ? "Account below invested longs"
                   : flat
@@ -452,96 +389,65 @@ function PositionsMetricsStripInner({
         ) : null}
       </div>
 
-      {flat ? null : (
-        <div className="grid grid-cols-2 border-t border-[var(--ib-border-subtle)] sm:grid-cols-3 xl:grid-cols-4">
-          <Metric label="Invested" hint="Long market value">
-            <MoneyValue value={summary.investedValue} compact />
-          </Metric>
-          <Metric label="Gross" hint={`${summary.openCount} open`}>
-            <MoneyValue value={summary.grossExposure} compact />
-          </Metric>
-          <Metric
-            label="Net"
-            hint={
-              hideValues || summary.netExposurePercent == null
-                ? undefined
-                : `${formatSignedPercent(summary.netExposurePercent)} of gross`
-            }
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-[var(--ib-border-subtle)] px-3 py-1 text-xs text-[var(--ib-text-secondary)]">
+        {!flat ? (
+          <>
+            <span>Gross <MoneyValue value={summary.grossExposure} compact /></span>
+            <span>
+              Net <MoneyValue value={summary.netExposure} compact />
+              {!hideValues && summary.netExposurePercent != null ? (
+                <span className="ml-1 hidden text-[var(--ib-text-muted)] sm:inline">
+                  ({formatSignedPercent(summary.netExposurePercent)} of gross)
+                </span>
+              ) : null}
+            </span>
+          </>
+        ) : null}
+        {canEditAccount && !editingAccount && !hideValues ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="ml-auto px-1"
+            onClick={() => setEditingAccount(true)}
           >
-            <MoneyValue value={summary.netExposure} compact />
-          </Metric>
-          <Metric
-            label="Day P&L"
-            hint="Open lots vs prior close"
-            className="sm:last:border-r-0"
-          >
-            <SignedValue value={summary.dayPnl} compact />
-          </Metric>
-        </div>
-      )}
-
-      {brokerageBook ? (
-        flat ? null : (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ib-border-subtle)] px-3 py-2">
-          <p className="text-[12px] text-[var(--ib-text-secondary)]">
-            <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--ib-text-muted)]">
-              Account value
-            </span>
-            <span className="ml-2 font-mono tabular-nums text-[var(--ib-text-primary)]">
-              {hasAccountValue ? (
-                <MoneyValue value={snapshot.accountValue} />
-              ) : (
-                "—"
-              )}
-            </span>
-            <span className="ml-2 text-[11px] text-[var(--ib-text-muted)]">
-              {hasAccountValue
-                ? accountHint
-                : "No holdings and $0 in this brokerage account yet"}
-            </span>
-          </p>
-        </div>
-        )
-      ) : hasAccountValue && !editingAccount ? (
-        flat && !canEditAccount ? null : (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ib-border-subtle)] px-3 py-2">
-          <p className="text-[12px] text-[var(--ib-text-secondary)]">
-            {flat ? (
-              <span className="text-[11px] text-[var(--ib-text-muted)]">
-                {ownBook
-                  ? "Cash uses this book's NAV."
-                  : "Account value is set by the book owner."}
-              </span>
-            ) : (
-              <>
-            <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--ib-text-muted)]">
-              Account value
-            </span>
-            <span className="ml-2 font-mono tabular-nums text-[var(--ib-text-primary)]">
-              <MoneyValue value={snapshot.accountValue} />
-            </span>
-            {ownBook ? (
-            <span className="ml-2 text-[11px] text-[var(--ib-text-muted)]">
-              Cash = account − long market value
-            </span>
-            ) : null}
-              </>
-            )}
-          </p>
-          {canEditAccount ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setEditingAccount(true)}
-            >
-              {flat ? "Edit NAV" : "Edit"}
-            </Button>
-          ) : null}
-        </div>
-        )
-      ) : (
-        <div className="flex flex-wrap items-end gap-3 border-t border-[var(--ib-border-subtle)] px-3 py-2.5">
+            {hasAccountValue ? "Edit NAV" : "Set account value"}
+          </Button>
+        ) : null}
+        {!flat || ownBook ? (
+          <details className="min-w-0 open:w-full">
+            <summary className="cursor-pointer py-2 hover:text-[var(--ib-text-primary)]">Breakdown</summary>
+            <div className="-mx-3 grid grid-cols-2 sm:grid-flow-col sm:auto-cols-fr sm:grid-cols-none">
+              {lifetimeWindow ? (
+                <Metric label="P&L (before fees)" hint="Before commissions and account fees">
+                  <SignedValue value={windowed.beforeFees} compact />
+                </Metric>
+              ) : null}
+              {ownBook ? (
+                <Metric label="Total fees" hint="All recorded fees, regardless of window">
+                  <MoneyValue value={summary.fees} compact />
+                </Metric>
+              ) : null}
+              {!flat ? (
+                <>
+                  <Metric label="Invested" hint="Long market value">
+                    <MoneyValue value={summary.investedValue} compact />
+                  </Metric>
+                  <Metric label="Open day P&L" hint="Open lots vs prior close">
+                    <SignedValue value={summary.dayPnl} compact />
+                  </Metric>
+                </>
+              ) : null}
+            </div>
+          </details>
+        ) : null}
+      </div>
+      {editingAccount && canEditAccount && !hideValues ? (
+        <form className="flex flex-wrap items-end gap-3 border-t border-[var(--ib-border-subtle)] px-3 py-2.5"
+          onSubmit={(event) => {
+            event.preventDefault();
+            commitAccountValue();
+          }}
+        >
           <div className="min-w-[180px] flex-1">
             <label
               htmlFor="account-value"
@@ -559,59 +465,41 @@ function PositionsMetricsStripInner({
               placeholder="e.g. 250000"
               value={draft}
               disabled={!canEditAccount || savingAccountValue}
-              autoFocus={editingAccount && hasAccountValue}
+              autoFocus
               onChange={(event) => setDraft(event.target.value)}
-              onBlur={commitAccountValue}
               onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  commitAccountValue();
-                  event.currentTarget.blur();
-                }
-                if (event.key === "Escape" && hasAccountValue) {
-                  setDraft(String(snapshot.accountValue));
+                if (event.key === "Escape") {
+                  setDraft(String(snapshot.accountValue ?? ""));
                   setEditingAccount(false);
                 }
               }}
             />
           </div>
-          {canEditAccount ? (
             <Button
-              type="button"
+              type="submit"
               variant="secondary"
               size="sm"
               disabled={savingAccountValue}
-              onClick={commitAccountValue}
             >
               {savingAccountValue ? "Saving…" : "Save"}
             </Button>
-          ) : null}
-          {hasAccountValue ? (
             <Button
               type="button"
               variant="ghost"
               size="sm"
               disabled={savingAccountValue}
-              onMouseDown={(event) => event.preventDefault()}
               onClick={() => {
-                setDraft(String(snapshot.accountValue));
+                setDraft(String(snapshot.accountValue ?? ""));
                 setEditingAccount(false);
               }}
             >
               Cancel
             </Button>
-          ) : null}
           <p className="pb-2 text-[11px] text-[var(--ib-text-muted)]">
-            {snapshot.canEdit
-              ? savingAccountValue
-                ? "Saving…"
-                : ownBook
-                  ? "Cash = account − long market value. Position weights use account value when set."
-                  : "Position weights use account value when set."
-              : "View only — account value is set by the book owner."}
+            Estimated cash = account value − long market value. Weights use account value when set.
           </p>
-        </div>
-      )}
+        </form>
+      ) : null}
     </Panel>
   );
 }
@@ -682,12 +570,19 @@ export function PositionsAttribution({
     storedWindow,
     isOwnPositionsBook(snapshot),
   );
-  const windowedContributors = contributorsForWindow(
-    snapshot.positions,
-    pnlWindow,
-    snapshot.asOf,
-  );
   const [open, setOpen] = useState(defaultOpen);
+  const windowedContributors = useMemo(() => {
+    if (!open) return null;
+    // Longer open-lot windows require history the compact snapshot doesn't carry.
+    if (!flat && pnlWindow !== "max" && pnlWindow !== "1d") {
+      if (pnlWindow === "3m" || pnlWindow === "ytd") return null;
+      const required = pnlWindow === "1w" ? 6 : 22;
+      if (snapshot.positions.some((row) =>
+        row.status === "open" && (snapshot.history[row.ticker.toUpperCase()]?.length ?? 0) < required,
+      )) return null;
+    }
+    return contributorsForWindow(snapshot.positions, pnlWindow, snapshot.asOf);
+  }, [flat, open, pnlWindow, snapshot]);
   const showMix = summary.byAssetType.length > 1;
 
   return (
@@ -852,6 +747,7 @@ export function PositionsAttribution({
           <p className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--ib-text-muted)]">
             Contributors
           </p>
+          {windowedContributors ? (
           <div className="mt-3 space-y-4">
             <ContributorList
               label={`Winners (${BOOK_PNL_WINDOW_LABELS[pnlWindow]})`}
@@ -864,6 +760,11 @@ export function PositionsAttribution({
               onInspect={onInspect}
             />
           </div>
+          ) : (
+            <p className="mt-2 text-xs text-[var(--ib-text-secondary)]">
+              Insufficient price history for {BOOK_PNL_WINDOW_LABELS[pnlWindow]} attribution.
+            </p>
+          )}
           {summary.byStrategy.length ? (
             <ul className="mt-3 space-y-1 border-t border-[var(--ib-border-subtle)] pt-2">
               {summary.byStrategy.slice(0, 4).map((slice) => (

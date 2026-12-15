@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils/cn";
 import {
   formatCurrency,
   formatPrice,
+  formatQuantity,
   formatSignedCurrency,
   formatSignedPercent,
   marketTone,
@@ -111,6 +112,25 @@ export function TickerLabel({ ticker }: { ticker: string }) {
     >
       {displayPositionTicker(ticker)}
     </span>
+  );
+}
+
+export function QuantityValue({
+  quantity,
+  multiplier = 1,
+}: {
+  quantity: number;
+  multiplier?: number;
+}) {
+  const hide = useHideValues();
+  if (hide) return <HiddenValue />;
+  return (
+    <>
+      {formatQuantity(quantity)}
+      {multiplier !== 1 ? (
+        <span className="text-[var(--ib-text-muted)]">×{formatQuantity(multiplier)}</span>
+      ) : null}
+    </>
   );
 }
 

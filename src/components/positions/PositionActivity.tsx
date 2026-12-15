@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import {
+  PriceValue,
+  QuantityValue,
   SignedValue,
   SideLabel,
   formatEntryDate,
@@ -13,7 +15,6 @@ import {
 } from "@/components/positions/pagination";
 import { TablePager } from "@/components/positions/TablePager";
 import { cn } from "@/lib/utils/cn";
-import { formatPrice, formatQuantity } from "@/lib/utils/format";
 import type { PositionActivityEvent } from "@/lib/positions/types";
 
 function ActivityKind({ kind }: { kind: PositionActivityEvent["kind"] }) {
@@ -68,10 +69,6 @@ export function PositionActivity({
   const [pageSize, setPageSize] = useState<TablePageSize>(DEFAULT_TABLE_PAGE_SIZE);
   const [page, setPage] = useState(1);
   const paged = paginate(events, page, pageSize);
-
-  useEffect(() => {
-    setPage(1);
-  }, [pageSize, events.length]);
 
   return (
     <div>
@@ -176,15 +173,10 @@ export function PositionActivity({
                       <SideLabel side={event.side} />
                     </td>
                     <td className="hidden px-2.5 font-mono md:table-cell">
-                      {formatQuantity(event.quantity)}
-                      {event.multiplier !== 1 ? (
-                        <span className="text-[var(--ib-text-muted)]">
-                          ×{formatQuantity(event.multiplier)}
-                        </span>
-                      ) : null}
+                      <QuantityValue quantity={event.quantity} multiplier={event.multiplier} />
                     </td>
                     <td className="px-2.5 text-right font-mono">
-                      {formatPrice(event.price, event.ticker)}
+                      <PriceValue value={event.price} ticker={event.ticker} />
                     </td>
                     <td className="px-2.5 text-right">
                       {event.kind === "exit" ? (

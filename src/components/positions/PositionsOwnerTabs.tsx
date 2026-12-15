@@ -22,7 +22,7 @@ export function PositionsOwnerTabs({
     <div
       role="tablist"
       aria-label="Position owners"
-      className="flex min-w-0 gap-1 overflow-x-auto overscroll-x-contain terminal-scroll pb-0.5"
+      className="flex min-w-0 gap-1 overflow-x-auto overscroll-x-contain terminal-scroll p-1 lg:max-w-[42%]"
       onKeyDown={tabListKeyDown}
     >
       {owners.map((owner) => {
@@ -42,10 +42,10 @@ export function PositionsOwnerTabs({
               if (!busy && !selected) onSelect(owner.id);
             }}
             className={cn(
-              "inline-flex min-h-9 shrink-0 items-center gap-2 rounded-[4px] border px-2.5 text-left text-[12px] transition-colors max-sm:min-h-11",
+              "inline-flex min-h-8 shrink-0 items-center gap-2 rounded-[4px] px-2.5 text-left text-[12px] transition-colors max-sm:min-h-11",
               selected
-                ? "border-[var(--ib-maroon-500)] bg-[var(--ib-surface-selected)] text-[var(--ib-text-primary)]"
-                : "border-[var(--ib-border-strong)] bg-[var(--ib-surface-2)] text-[var(--ib-text-secondary)] hover:border-[var(--ib-text-muted)]",
+                ? "bg-[var(--ib-surface-selected)] text-[var(--ib-text-primary)]"
+                : "text-[var(--ib-text-secondary)] hover:bg-[var(--ib-surface-hover)]",
             )}
           >
             <span className="font-medium">{owner.displayName}</span>
