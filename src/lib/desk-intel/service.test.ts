@@ -57,7 +57,7 @@ function digestEnvelope(pack: EvidencePack, subject: string) {
     providerName: null,
     promptVersion: "news_digest@v3",
     evidenceHash: evidenceHash(pack.identity),
-    generatedAt: "2026-08-15T18:00:00.000Z",
+    generatedAt: new Date().toISOString(),
     cached: false,
     warnings: [],
     sources: pack.sources,
