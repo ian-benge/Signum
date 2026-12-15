@@ -31,18 +31,12 @@ export default async function InvitePage({
     <AccessFrame
       eyebrow="Team access"
       title="Team invitation"
-      description="Complete your invite to join the private Signum workspace."
+      description={state === "ready" ? "Create your credentials to join the research desk." : "Check your invitation status below."}
       titleId="invitation-title"
     >
       <div>
         {state === "ready" ? (
           <div className="space-y-4">
-            <div className="flex items-center justify-between gap-3">
-              <p className="text-sm text-[var(--fg)]">
-                Create your workspace credentials.
-              </p>
-              <Badge tone="info">Pending</Badge>
-            </div>
             <form
               action={`/api/auth/invite/${encodeURIComponent(token)}`}
               method="post"
@@ -138,7 +132,7 @@ export default async function InvitePage({
             Already have access?{" "}
             <Link
               href="/login"
-              className="text-[var(--accent)] hover:underline"
+              className="text-[var(--signum-300)] hover:underline"
             >
               Sign in
             </Link>

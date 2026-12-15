@@ -38,21 +38,21 @@ export function Panel({
       )}
     >
       {(title || actions) && (
-        <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[var(--ib-border-subtle)] px-3 py-2">
-          <div className="min-w-[10rem] flex-1">
+        <div className="flex min-h-10 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-[var(--ib-border-subtle)] px-3.5 py-2.5">
+          <div className="min-w-0 flex-[1_1_auto]">
             {title ? (
-              <h2 className="text-[13px] font-semibold tracking-[-0.01em] text-[var(--ib-text-primary)]">
+              <h2 className="text-sm font-semibold tracking-[-0.015em] text-[var(--ib-text-primary)]">
                 {title}
               </h2>
             ) : null}
             {description ? (
-              <p className="mt-0.5 text-[11px] leading-4 text-[var(--ib-text-muted)]">
+              <p className="mt-0.5 text-xs leading-4 text-[var(--ib-text-muted)]">
                 {description}
               </p>
             ) : null}
           </div>
           {actions ? (
-            <div className="flex min-w-0 flex-[1_1_12rem] justify-end">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
               {actions}
             </div>
           ) : null}

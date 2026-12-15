@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { LockKeyhole } from "lucide-react";
 import type { ReactNode } from "react";
 import { BrandMark } from "@/components/brand/BrandMark";
 import { BRAND } from "@/lib/brand";
@@ -16,7 +17,7 @@ export function ProductIdentity({
     <BrandMark
       size="lg"
       subtitle={context}
-      className="[&>span:last-child>span:first-child]:text-base"
+      className="[&>span:last-child>span:first-child]:text-xl"
     />
   );
 }
@@ -26,7 +27,7 @@ export function AccessFrame({
   title,
   description,
   children,
-  footer = "Invite-only access · Authorized team members",
+  footer = "Private workspace · Invitation required",
   titleId,
 }: {
   eyebrow: string;
@@ -37,22 +38,23 @@ export function AccessFrame({
   titleId: string;
 }) {
   return (
-    <main className="flex min-h-[100svh] w-full items-center justify-center px-4 py-10 sm:px-6">
-      <div className="w-full max-w-[460px]">
-        <ProductIdentity />
-
+    <main id="main-content" tabIndex={-1} className="flex min-h-[100svh] w-full items-center justify-center px-4 py-10 sm:px-6">
+      <div className="w-full max-w-[424px]">
+        <div className="mb-6 flex items-center justify-between gap-4">
+          <BrandMark size="lg" />
+          <span className="flex items-center gap-2 text-xs text-[var(--muted)]">
+            <LockKeyhole aria-hidden className="size-3.5" />
+            {eyebrow}
+          </span>
+        </div>
         <section
           aria-labelledby={titleId}
-          className="mt-7 overflow-hidden rounded-[4px] border border-[var(--border)] bg-[var(--surface)]"
+          className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-5 shadow-[var(--shadow-float)] sm:p-7"
         >
-          <div aria-hidden="true" className="h-px bg-[var(--accent)]" />
-          <header className="border-b border-[var(--border-subtle)] px-4 py-4 sm:px-5">
-            <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-[var(--accent)]">
-              {eyebrow}
-            </p>
+          <header className="mb-5">
             <h1
               id={titleId}
-              className="mt-1 text-xl font-semibold tracking-[-0.02em] text-[var(--fg)]"
+              className="text-[23px] font-semibold tracking-[-0.03em] text-[var(--fg)]"
             >
               {title}
             </h1>
@@ -60,10 +62,10 @@ export function AccessFrame({
               {description}
             </p>
           </header>
-          <div className="px-4 py-4 sm:px-5 sm:py-5">{children}</div>
+          {children}
         </section>
 
-        <p className="mt-4 text-center text-[11px] uppercase tracking-[0.08em] text-[var(--muted)]">
+        <p className="mt-5 text-center text-xs text-[var(--muted)]">
           {footer}
         </p>
       </div>
@@ -116,19 +118,19 @@ export function StateScreen({
   const titleId = `state-${code.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
 
   return (
-    <main className="flex min-h-[100svh] w-full items-center justify-center px-4 py-10 sm:px-6">
-      <div className="w-full max-w-2xl">
-        <ProductIdentity context="Private research system" />
+    <main id="main-content" tabIndex={-1} className="flex min-h-[100svh] w-full items-center justify-center px-4 py-10 sm:px-6">
+      <div className="w-full max-w-xl">
+        <BrandMark size="lg" />
 
         <section
           aria-labelledby={titleId}
-          className="mt-7 rounded-[4px] border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-6"
+          className="mt-6 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-7"
         >
           <div className="flex items-center justify-between gap-4 border-b border-[var(--border-subtle)] pb-3">
             <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-[var(--muted)]">
               {eyebrow}
             </p>
-            <span className="font-mono text-xs text-[var(--accent)]">
+            <span className="font-mono text-xs text-[var(--signum-300)]">
               {code}
             </span>
           </div>
@@ -160,6 +162,8 @@ export function LoadingScreen({
 }) {
   return (
     <main
+      id="main-content"
+      tabIndex={-1}
       className="flex min-h-[100svh] w-full items-center justify-center px-4 py-10 sm:px-6"
       aria-busy="true"
     >

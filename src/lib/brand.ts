@@ -16,12 +16,12 @@ export const BRAND = {
 
 /** Hex values for PDF, favicon, and OG rendering (no CSS variables). */
 export const BRAND_COLORS = {
-  canvas: "#0b0a0c",
-  markFill: "#6b1c32",
-  markAccent: "#e0b0ba",
-  markTick: "#f4f2f3",
-  ink: "#f4f2f3",
-  muted: "#8a8286",
+  canvas: "#0c0e11",
+  markFill: "#405ac9",
+  markAccent: "#b9c8ff",
+  markTick: "#ffffff",
+  ink: "#f1f3f7",
+  muted: "#99a3b2",
 } as const;
 
 export function brandEmailFooterHtml(): string {
