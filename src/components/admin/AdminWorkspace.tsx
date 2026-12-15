@@ -20,14 +20,13 @@ function InstrumentQueuePanel() {
   const [message, setMessage] = useState<string | null>(null);
 
   const load = useCallback(async (signal?: AbortSignal) => {
-    setBusy(true);
-    setError(null);
     try {
       const response = await fetch("/api/admin/instruments", {
         cache: "no-store",
         signal,
       });
-      const data = await response.json().catch(() => ({}));
+      const data: { items?: InstrumentResolutionRow[]; error?: string } =
+        await response.json().catch(() => ({}));
       if (!response.ok || !Array.isArray(data.items)) {
         throw new Error(data.error ?? "Queue could not be loaded.");
       }
@@ -60,7 +59,9 @@ function InstrumentQueuePanel() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify(request),
       });
-      const data = await response.json().catch(() => ({}));
+      const data: { error?: string; scanned?: number } = await response
+        .json()
+        .catch(() => ({}));
       if (!response.ok)
         throw new Error(data.error ?? "The queue could not be updated.");
       setMessage(
@@ -108,7 +109,14 @@ function InstrumentQueuePanel() {
         >
           {error}
           {!items ? (
-            <Button size="sm" onClick={() => void load()}>
+            <Button
+              size="sm"
+              onClick={() => {
+                setBusy(true);
+                setError(null);
+                void load();
+              }}
+            >
               Retry
             </Button>
           ) : null}
