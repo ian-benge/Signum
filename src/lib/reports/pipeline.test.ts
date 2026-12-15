@@ -50,6 +50,8 @@ describe("ReportPipeline", () => {
 
   it("runs the full happy path with fixtures and mocks", async () => {
     const store = new MemoryReportJobStore();
+    const orchestration = new AiOrchestration({ useMock: true, env: testEnv });
+    const generate = vi.spyOn(orchestration, "generateStructured");
     const sendReport = vi.fn(
       async (request: ReportEmailRequest): Promise<DeliveryResult> => ({
         ok: true,
@@ -81,11 +83,7 @@ describe("ReportPipeline", () => {
         email,
         ai: new MockAiProvider(),
       },
-      orchestration: new AiOrchestration({
-        useMock: true,
-        env: testEnv,
-        providers: { mock: new MockAiProvider() },
-      }),
+      orchestration,
       skipPdf: true,
       skipEmail: false,
     });
@@ -102,6 +100,13 @@ describe("ReportPipeline", () => {
     expect(result.run.status).toBe("completed");
     expect(result.document).toBeDefined();
     expect(result.document?.firmName).toBe("Custom Firm (TEST)");
+    expect(generate.mock.calls.map(([request]) => request.task)).toEqual([
+      "causal_synthesis",
+      "section_drafting",
+      "editorial_pass",
+    ]);
+    expect(result.document?.labels).toContain("equities");
+    expect(result.document?.priorEditionChanges.length).toBeGreaterThan(0);
     expect(result.quality?.ok).toBe(true);
     expect(result.quality?.severity).not.toBe("blocking");
 

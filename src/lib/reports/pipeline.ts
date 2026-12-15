@@ -12,8 +12,6 @@ import {
   CausalSynthesisSchema,
   EditorialPassSchema,
   ExecutiveSummarySchema,
-  HeadlineClassificationSchema,
-  PriorEditionAuditSchema,
 } from "@/lib/ai/schemas";
 import { EDITORIAL_MANDATE, PROMPT_VERSIONS } from "@/lib/ai/prompt-versions";
 import { BRAND } from "@/lib/brand";
@@ -513,20 +511,6 @@ export class ReportPipeline {
       movers: ReturnType<typeof demoMarketSnapshot>["movers"];
     };
 
-    const headlineFixture = {
-      labels: ["ai", "equities"],
-      confidence: 0.8,
-      tickers: detected.news[0]?.tickers ?? ["SPY"],
-    };
-
-    const classification = await this.orchestration.generateStructured({
-      task: "headline_classification",
-      userPrompt: `Classify themes for ${ctx.input.edition} ${ctx.input.tradingDate}`,
-      schema: HeadlineClassificationSchema,
-      promptVersion: PROMPT_VERSIONS.headline_classification,
-      fixture: headlineFixture,
-    });
-
     const newsEvidence = detected.news.slice(0, 12).map((item) => ({
       id: item.id,
       title: item.title,
@@ -576,23 +560,6 @@ export class ReportPipeline {
       }
     }
 
-    await this.orchestration.generateStructured({
-      task: "prior_edition_audit",
-      systemPrompt: EDITORIAL_MANDATE,
-      userPrompt: JSON.stringify({
-        edition: ctx.input.edition,
-        priorThesisIds: priorDocuments.flatMap((d) => d.theses.map((t) => t.id)),
-      }),
-      schema: PriorEditionAuditSchema,
-      promptVersion: PROMPT_VERSIONS.prior_edition_audit,
-      fixture: {
-        notes: ["Deterministic thesis statuses applied; prior ids preserved."],
-        preservedThesisIds: priorDocuments.flatMap((d) =>
-          d.theses.map((t) => t.id),
-        ),
-      },
-    });
-
     const ahNews =
       ctx.input.edition === "close_postmarket"
         ? detected.news.filter((n) => /after-hours|after hours|postmarket/i.test(n.title))
@@ -602,6 +569,7 @@ export class ReportPipeline {
         ? detected.market.movers.filter((m) => m.marketSession === "afterhours")
         : [];
 
+    // Labels and prior-thesis changes are computed from the frozen evidence.
     const document = buildReportDocument({
       edition: ctx.input.edition,
       tradingDate: ctx.input.tradingDate,
@@ -674,12 +642,6 @@ export class ReportPipeline {
       },
       evidence,
     );
-    if (classification.data.labels.length) {
-      merged.document.labels = [
-        ...new Set([...merged.document.labels, ...classification.data.labels]),
-      ];
-    }
-
     return {
       document: merged.document,
       priorThesisIds: priorDocuments.flatMap((d) => d.theses.map((t) => t.id)),

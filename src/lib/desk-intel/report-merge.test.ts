@@ -76,4 +76,33 @@ describe("applyModelDraft", () => {
     expect(result.skipped).toContain("causal_synthesis");
     expect(result.document.sections[0]?.body).toBe(document.sections[0]?.body);
   });
+
+  it("keeps deterministic prose when model citations are absent or unknown", () => {
+    const result = applyModelDraft(
+      document,
+      {
+        synthesis: {
+          causalStatus: "confirmed",
+          summary: "A bid was confirmed.",
+          sourceIds: [],
+          claims: [],
+          unresolvedQuestions: [],
+        },
+        executive: {
+          headline: "Bid confirmed",
+          bullets: [{ text: "Deal agreed", material: true, sourceIds: ["missing"] }],
+          labels: [],
+        },
+        editorial: {
+          revisedHeadline: "A deal was confirmed",
+          revisedBullets: [],
+          sectionEdits: [],
+          flags: [],
+        },
+      },
+      evidence,
+    );
+    expect(result.applied).toEqual([]);
+    expect(result.document).toEqual(document);
+  });
 });
