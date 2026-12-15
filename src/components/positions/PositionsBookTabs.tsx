@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Landmark, Plus } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/utils/cn";
@@ -43,7 +43,8 @@ export function PositionsBookTabs({
   const [renameTitle, setRenameTitle] = useState("");
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
+  const confirmDelete = deleteTarget === bookId;
   const skipClickRef = useRef(false);
 
   const selected = books.find((book) => book.id === bookId) ?? null;
@@ -55,10 +56,6 @@ export function PositionsBookTabs({
       : books.length <= 1
         ? "Keep at least one book."
         : null;
-
-  useEffect(() => {
-    setConfirmDelete(false);
-  }, [bookId]);
 
   const canDragBooks = Boolean(canEdit && onReorder && !busy && books.length > 1);
 
@@ -97,13 +94,7 @@ export function PositionsBookTabs({
         role="tablist"
         aria-label="Named books"
         className="flex min-w-0 gap-1 overflow-x-auto overscroll-x-contain terminal-scroll pb-0.5"
-        onKeyDown={(event) =>
-          tabListKeyDown(event, {
-            ids: books.map((book) => book.id),
-            selectedId: bookId,
-            onSelect,
-          })
-        }
+        onKeyDown={tabListKeyDown}
       >
         {books.map((book) => {
           const selectedBook = book.id === bookId;
@@ -138,21 +129,23 @@ export function PositionsBookTabs({
               role="tab"
               id={`tab-book-${book.id}`}
               aria-selected={selectedBook}
-              aria-controls={`positions-book-${book.id}`}
+              aria-controls={selectedBook ? `positions-book-${book.id}` : undefined}
               tabIndex={selectedBook ? 0 : -1}
               aria-grabbed={draggable ? draggingId === book.id : undefined}
               title={draggable ? "Drag to reorder" : undefined}
-              disabled={busy}
+              aria-disabled={busy}
               draggable={draggable}
               onClick={() => {
                 if (skipClickRef.current) {
                   skipClickRef.current = false;
                   return;
                 }
+                if (busy || selectedBook) return;
+                setDeleteTarget(null);
                 onSelect(book.id);
               }}
               onDoubleClick={() => {
-                if (!canEdit) return;
+                if (!canEdit || busy) return;
                 setRenamingId(book.id);
                 setRenameTitle(book.title);
               }}
@@ -219,7 +212,7 @@ export function PositionsBookTabs({
 
       {canEdit ? (
         creating === "manual" ? (
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1">
             <input
               id="new-book-title"
               aria-label="New book title"
@@ -319,7 +312,10 @@ export function PositionsBookTabs({
             variant="ghost"
             size="sm"
             disabled={busy}
-            onClick={() => setCreating("choose")}
+            onClick={() => {
+              setDeleteTarget(null);
+              setCreating("choose");
+            }}
           >
             <Plus aria-hidden="true" className="size-3.5" />
             New book
@@ -335,7 +331,7 @@ export function PositionsBookTabs({
             size="sm"
             disabled={busy}
             onClick={() => {
-              setConfirmDelete(false);
+              setDeleteTarget(null);
               setRenamingId(selected.id);
               setRenameTitle(selected.title);
             }}
@@ -359,10 +355,10 @@ export function PositionsBookTabs({
               if (deleteBlocked) return;
               const needsConfirm = selected.positionCount > 0;
               if (needsConfirm && !confirmDelete) {
-                setConfirmDelete(true);
+                setDeleteTarget(selected.id);
                 return;
               }
-              setConfirmDelete(false);
+              setDeleteTarget(null);
               onDelete(selected.id);
             }}
           >

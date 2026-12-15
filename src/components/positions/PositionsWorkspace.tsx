@@ -367,6 +367,9 @@ export function PositionsWorkspace({
       if (sessionAccountValues[resolved.bookId] === undefined) {
         rememberAccountValue(resolved.bookId, resolved.accountValue);
       }
+    } catch (error) {
+      viewedOwnerRef.current = snapshotRef.current.ownerId;
+      throw error;
     } finally {
       setViewBusy(false);
     }
@@ -558,22 +561,19 @@ export function PositionsWorkspace({
     function onPointer(event: MouseEvent) {
       if (!moreRef.current?.contains(event.target as Node)) setMoreOpen(false);
     }
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") setMoreOpen(false);
-    }
     window.addEventListener("mousedown", onPointer);
-    window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("mousedown", onPointer);
-      window.removeEventListener("keydown", onKey);
     };
   }, [moreOpen]);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (event.key !== "/") return;
+      if (event.defaultPrevented || event.isComposing || event.ctrlKey ||
+          event.metaKey || event.altKey || (event.key !== "/" && event.key !== "Escape")) return;
       const target = event.target;
       if (
+        document.querySelector('[aria-modal="true"]') ||
         target instanceof HTMLInputElement ||
         target instanceof HTMLTextAreaElement ||
         target instanceof HTMLSelectElement ||
@@ -581,12 +581,22 @@ export function PositionsWorkspace({
       ) {
         return;
       }
-      event.preventDefault();
-      document.getElementById("pos-filter")?.focus();
+      if (event.key === "/") {
+        const filter = document.getElementById("pos-filter");
+        if (!filter) return;
+        event.preventDefault();
+        filter.focus();
+      } else if (moreOpen) {
+        setMoreOpen(false);
+        moreRef.current?.querySelector("button")?.focus();
+      } else if (selectedId) {
+        document.getElementById(`position-row-${selectedId}`)?.querySelector("button")?.focus();
+        setSelectedId(null);
+      }
     }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [moreOpen, selectedId]);
 
   async function handleCreate(values: PositionFormValues) {
     setSubmitting(true);
@@ -1198,12 +1208,12 @@ export function PositionsWorkspace({
 
         {snapshot.owners.length > 0 ? (
           <div
-            id={`positions-owner-${snapshot.ownerId}`}
             className="sticky top-12 z-20 -mx-3 space-y-1.5 border-b border-[var(--ib-border-subtle)] bg-[var(--ib-canvas)] px-3 py-1.5 lg:top-11"
           >
             <PositionsOwnerTabs
               owners={snapshot.owners}
               ownerId={snapshot.ownerId}
+              busy={viewBusy || bookBusy}
               onSelect={(id) => {
                 void loadNamedBook(id).catch((error: unknown) => {
                   setFeedback({
@@ -1218,6 +1228,7 @@ export function PositionsWorkspace({
             />
             {(snapshot.books.length > 0 || snapshot.canEdit) ? (
               <PositionsBookTabs
+                key={snapshot.ownerId}
                 books={snapshot.books}
                 bookId={snapshot.bookId}
                 canEdit={snapshot.canEdit}
@@ -1274,7 +1285,14 @@ export function PositionsWorkspace({
             ) : null}
 
             <div
+              id={`positions-owner-${snapshot.ownerId}`}
+              role="tabpanel"
+              aria-labelledby={`tab-owner-${snapshot.ownerId}`}
+            >
+            <div
               id={`positions-book-${snapshot.bookId}`}
+              role={activeBookRow ? "tabpanel" : undefined}
+              aria-labelledby={activeBookRow ? `tab-book-${snapshot.bookId}` : undefined}
               className={cn(
                 "flex min-w-0 flex-col gap-3",
                 (viewBusy || bookBusy) && "pointer-events-none opacity-60",
@@ -1334,6 +1352,7 @@ export function PositionsWorkspace({
                       <input
                         id="pos-filter"
                         className="field-control"
+                        aria-keyshortcuts="/"
                         placeholder="Filter ticker, strategy, notes  (/)"
                         value={query}
                         onChange={(event) => setQuery(event.target.value)}
@@ -1546,6 +1565,7 @@ export function PositionsWorkspace({
               </div>
             </div>
 
+            </div>
         {formMode ? (
           <PositionFormDialog
             mode={formMode}

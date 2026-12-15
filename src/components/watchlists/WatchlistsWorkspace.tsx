@@ -1309,7 +1309,12 @@ export function WatchlistsWorkspace({
           />
         </div>
 
-        <div className="min-w-0 space-y-3">
+        <div
+          id="coverage-collection"
+          role="tabpanel"
+          aria-label={selectedCollectionName}
+          className="min-w-0 space-y-3"
+        >
           {selectedList || selectedSector ? (
             <>
               <CoverageSummary

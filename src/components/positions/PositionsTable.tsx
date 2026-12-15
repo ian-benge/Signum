@@ -6,7 +6,6 @@ import {
   useId,
   useMemo,
   useState,
-  type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import dynamic from "next/dynamic";
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight } from "lucide-react";
@@ -176,14 +175,6 @@ export function PositionsTable({
     return () => mq.removeEventListener("change", sync);
   }, []);
 
-  useEffect(() => {
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape" && selectedId) onSelect(null);
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onSelect, selectedId]);
-
   const groups = useMemo(
     () =>
       groupFills && closed
@@ -320,7 +311,7 @@ export function PositionsTable({
 
   const paneInspector =
     wide && selectedRow ? (
-      <aside className="sticky top-24 hidden w-[min(100%,24rem)] shrink-0 border-l border-[var(--ib-border-subtle)] bg-[var(--ib-surface-inset)] xl:block">
+      <aside id={`position-lot-${selectedRow.id}`} className="sticky top-24 hidden w-[min(100%,24rem)] shrink-0 border-l border-[var(--ib-border-subtle)] bg-[var(--ib-surface-inset)] xl:block">
         <PositionInspector
           key={`${selectedRow.id}:${selectedRow.ticker}:${selectedRow.entryPrice}:${selectedRow.quantity}`}
           row={selectedRow}
@@ -417,27 +408,19 @@ export function PositionsTable({
               const inspectTarget =
                 group.fills.find((fill) => fill.id === selectedId) ??
                 (selectedId === group.id || selectedId === row.id ? row : null);
-              const detailId = `position-lot-${row.id}`;
+              const detailId = `position-lot-${inspectTarget?.id ?? row.id}`;
               function toggle() {
                 onSelect(selected && inspectTarget?.id === row.id ? null : row.id);
-              }
-              function onRowKey(event: ReactKeyboardEvent<HTMLTableRowElement>) {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  toggle();
-                }
               }
               return (
                 <Fragment key={group.id}>
                 <tr
                   id={`position-row-${row.id}`}
-                  tabIndex={0}
                   className={cn(
-                    "cursor-pointer border-b border-[var(--ib-border-subtle)] hover:bg-[var(--ib-surface-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--ib-maroon-500)]",
+                    "cursor-pointer scroll-mt-40 border-b border-[var(--ib-border-subtle)] hover:bg-[var(--ib-surface-hover)] focus-within:bg-[var(--ib-surface-hover)]",
                     selected && inspectTarget?.id === row.id && "bg-[var(--ib-surface-selected)]",
                   )}
                   onClick={toggle}
-                  onKeyDown={onRowKey}
                 >
                   <td className="whitespace-nowrap px-2.5">
                     <button
@@ -448,7 +431,7 @@ export function PositionsTable({
                       }}
                       className="flex items-center gap-2 text-left"
                       aria-expanded={selected}
-                      aria-controls={detailId}
+                      aria-controls={selected ? detailId : undefined}
                     >
                       <ChevronRight
                         aria-hidden="true"
@@ -485,6 +468,7 @@ export function PositionsTable({
                     {fillCount > 1 ? (
                       <button
                         type="button"
+                        aria-expanded={expanded}
                         className="ml-6 text-[10px] text-[var(--ib-text-muted)] underline-offset-2 hover:underline"
                         onClick={(event) => {
                           event.stopPropagation();

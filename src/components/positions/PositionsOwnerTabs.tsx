@@ -8,23 +8,22 @@ import type { PositionBookOwner } from "@/lib/positions/types";
 export function PositionsOwnerTabs({
   owners,
   ownerId,
+  busy = false,
   onSelect,
 }: {
   owners: PositionBookOwner[];
   ownerId: string;
+  busy?: boolean;
   onSelect: (id: string) => void;
 }) {
   if (owners.length === 0) return null;
-  const ids = owners.map((owner) => owner.id);
 
   return (
     <div
       role="tablist"
       aria-label="Position owners"
       className="flex min-w-0 gap-1 overflow-x-auto overscroll-x-contain terminal-scroll pb-0.5"
-      onKeyDown={(event) =>
-        tabListKeyDown(event, { ids, selectedId: ownerId, onSelect })
-      }
+      onKeyDown={tabListKeyDown}
     >
       {owners.map((owner) => {
         const selected = owner.id === ownerId;
@@ -36,9 +35,12 @@ export function PositionsOwnerTabs({
             role="tab"
             id={`tab-owner-${owner.id}`}
             aria-selected={selected}
-            aria-controls={panelId}
+            aria-controls={selected ? panelId : undefined}
+            aria-disabled={busy}
             tabIndex={selected ? 0 : -1}
-            onClick={() => onSelect(owner.id)}
+            onClick={() => {
+              if (!busy && !selected) onSelect(owner.id);
+            }}
             className={cn(
               "inline-flex min-h-9 shrink-0 items-center gap-2 rounded-[4px] border px-2.5 text-left text-[12px] transition-colors max-sm:min-h-11",
               selected

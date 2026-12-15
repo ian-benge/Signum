@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { X } from "lucide-react";
+import { WorkspaceDialog } from "@/components/positions/WorkspaceDialog";
 import { Button } from "@/components/ui/Button";
 import { AddTickersRow } from "@/components/watchlists/AddTickersRow";
 import { assertSymbols, CoverageError, DESCRIPTION_MAX_LEN, NAME_MAX_LEN, validateSymbols } from "@/lib/watchlists/symbols";
@@ -43,7 +44,6 @@ export function WatchlistFormDialog({
   canConvertIdentity?: boolean;
 }) {
   const titleId = useId();
-  const dialogRef = useRef<HTMLDivElement>(null);
   const [name, setName] = useState(initial?.name ?? "");
   const [description, setDescription] = useState(initial?.description ?? "");
   const [symbols, setSymbols] = useState(initial?.symbols.join(", ") ?? "");
@@ -57,15 +57,6 @@ export function WatchlistFormDialog({
   const [symbolError, setSymbolError] = useState<string | null>(null);
   const showIdentity = mode === "edit" && canConvertIdentity;
   const savingAsSector = showIdentity && identity === "sector";
-
-  useEffect(() => {
-    dialogRef.current?.querySelector<HTMLElement>("input")?.focus();
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -96,18 +87,7 @@ export function WatchlistFormDialog({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-[60] flex items-start justify-center bg-black/70 px-3 pt-[8vh]"
-      onMouseDown={onClose}
-    >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        onMouseDown={(event) => event.stopPropagation()}
-        className="w-full max-w-lg overflow-hidden rounded-[8px] border border-[var(--ib-border-control)] bg-[var(--ib-surface-3)] shadow-[var(--shadow-float)]"
-      >
+    <WorkspaceDialog labelledBy={titleId} onDismiss={onClose}>
         <div className="flex items-center justify-between border-b border-[var(--ib-border-subtle)] px-4 py-3">
           <h2 id={titleId} className="text-sm font-semibold">
             {mode === "create" ? "Create watchlist" : `Edit ${initial?.name ?? "watchlist"}`}
@@ -320,7 +300,6 @@ export function WatchlistFormDialog({
             </div>
           </div>
         </form>
-      </div>
-    </div>
+    </WorkspaceDialog>
   );
 }
