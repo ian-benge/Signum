@@ -5,8 +5,8 @@ import {
   Archive,
   BarChart3,
   Briefcase,
-  Clock3,
   Command,
+  FileCheck2,
   FilePlus2,
   Layers3,
   Menu,
@@ -25,6 +25,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { BrandMark } from "@/components/brand/BrandMark";
+import { DemoBanner } from "@/components/demo/DemoBanner";
+import { DeskClock } from "@/components/layout/DeskClock";
 import { PageTransitionOverlay } from "@/components/layout/PageTransitionOverlay";
 import { beginPageTransitionTo } from "@/lib/navigation/page-transition";
 import { cn } from "@/lib/utils/cn";
@@ -69,18 +71,21 @@ const WORKBENCH_NAV: NavItem[] = [
     icon: Briefcase,
   },
   {
-    href: "/archive",
-    label: "Research Archive",
-    shortLabel: "Research",
-    description: "Search and open firm-wide reports",
-    icon: Archive,
-  },
-  {
     href: "/watchlists",
     label: "Watchlists & Sectors",
     shortLabel: "Watchlists",
     description: "Shared and personal coverage universes",
     icon: Layers3,
+  },
+];
+
+const RESEARCH_NAV: NavItem[] = [
+  {
+    href: "/archive",
+    label: "Research Archive",
+    shortLabel: "Research",
+    description: "Search and open firm-wide reports",
+    icon: Archive,
   },
   {
     href: "/dashboard?generate=1",
@@ -90,16 +95,23 @@ const WORKBENCH_NAV: NavItem[] = [
     icon: FilePlus2,
   },
   {
-    href: "/admin",
-    label: "Instrument queue",
-    shortLabel: "Admin",
-    description: "Unresolved ticker identity",
-    icon: Settings2,
-    adminOnly: true,
+    href: "/proposals",
+    label: "Proposals",
+    shortLabel: "Proposals",
+    description: "Review coverage and threshold changes",
+    icon: FileCheck2,
   },
 ];
 
 const SETTINGS_NAV: NavItem[] = [
+  {
+    href: "/admin",
+    label: "Data Operations",
+    shortLabel: "Admin",
+    description: "Administration and instrument queue",
+    icon: Settings2,
+    adminOnly: true,
+  },
   {
     href: "/settings",
     label: "Settings",
@@ -111,6 +123,7 @@ const SETTINGS_NAV: NavItem[] = [
 
 function isActive(pathname: string, href: string) {
   if (href.includes("?")) return false;
+  if (href === "/archive" && pathname.startsWith("/reports/")) return true;
   const route = href.split("?")[0];
   return (
     pathname === route ||
@@ -144,15 +157,20 @@ function trapFocus(event: React.KeyboardEvent, container: HTMLElement | null) {
 
 function Navigation({
   items,
+  title,
   pathname,
   onNavigate,
 }: {
   items: NavItem[];
+  title: string;
   pathname: string;
   onNavigate?: () => void;
 }) {
   return (
-    <nav aria-label="Primary" className="space-y-1">
+    <nav aria-label={title} className="mb-6 space-y-0.5">
+      <p className="mb-1.5 px-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--ib-text-muted)]">
+        {title}
+      </p>
       {items.map((item) => {
         const active = isActive(pathname, item.href);
         const Icon = item.icon;
@@ -163,21 +181,15 @@ function Navigation({
             onClick={onNavigate}
             aria-current={active ? "page" : undefined}
             className={cn(
-              "group relative flex min-h-10 items-center gap-3 rounded-[4px] px-3 text-[13px] font-medium transition-colors",
+              "group relative flex min-h-11 items-center gap-3 rounded-[5px] px-3 text-[13px] font-medium transition-colors lg:min-h-9",
               active
-                ? "bg-[var(--ib-surface-selected)] text-[var(--ib-text-primary)]"
+                ? "bg-[var(--ib-surface-selected)] text-[var(--signum-300)]"
                 : "text-[var(--ib-text-secondary)] hover:bg-[var(--ib-surface-hover)] hover:text-[var(--ib-text-primary)]",
             )}
           >
-            <span
-              aria-hidden="true"
-              className={cn(
-                "absolute inset-y-1.5 left-0 w-0.5 rounded-r",
-                active ? "bg-[var(--ib-maroon-300)]" : "bg-transparent",
-              )}
-            />
             <Icon
               aria-hidden="true"
+              strokeWidth={1.7}
               className={cn(
                 "size-4 shrink-0",
                 active
@@ -220,13 +232,20 @@ export function AppShell({
   const commandButtonRef = useRef<HTMLButtonElement>(null);
   const commandTriggerRef = useRef<HTMLElement | null>(null);
 
-  const workbenchItems = useMemo(
-    () => WORKBENCH_NAV.filter((item) => !item.adminOnly || role === "admin"),
+  const groups = useMemo(
+    () => [
+      { title: "Markets", items: WORKBENCH_NAV },
+      { title: "Research", items: RESEARCH_NAV },
+      {
+        title: "Workspace",
+        items: SETTINGS_NAV.filter((item) => !item.adminOnly || role === "admin"),
+      },
+    ],
     [role],
   );
   const items = useMemo(
-    () => [...workbenchItems, ...SETTINGS_NAV],
-    [workbenchItems],
+    () => groups.flatMap((group) => group.items),
+    [groups],
   );
   const filteredItems = useMemo(() => {
     const normalized = query.trim().toLowerCase();
@@ -342,10 +361,13 @@ export function AppShell({
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing) return;
       const target = event.target as HTMLElement | null;
+      if (!commandOpen && !drawerOpen && target?.closest('[role="dialog"], dialog')) return;
       const typing =
         target?.tagName === "INPUT" ||
         target?.tagName === "TEXTAREA" ||
+        target?.tagName === "SELECT" ||
         target?.isContentEditable;
 
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
@@ -355,7 +377,7 @@ export function AppShell({
         return;
       }
 
-      if (event.key === "/" && !typing) {
+      if (event.key === "/" && !typing && pathname !== "/positions") {
         event.preventDefault();
         openCommand();
       }
@@ -368,25 +390,34 @@ export function AppShell({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [commandOpen, drawerOpen]);
+  }, [commandOpen, drawerOpen, pathname]);
 
   useEffect(() => {
-    if (commandOpen)
-      requestAnimationFrame(() => commandInputRef.current?.focus());
+    if (!commandOpen) return;
+    const frame = requestAnimationFrame(() => commandInputRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
   }, [commandOpen]);
+
+  useEffect(() => {
+    if (!commandOpen) return;
+    document.getElementById(`command-${activeCommandIndex}`)?.scrollIntoView({
+      block: "nearest",
+      behavior: "instant",
+    });
+  }, [commandOpen, activeCommandIndex]);
 
   useEffect(() => {
     if (!commandOpen) return;
     const q = query.trim();
     if (q.length < 2) return;
-    let cancelled = false;
+    const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
         const response = await fetch(
           `/api/news?q=${encodeURIComponent(q)}&limit=6&freshness=cached`,
-          { cache: "no-store" },
+          { cache: "no-store", signal: controller.signal },
         );
-        if (!response.ok || cancelled) return;
+        if (!response.ok || controller.signal.aborted) return;
         const body = (await response.json()) as {
           events?: Array<{
             id: string;
@@ -394,7 +425,7 @@ export function AppShell({
             eventTypeLabel?: string;
           }>;
         };
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         setNewsHits(
           (body.events ?? []).slice(0, 6).map((event) => ({
             id: event.id,
@@ -404,11 +435,11 @@ export function AppShell({
           })),
         );
       } catch {
-        if (!cancelled) setNewsHits([]);
+        if (!controller.signal.aborted) setNewsHits([]);
       }
     }, 200);
     return () => {
-      cancelled = true;
+      controller.abort();
       window.clearTimeout(timer);
     };
   }, [commandOpen, query]);
@@ -442,27 +473,22 @@ export function AppShell({
 
   return (
     <div className="min-h-dvh lg:grid lg:grid-cols-[216px_minmax(0,1fr)]">
-      <aside className="sticky top-0 hidden h-dvh flex-col border-r border-[var(--ib-border-subtle)] bg-[var(--ib-surface-1)] lg:flex">
+      <aside className="sticky top-0 hidden h-dvh flex-col border-r border-[var(--ib-border-subtle)] bg-[var(--ib-surface-inset)] lg:flex">
         <Link
           href="/dashboard"
-          className="flex h-16 items-center border-b border-[var(--ib-border-subtle)] px-4"
+          className="flex h-[53px] shrink-0 items-center border-b border-[var(--ib-border-subtle)] px-5"
         >
           <BrandMark />
         </Link>
 
-        <div className="flex-1 overflow-y-auto px-2 py-4 terminal-scroll">
-          <p className="mb-2 px-3 font-mono text-[10px] font-medium uppercase tracking-[0.15em] text-[var(--ib-text-muted)]">
-            Workbench
-          </p>
-          <Navigation items={workbenchItems} pathname={pathname} />
-          <p className="mb-2 mt-5 px-3 font-mono text-[10px] font-medium uppercase tracking-[0.15em] text-[var(--ib-text-muted)]">
-            Settings
-          </p>
-          <Navigation items={SETTINGS_NAV} pathname={pathname} />
+        <div className="flex-1 overflow-y-auto px-2.5 py-5 terminal-scroll">
+          {groups.map((group) => (
+            <Navigation key={group.title} {...group} pathname={pathname} />
+          ))}
         </div>
 
         <div className="border-t border-[var(--ib-border-subtle)] p-3">
-          <div className="rounded-[4px] border border-[var(--ib-border-subtle)] bg-[var(--ib-surface-inset)] p-2.5">
+          <div className="px-1.5 py-1">
             <div className="flex items-center gap-2">
               <span className="grid size-7 shrink-0 place-items-center rounded-[4px] bg-[var(--ib-surface-2)] text-[var(--ib-text-secondary)]">
                 <UserRound aria-hidden="true" className="size-3.5" />
@@ -483,40 +509,30 @@ export function AppShell({
       </aside>
 
       <div className="min-w-0">
-        <header className="sticky top-0 z-30 isolate border-b border-[var(--ib-border-subtle)] bg-[var(--ib-surface-1)]">
-          <div className="flex h-12 items-center gap-2 px-3 sm:px-4 lg:h-11 lg:px-5 xl:px-6">
-            <Link href="/dashboard" className="mr-auto lg:hidden">
-              <BrandMark compact />
+        <header className="sticky top-0 z-30 isolate border-b border-[var(--ib-border-subtle)] bg-[var(--ib-surface-inset)]">
+          <div className="mx-auto flex h-12 max-w-[1720px] items-center gap-1 px-3 sm:gap-3 sm:px-4 lg:h-[52px] lg:px-5 xl:px-6">
+            <Link href="/dashboard" aria-label="Signum" className="mr-auto flex lg:hidden">
+              <BrandMark className="max-[365px]:[&>span]:hidden" />
             </Link>
 
             <button
               ref={commandButtonRef}
               type="button"
               onClick={openCommand}
-              className="hidden min-w-0 w-[min(100%,28rem)] max-w-[28rem] items-center gap-2 rounded-[4px] border border-[var(--ib-border-control)] bg-[var(--ib-surface-inset)] px-2.5 py-1.5 text-left text-[12px] text-[var(--ib-text-muted)] transition-colors hover:border-[var(--ib-text-muted)] hover:text-[var(--ib-text-secondary)] sm:flex"
+              className="hidden h-8 min-w-0 flex-1 max-w-[25rem] items-center gap-2 rounded-md border border-[var(--ib-border-strong)] bg-[var(--ib-surface-1)] px-2.5 text-left text-[13px] text-[var(--ib-text-muted)] transition-colors hover:border-[var(--ib-text-muted)] hover:text-[var(--ib-text-secondary)] sm:flex"
               aria-label="Open command search"
               aria-haspopup="dialog"
             >
               <Search aria-hidden="true" className="size-3.5" />
-              <span className="truncate">Search routes and research</span>
+              <span className="truncate">Search tickers, news or pages</span>
               <kbd className="ml-auto hidden rounded-[3px] border border-[var(--ib-border-strong)] bg-[var(--ib-surface-2)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--ib-text-secondary)] md:inline-flex">
                 Ctrl K
               </kbd>
             </button>
 
-            <div className="ml-auto hidden items-center gap-3 text-[11px] text-[var(--ib-text-muted)] sm:flex lg:ml-auto">
-              <span className="inline-flex items-center gap-1.5">
-                <Clock3 aria-hidden="true" className="size-3.5" />
-                America/Chicago
-              </span>
-              <span className="hidden h-4 w-px bg-[var(--ib-border-subtle)] xl:block" />
-              <span className="hidden items-center gap-1.5 xl:inline-flex">
-                <Activity
-                  aria-hidden="true"
-                  className="size-3.5 text-[var(--state-info)]"
-                />
-                Private team workspace
-              </span>
+            <div className="ml-auto flex items-center gap-4">
+              <DeskClock />
+              {isDemo && <DemoBanner />}
             </div>
 
             <button
@@ -624,22 +640,9 @@ export function AppShell({
               Navigation
             </h2>
             <div className="flex-1 overflow-y-auto px-3 py-4 terminal-scroll">
-              <p className="mb-2 px-3 font-mono text-[10px] font-medium uppercase tracking-[0.15em] text-[var(--ib-text-muted)]">
-                Workbench
-              </p>
-              <Navigation
-                items={workbenchItems}
-                pathname={pathname}
-                onNavigate={closeDrawer}
-              />
-              <p className="mb-2 mt-5 px-3 font-mono text-[10px] font-medium uppercase tracking-[0.15em] text-[var(--ib-text-muted)]">
-                Settings
-              </p>
-              <Navigation
-                items={SETTINGS_NAV}
-                pathname={pathname}
-                onNavigate={closeDrawer}
-              />
+              {groups.map((group) => (
+                <Navigation key={group.title} {...group} pathname={pathname} onNavigate={closeDrawer} />
+              ))}
             </div>
             <div className="border-t border-[var(--ib-border-subtle)] p-4">
               <p className="truncate text-[13px] font-medium">{email}</p>
@@ -676,6 +679,7 @@ export function AppShell({
                 value={query}
                 onChange={(event) => {
                   setQuery(event.target.value);
+                  setNewsHits([]);
                   setCommandIndex(0);
                 }}
                 onKeyDown={(event) => {
@@ -734,11 +738,12 @@ export function AppShell({
                   {commandRows.map((item, index) => {
                     const Icon = item.icon;
                     return (
-                      <li key={item.key}>
+                      <li key={item.key} role="presentation">
                         <button
                           id={`command-${index}`}
                           type="button"
                           role="option"
+                          tabIndex={-1}
                           aria-selected={index === activeCommandIndex}
                           onClick={() => goTo(item)}
                           onMouseEnter={() => setCommandIndex(index)}
