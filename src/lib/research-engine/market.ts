@@ -16,7 +16,11 @@ import {
   sourceAccount,
   type MarketRead,
 } from "./market-source";
-import { hasReviewedOpenAIGrant, modelMeasurements } from "./market-policy";
+import {
+  hasReviewedOpenAIGrant,
+  massiveTechnicalProjection,
+  modelMeasurements,
+} from "./market-policy";
 import type { MarketMeasurement } from "./market-quant";
 import { archiveVersion, isArchiveSymbol, readArchiveSeries } from "./equity-archive";
 import { assertLocalExecution } from "./execution";
@@ -68,6 +72,10 @@ export type MarketSource = (symbol: string) => Promise<MarketRead[]>;
 // A serialized object cannot grant itself AI rights. Only the adapter can issue
 // this deeply frozen, invocation-local capability. Nothing is persisted.
 const captures = new WeakSet<MarketEvidence>();
+const massiveTechnicalCaptures = new WeakSet<MarketEvidence>();
+export function technicalCapture(market?: MarketEvidence) {
+  return !!market && (archiveCaptures.has(market) || massiveTechnicalCaptures.has(market));
+}
 // Keep credential bindings outside the state, trace and content IDs.
 const accounts = new WeakMap<MarketBar, string>();
 const processors = new WeakMap<MarketEvidence, string>();
@@ -84,7 +92,15 @@ function permitted(bar: MarketBar, market: MarketEvidence) {
       hasReviewedOpenAIGrant(bar, archiveVersion(bar), processors.get(market))
     );
   }
-  return bar.aiAllowed && hasReviewedOpenAIGrant(bar, accounts.get(bar), processors.get(market));
+  return (
+    bar.aiAllowed &&
+    hasReviewedOpenAIGrant(
+      bar,
+      accounts.get(bar),
+      processors.get(market),
+      massiveTechnicalCaptures.has(market) ? massiveTechnicalProjection : undefined,
+    )
+  );
 }
 
 export function authorizedMeasurements(
@@ -92,9 +108,14 @@ export function authorizedMeasurements(
   measurements: readonly MarketMeasurement[],
 ) {
   if (!captures.has(market) || !market.aiAllowed) return [];
-  const index = new Map(marketBars(market).map((bar) => [bar.id, bar]));
-  const selected = modelMeasurements(measurements, archiveCaptures.has(market)).filter((item) =>
-    dependenciesAllowed(item.evidenceIds, index, (bar) => permitted(bar, market)),
+  const bars = marketBars(market);
+  const index = new Map(bars.map((bar) => [bar.id, bar]));
+  // Both complete series are required for the EOD projection, including after
+  // a revocation between the token counter and the generation request.
+  const paired = massiveTechnicalCaptures.has(market);
+  if (paired && !bars.every((bar) => permitted(bar, market))) return [];
+  const selected = modelMeasurements(measurements, technicalCapture(market)).filter((item) =>
+    dependenciesAllowed(item.evidenceIds, index, (bar) => paired || permitted(bar, market)),
   );
   return selected.some((item) => item.kind === "return_pct") ? selected : [];
 }
@@ -271,6 +292,7 @@ export async function captureMarket(
   source: MarketSource,
   now: () => Date = () => new Date(),
   processorFingerprint?: string,
+  projection?: typeof massiveTechnicalProjection,
 ): Promise<MarketEvidence> {
   z.string()
     .regex(/^[A-Z]{1,8}$/)
@@ -524,10 +546,35 @@ export async function captureMarket(
   };
   if (data.createdAt < cutoff) throw new Error("Research clock moved backwards");
   if (processorFingerprint) processors.set(data, processorFingerprint);
-  // The issuer return is mandatory. Optional observations, including SPY,
-  // are authorized individually against their original input versions.
-  const { previous, latest } = marketMarks(data, issuer);
-  data.aiAllowed = !!previous && !!latest && permitted(previous, data) && permitted(latest, data);
+  if (projection === massiveTechnicalProjection) {
+    massiveTechnicalCaptures.add(data);
+    data.aiAllowed =
+      env.NODE_ENV === "development" &&
+      env.MARKET_DATA_PRIMARY === "massive" &&
+      env.MARKET_DATA_FALLBACK === "none" &&
+      license.scope === "single_user_development" &&
+      ["NVDA", "AAPL"].includes(symbol) &&
+      issuer.daily.length >= 22 &&
+      !!benchmark &&
+      benchmark.daily.length >= 22 &&
+      !!mark &&
+      mark.endAt === spy?.endAt &&
+      mark.endAt.slice(0, 10) === massiveEodDate(new Date()) &&
+      marketBars(data).every(
+        (bar) =>
+          bar.provider === "massive" &&
+          !bar.usedFallback &&
+          bar.interval === "1d" &&
+          bar.feed === "eod" &&
+          bar.latency === "eod" &&
+          bar.adjustment === "split" &&
+          permitted(bar, data),
+      );
+  } else {
+    // Legacy single-pass research permits optional measurements individually.
+    const { previous, latest } = marketMarks(data, issuer);
+    data.aiAllowed = !!previous && !!latest && permitted(previous, data) && permitted(latest, data);
+  }
   captures.add(data);
   return Object.freeze(data);
 }

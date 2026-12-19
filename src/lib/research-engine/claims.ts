@@ -7,7 +7,7 @@ import { eligibleSupplement, ToolInput, type Supplement } from "./tools";
 import { marketKinds, marketMeasurements } from "./market-quant";
 import { marketModelKinds, technicalKinds, type ModelMeasurement } from "./market-policy";
 import { technicalView, validReads } from "./technical";
-import { authorizedMeasurements } from "./market";
+import { authorizedMeasurements, technicalCapture } from "./market";
 
 const prose = z.string().trim().min(1).max(400);
 const list = z.array(prose).max(6);
@@ -97,17 +97,31 @@ const technicalAssessment = assessment.extend({
 export const technicalResponse = z.strictObject({
   result: z.union([technicalAssessment, abstention]),
 });
-export const technicalSynthesis = z.strictObject({
-  result: z.union([
-    proposal.extend({
-      observations: z.array(technicalMeasurement).min(2).max(5),
-      factualClaims: z.array(factualClaim).max(0),
-    }),
-    abstention,
-  ]),
+const technicalProposal = proposal.extend({
+  observations: z.array(technicalMeasurement).min(2).max(5),
+  factualClaims: z.array(factualClaim).max(0),
 });
-export type Assessment = z.infer<typeof assessment> | z.infer<typeof technicalAssessment>;
-export type Proposal = z.infer<typeof proposal>;
+export const technicalSynthesis = z.strictObject({
+  result: z.union([technicalProposal, abstention]),
+});
+
+// Keep abstention separate from a testable prediction of relative neutrality.
+const stance = z.enum(["outperform", "underperform", "neutral"]);
+const sessions = z.int().positive().max(365);
+const eodAssessment = technicalAssessment.extend({ stance, horizonSessions: sessions });
+const eodProposal = technicalProposal.extend({
+  stance,
+  prediction: proposal.shape.prediction.extend({
+    timeframe: z.strictObject({ count: sessions, unit: z.literal("sessions") }),
+  }),
+});
+export const eodResponse = z.strictObject({ result: z.union([eodAssessment, abstention]) });
+export const eodSynthesis = z.strictObject({ result: z.union([eodProposal, abstention]) });
+export type Assessment =
+  z.infer<typeof assessment> | z.infer<typeof technicalAssessment> | z.infer<typeof eodAssessment>;
+// All proposal variants use the common observation vocabulary in graph state.
+// The EOD schema above requires and validates the narrower fields on both passes.
+export type Proposal = z.infer<typeof proposal> & { stance?: z.infer<typeof stance> };
 export type Abstention = z.infer<typeof abstention>;
 
 type Evidence = Pick<Research, "symbol" | "cutoff" | "snapshot" | "followUpFindings" | "agent">;
@@ -229,6 +243,12 @@ export function claimIssue(
     !answer.observations.some((item) => item.kind === "return_pct")
   )
     return issue("observations", "missing_price_anchor", "[missing return_pct]");
+  if (
+    "stance" in answer &&
+    (!answer.observations.some((item) => item.kind.startsWith("relative_to_spy_")) ||
+      (answer.kind === "hypothesis" && !answer.securities.includes("SPY")))
+  )
+    return issue("observations", "missing_relative_support", "[missing benchmark comparison]");
   if (answer.kind === "assessment") return null;
   const cited = answer.inference.evidenceIds;
   if (
@@ -276,7 +296,7 @@ export function reviewModel(state: Research, verdict: Research["verdict"]): Mode
   if (agent.technical) {
     if (
       !market ||
-      market.eligibility !== "historical_sample" ||
+      !technicalCapture(market) ||
       agent.technical.reads.length !== state.researchAttempts ||
       state.researchAttempts > state.maxResearchAttempts ||
       !validReads(authorizedMeasurements(market, marketMeasurements(market)), agent.technical)
@@ -284,16 +304,20 @@ export function reviewModel(state: Research, verdict: Research["verdict"]): Mode
       return reject("invalid_tool_evidence");
     if (
       agent.technicalAssessment &&
-      !technicalAssessment.safeParse(agent.technicalAssessment).success
+      !(market.eligibility === "current_only" ? eodAssessment : technicalAssessment).safeParse(
+        agent.technicalAssessment,
+      ).success
     )
       return reject("invalid_output");
     if (agent.result?.kind === "hypothesis" && !agent.technicalAssessment)
       return reject("missing_technical_assessment");
-  } else if (agent.technicalAssessment || market?.eligibility === "historical_sample") {
+  } else if (agent.technicalAssessment || technicalCapture(market)) {
     return reject("invalid_tool_evidence");
   }
   const schema = agent.technical
-    ? technicalSynthesis
+    ? market?.eligibility === "current_only"
+      ? eodSynthesis
+      : technicalSynthesis
     : market
       ? marketResponse
       : responses.synthesis;

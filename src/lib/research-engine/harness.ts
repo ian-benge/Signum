@@ -21,6 +21,8 @@ import {
   marketResponse,
   technicalResponse,
   technicalSynthesis,
+  eodResponse,
+  eodSynthesis,
   responses,
   separateFacts,
   type Abstention,
@@ -37,7 +39,8 @@ import {
   type ModelRequest,
 } from "./model";
 import type { Research } from "./state";
-import { authorizedMeasurements, boundProcessor, marketBars } from "./market";
+import { authorizedMeasurements, boundProcessor, marketBars, technicalCapture } from "./market";
+import { massiveTechnicalProjection } from "./market-policy";
 import { archiveLicense } from "./equity-archive";
 import {
   remainingTools,
@@ -75,6 +78,8 @@ export interface AgentRun {
   assessment?: Assessment;
   technical?: TechnicalRun;
   technicalAssessment?: Assessment;
+  technicalCompletedAt?: string;
+  synthesisCompletedAt?: string;
   result?: Proposal | Abstention;
   failure?: string;
   rejected?: boolean;
@@ -195,7 +200,7 @@ export function createHarness(options: ResearchOptions, readers?: ToolReaders) {
       !run ||
       !market ||
       !context ||
-      market.eligibility !== "historical_sample" ||
+      !technicalCapture(market) ||
       !verifyMarketQuant(state) ||
       state.agent?.technicalAssessment ||
       run.reads.length !== state.researchAttempts ||
@@ -242,7 +247,9 @@ export function createHarness(options: ResearchOptions, readers?: ToolReaders) {
       (!run ||
         run.context !== context ||
         !market ||
-        market.eligibility !== "historical_sample" ||
+        !technicalCapture(market) ||
+        (market.eligibility === "current_only" &&
+          (context !== "rich" || models[task] !== "gpt-6.3-astra")) ||
         run.pending ||
         state.researchAttempts !== run.reads.length ||
         run.reads.length > maxReads ||
@@ -250,10 +257,7 @@ export function createHarness(options: ResearchOptions, readers?: ToolReaders) {
         (prior && assessments.get(prior) !== JSON.stringify(agent.technicalAssessment)))
     )
       return { agent: { ...agent, failure: "ineligible_market_input" } };
-    if (
-      !context &&
-      (run || prior || task === "technical" || market?.eligibility === "historical_sample")
-    )
+    if (!context && (run || prior || task === "technical" || technicalCapture(market)))
       return { agent: { ...agent, failure: "permission_denied" } };
     if (
       market &&
@@ -294,7 +298,10 @@ export function createHarness(options: ResearchOptions, readers?: ToolReaders) {
             context: run.context,
             investigations: [...run.reads],
             tentativeAssessment: agent.technicalAssessment ?? null,
-            source: archiveLicense.reference,
+            source:
+              market.eligibility === "historical_sample"
+                ? archiveLicense.reference
+                : massiveTechnicalProjection,
             sampleEnd: market.issuer.daily.at(-1)!.endAt,
             adjustment: market.issuer.daily.at(-1)!.adjustment,
             interval: "1d" as const,
@@ -426,13 +433,17 @@ export function createHarness(options: ResearchOptions, readers?: ToolReaders) {
       agent.pending = tool.data;
     } else {
       const schema =
-        task === "technical"
-          ? technicalResponse
-          : run
-            ? technicalSynthesis
-            : market
-              ? marketResponse
-              : responses[task];
+        run && market?.eligibility === "current_only"
+          ? task === "technical"
+            ? eodResponse
+            : eodSynthesis
+          : task === "technical"
+            ? technicalResponse
+            : run
+              ? technicalSynthesis
+              : market
+                ? marketResponse
+                : responses[task];
       const response = schema.safeParse(outcome.data);
       if (!response.success) {
         report?.({ agent: task, ...schemaIssue(response.error) });
@@ -445,6 +456,11 @@ export function createHarness(options: ResearchOptions, readers?: ToolReaders) {
       // Fail early before feeding a bad Catalyst claim to Synthesis. Verify
       // independently repeats this check on the final state.
       const issue = claimIssue(state, agent.supplements, answer);
+      if (!issue && run) {
+        // Record local acceptance of the structured response, never a model-supplied clock.
+        if (task === "technical") agent.technicalCompletedAt = new Date().toISOString();
+        else agent.synthesisCompletedAt = new Date().toISOString();
+      }
       if (!issue && answer.kind === "assessment") assessments.set(answer, JSON.stringify(answer));
       if (issue) {
         agent.rejected = true;

@@ -433,6 +433,46 @@ describe("extended daily technical research", () => {
     expect(rows.relative_to_spy_5_session_pp.evidenceIds).toHaveLength(12);
   });
 
+  it("recovers the same SPY risk for two issuers only with matching return definitions", () => {
+    // Independent reference: pairwise differences, not the engine's centered dot products.
+    // n * (n - 1) gives sample covariance. Reconstruct prices from known simple returns.
+    function covariance(x: number[], y: number[]) {
+      let sum = 0;
+      for (let i = 0; i < x.length; i++)
+        for (let j = 0; j < i; j++) sum += (x[i] - x[j]) * (y[i] - y[j]);
+      return sum / (x.length * (x.length - 1));
+    }
+    const annual = (x: number[]) => 100 * Math.sqrt(252 * covariance(x, x));
+    function path(returns: number[], ticker: string) {
+      const closes = [100];
+      for (const move of returns) closes.push(closes.at(-1)! * (1 + move));
+      // A large move immediately outside the measured window must have no effect.
+      return extendedSeries((i) => (i < 4 ? 25 : closes[i - 4]), ticker);
+    }
+    const index = dates.slice(1).map((_, i) => (i === 7 ? 0.06 : ((i % 5) - 2) / 100));
+    const spy = path(index, "SPY");
+    const implied = [];
+    const mixed = [];
+    for (const slope of [5, -0.7]) {
+      const issuer = index.map((move, i) => slope * move + ((i % 3) - 1) / 200);
+      const rows = measurements(paired(path(issuer, "ABC"), spy));
+      const beta = rows.spy_beta_21_session.value;
+      const rho = rows.spy_correlation_21_session.value;
+      const logVol = annual(issuer.map(Math.log1p));
+      expect(beta).toBeCloseTo(covariance(issuer, index) / covariance(index, index), 11);
+      expect(beta).toBeCloseTo((rho * annual(issuer)) / annual(index), 11);
+      expect(rows.realized_volatility_21_session_pct.value).toBeCloseTo(logVol, 2);
+      expect(rows.realized_volatility_21_session_pct.evidenceIds).toEqual(
+        rows.spy_beta_21_session.evidenceIds.slice(0, 22),
+      );
+      implied.push((rho * annual(issuer)) / beta);
+      mixed.push((rho * logVol) / beta);
+    }
+    expect(implied[0]).toBeCloseTo(annual(index), 10);
+    expect(implied[1]).toBeCloseTo(annual(index), 10);
+    expect(Math.abs(mixed[0] - mixed[1])).toBeGreaterThan(0.1);
+  });
+
   it("suppresses undefined benchmark ratios while preserving zero beta and usable comparisons", () => {
     const flat = extendedSeries(() => 100);
     const variableSpy = extendedSeries((i) => 400 + i, "SPY");

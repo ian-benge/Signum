@@ -4,6 +4,7 @@ import { traceEvent } from "../src/lib/research-engine/trace";
 import { mockProvider, mockReply } from "../src/lib/research-engine/model";
 import { runValidation } from "./research-validation";
 import { researchSettings } from "./research-env";
+import { PersonalReviewError } from "../src/lib/ai/reviewed-grants";
 
 async function main() {
   // Keep the CLI local even if the shell normally enables hosted tracing.
@@ -15,6 +16,10 @@ async function main() {
 
   const args = process.argv.slice(2);
   const scenario = args[0] ?? "--existing";
+  if (scenario === "--personal-eod") {
+    const { runPersonalEod } = await import("./research-market");
+    return runPersonalEod(args.slice(1));
+  }
   if (scenario === "--evaluate") {
     if (
       args.length !== 2 ||
@@ -107,7 +112,7 @@ async function main() {
   }
 }
 
-main().catch(() => {
-  console.error("Research run failed");
+main().catch((error: unknown) => {
+  console.error(error instanceof PersonalReviewError ? error.message : "Research run failed");
   process.exitCode = 1;
 });

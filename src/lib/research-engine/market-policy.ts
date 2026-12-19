@@ -1,4 +1,5 @@
 import { permitsProcessing } from "../ai/evidence-policy";
+import { massiveTechnicalProjection } from "../ai/reviewed-grants";
 import type { MarketBar } from "./market";
 import type { MarketMeasurement } from "./market-quant";
 
@@ -43,17 +44,18 @@ export function modelMeasurements(measurements: readonly MarketMeasurement[], ex
 }
 
 export const marketProjection = "research-market-synthesis@v3";
+export { massiveTechnicalProjection };
 
 export function hasReviewedOpenAIGrant(
   source: MarketBar,
   account?: string,
   processorFingerprint?: string,
+  projection: typeof marketProjection | typeof massiveTechnicalProjection = marketProjection,
 ): boolean {
   const target = {
     application: "research_cli",
     use: "personal_inference",
-    projection:
-      source.provider === "kaggle" ? "research-historical-technical@v1" : marketProjection,
+    projection: source.provider === "kaggle" ? "research-historical-technical@v1" : projection,
     retention: "store_false_default_monitoring_private_output",
     processorFingerprint,
   } as const;

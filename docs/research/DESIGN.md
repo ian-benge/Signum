@@ -2,9 +2,74 @@
 
 Read the [build guide](SIGNUM_CODEX_GUIDE.md), [current handoff](STATUS.md) and [5A.3 execution report](SESSION_5A_3.md). Earlier sessions below are historical records. The latest section supersedes their capability counts, permission decisions, open tasks and diagrams.
 
-## Session 5A.3 · Hosted technical research and application recovery
+## Session 5A.4 · Private end-of-day research
 
-**December 18, 2026, Chicago.** Hosted quantitative inference succeeded on real, historical US equity and ETF data. The model reviewed the end of a fixed sample on November 10, 2017. It did not receive current account data. Both the sample date and today's retrieval time are material.
+The development CLI adds a separate, explicitly selected technical route for current Massive data. See [the handoff](STATUS.md) for the validation record. Session 5A.3 used a historical sample. Its earlier account restrictions remain in effect outside the reviewed personal use below.
+
+### Scope of the review
+
+[Massive Individual Terms, section 7](https://massive.com/legal/individuals-terms-of-service) and [Market Data Terms, sections 1, 3–5 and 8–9](https://massive.com/legal/market-data-terms-of-service) allow a tool to act solely on an eligible individual's behalf, subject to source restrictions. Section 5(c) distinguishes that service from redistribution. Section 5(g) preserves the source restrictions and bars independent reuse or unauthorized training. This review covers private, nonbusiness research by the confirmed nonprofessional subscriber using Stocks Basic Free Individual, with no additional EOD agreement or approval shown. The comparison security is the existing SPY ETF. The workflow neither constructs an index nor licenses a benchmark for publication.
+
+The [UTP policies, page 8](https://www.utpplan.com/DOC/Datapolicies.pdf) distinguish delayed and EOD service from real-time subscriber requirements. The [CTA delayed-data policy, section VI](https://www.ctaplan.com/publicdocs/ctaplan/Policy_Delayed_Market_Data.pdf) allows qualifying delayed stock-data services without an individual display agreement. This review interprets the released daily aggregates as that Basic EOD product. The exchange subscriber schedules restrict further distribution. They grant no general right to send a real-time feed or display data to another entity. If a source-specific restriction applies to this product, stop and reassess. Options, CME, separate exchange products, redistribution, other people, business use and production remain outside scope.
+
+The dedicated project key resolved to the project the subscriber confirmed had feedback, evaluation and fine-tuning, and input/output sharing disabled. [OpenAI Services Agreement, section 4.2](https://openai.com/policies/services-agreement/) limits use of content and requires affirmative agreement for model improvement. This review treats routine security and abuse prevention as service operations. [Standard monitoring](https://developers.openai.com/api/docs/guides/your-data/) can retain content for up to 30 days, subject to legal and safety exceptions. No zero-retention status was assumed. Use only private results. Stop use and promptly delete affected copies, including processor copies, when the license ends, within the 30-day limit in section 8. Never use this grant for training, evaluation sharing or fine-tuning.
+
+### Repeat a personal Massive EOD run
+
+Use a fresh interactive PowerShell terminal at the repository root with dependencies installed. Keep `MASSIVE_API_KEY` and the dedicated, project-scoped `OPENAI_RESEARCH_API_KEY` in the ignored `.env.development.local`. The research key must differ from the Desk and Heatmap keys. Shell variables override the file. Check that demo mode is off, the Massive origin is `https://api.massive.com`, the license scope is `single_user_development` and both research model settings use `gpt-6.3-astra`. The last two model settings default to Astra on this path.
+
+The following runs the local checks, requests a single private NVDA review and clears the temporary shell settings even on failure. Use `AAPL` instead of `NVDA` for a separate run. Each confirmed invocation has its own $1 estimated ceiling.
+
+```powershell
+npm.cmd test -- scripts/research-personal.test.ts src/lib/research-engine/market-quant.test.ts
+if ($LASTEXITCODE -ne 0) { throw "Offline verification failed" }
+try {
+  $env:NODE_ENV = "development"
+  $env:MARKET_DATA_LICENSE_ACKNOWLEDGED = "true"
+  $env:SIGNUM_RESEARCH_LIVE = "1"
+  npm.cmd run research:demo -- --personal-eod NVDA
+} finally {
+  Remove-Item Env:SIGNUM_RESEARCH_LIVE, Env:MARKET_DATA_LICENSE_ACKNOWLEDGED, Env:NODE_ENV -ErrorAction SilentlyContinue
+}
+```
+
+The [CLI](../../scripts/research-market.ts) checks the development configuration. A read-only Astra metadata request verifies model access and displays the last five characters of the actual OpenAI project. It cannot inspect the Massive plan or OpenAI sharing switches. Confirm the conditions on screen only if they still apply to these credentials. Type `AUTHORIZE NVDA` or `AUTHORIZE AAPL` for the selected issuer. Press Enter to decline before market retrieval, token counting or generation. Do not enter a credential at the prompt.
+
+The [registry](../../src/lib/ai/reviewed-grants.ts) creates two immutable grants in the invocation's asynchronous context for the selected issuer and SPY. It binds both key fingerprints, EOD feed and latency, daily interval, personal use, CLI, projection and retention. The policy rechecks authority before counting and generation. Access ends at completion, error or ten minutes, whichever comes first. Ctrl+C stops the process and future requests. A request already transmitted may still be billed. No token, credential binding or reusable consent is saved. A changed key requires a fresh review. Production, hosted, CI and noninteractive execution cannot create a grant. The low-level `--market` flags alone cannot grant permission.
+
+Find the unique JSON filename in `privateReport`. It is under the ignored `.signum/private/` directory. The file contains private reference prices, measurements, evidence IDs, the technical assessment and its alternatives, the separate result and its stage, timing, tool order, verification and usage. It excludes source bars, keys and prompts. Protect these files as licensed material. To remove an individual report, use `Remove-Item -LiteralPath` with the exact filename printed by that run. A fresh capture can change after vendor revisions. A repeated model invocation need not choose the same tools or conclusion.
+
+### Quantitative consistency
+
+The common input is 22 consecutive split-adjusted regular closes, aligned with SPY to form 21 paired observations. For price `P` define simple return `r = P(t)/P(t−1) − 1` and log return `l = ln(1+r)`. The [engine](../../src/lib/research-engine/market-quant.ts) reports sample standard deviation of `l` times `sqrt(252) × 100`, rounded to two decimals. Beta is `cov(r_issuer,r_SPY)/var(r_SPY)` and correlation is Pearson's coefficient on those same **simple** returns. All 21 sessions, including the shortened session, have equal weight.
+
+For a common basis and nonzero variances, `beta = correlation × sigma_issuer / sigma_SPY`. Annualizing both deviations by the same factor cancels it. Matching sample or population divisors cancel too. Use full precision. Substituting log volatility alongside simple-return coefficients breaks the identity, especially after a large asymmetric move. For zero correlation and beta the inverse calculation cannot recover benchmark volatility.
+
+An independent audit reconstructed both bases from fresh captures using pairwise differences and raw moments. For each basis both issuer paths recovered the same benchmark volatility. The dates, adjustment and inclusion of all observations were consistent. Adjusted and unadjusted NVDA closes agreed on all 40 dates. A second venue corroborated all daily directions but cannot certify a consolidated close. A leave-one-out sensitivity check dropped only the largest paired return, without bridging neighboring closes. The production calculation retains that return. Exact observations and the sensitivity results stay in private reports. [Synthetic tests](../../src/lib/research-engine/market-quant.test.ts) check both signs of beta, the 22-close window, the divisor, independent log volatility and the effect of mixing return definitions.
+
+### Forecast clocks and execution
+
+Every timestamp is UTC. [Forecast timing](../../src/lib/research-engine/forecast-timing.ts) explicitly labels close-to-close forecasts as non-executable. Keep the following fields separate in future historical and prospective evaluations.
+
+| Event | Meaning |
+| --- | --- |
+| Reference close and price | The regular-session end and split-adjusted close for each security. This anchors a price-return forecast. It supplies no fill. |
+| Evidence availability | Latest actual receipt among required inputs. Publication remains unknown unless independently documented. A vendor date label or scheduled release is insufficient. |
+| Evidence cutoff | Freeze after all permitted receipts. Exclude any later observations, revisions or documents. |
+| Generation and verification | Local timestamps when the validated technical and synthesis responses became available. Record verification separately. The model cannot supply these clocks. |
+| Earliest eligible execution | For this proposed convention, the first scheduled regular open strictly after verification within the horizon. Missed opens are skipped. No suitable open yields a null timestamp. |
+| Simulated execution price | Null. No simulated trades or profit and loss are computed. Any future simulation needs a contemporaneous eligible price, order timing, liquidity, fees, slippage and corporate-action rules. |
+| Forecast endpoint | Count completed trading sessions after the reference close using the exchange calendar, holidays and early closes. Return null when the calendar does not cover the horizon. A future trading evaluation must separately specify entry, exit and comparable benchmark exposure. |
+
+For a historical backtest, freeze point-in-time data vintages and adjustment factors as available at each decision. A modern backfill cannot establish historical availability. Separate research selection from out-of-sample evaluation. For prospective work, record both roles and their horizons before subsequent prices arrive. Keep abstentions, disagreements and rejected attempts visible to evaluation. A price change before a decision can contribute to the forecast comparison but never to simulated trade performance.
+
+### Direction and disagreement
+
+In the original contemporary run both roles saw the same final set of measurements. Their citations differed. The technical role emphasized evidence against persistence. NVDA synthesis emphasized shorter relative strength and trend recovery, while AAPL synthesis emphasized the intraday rebound and possible mean reversion. These explanations summarize the reported evidence. The model's internal decision process is unknown.
+
+Version 1 asked for an original hypothesis and a challenge to the initial reading. That framing could reward reversal. The evidence selector filtered by type, availability and permissions, without selecting positive values. No example hypothesis entered these technical requests. The fictional positive-event fixture is outside this graph. Two disagreements cannot establish a statistical bias.
+
+Version 2 explicitly permits agreement and disagreement. Both roles can predict outperformance, underperformance or a bounded neutral spread against SPY, or abstain for insufficient evidence. A directional or neutral view must cite the issuer return and a benchmark spread. Neutrality is a falsifiable range whose boundary uses a cited spread. Each role has a separate stance and horizon. Schema and citation checks cannot prove prose consistency or predictive accuracy. Offline tests hold the evidence fixed across the four outcomes and also permit opposing conclusions. They establish representability, not equal empirical probabilities.
 
 ### Research data flow
 
@@ -24,13 +89,13 @@ flowchart TD
   C --> S
   S --> G{"Eligible issuer return and approved destinations?"}
   G -->|No| L["Local synthesis · cause unresolved"]
-  G -->|Approved historical sample| T["TechnicalModel · Astra"]
+  G -->|Approved archive or paired Massive EOD technical projection| T["TechnicalModel · Astra"]
   T -->|Proposed read| B{"Supervisor · new, useful, permitted, within budget?"}
   B -->|Yes| R["FollowUp · select more verified facts locally"]
   R --> S
   B -->|No| L
   T -->|Checked assessment| H["SynthesisModel · Astra"]
-  G -->|Separately granted current feed| H
+  G -->|Separately granted single-pass projection| H
   T -->|Abstain, rejected or failed| L
   H --> L
   L --> V["Verify · recompute and check claims, timestamps and citations"]
@@ -52,13 +117,14 @@ The [market contract](../../src/lib/research-engine/market.ts) retains instrumen
 | Live regular-session price | Alpaca supports completed five-minute bars on an eligible real-time feed. Require the latest closed bucket and the actual open for an open-to-mark return. | IEX is a single venue. A delayed daily bar must clear its delay. A stale or missing intraday mark cannot masquerade as current. |
 | Latest released daily history | Massive uses an EOD boundary of 20:15 New York time. Prices use regular hours. From December 7, 2026 the daily label is 21:00 ET on the preceding date. | The app's default subscription labels cannot establish actual coverage. Daily volume includes extended trading. Do not combine pre-change and overnight-inclusive volume windows. |
 
-Current providers request 65 calendar days once per instrument and keep up to 40 consecutive completed sessions. The calendar covers 2024–2027. Truncate at missing or duplicate days. Reject an unsupported adjustment, invalid OHLC, future receipt or incomplete bar. A missing SPY window removes only the affected comparisons. Align every pair on symbol, interval, provider, feed, currency, adjustment and both endpoints. The [feature inventory](SESSION_5A_3.md#7-quantitative-feature-inventory) gives units and warm-ups.
+Current providers request 65 calendar days once per instrument and keep up to 40 consecutive completed sessions. The calendar covers 2024–2027. Truncate at missing or duplicate days. Reject an unsupported adjustment, invalid OHLC, future receipt or incomplete bar. A missing SPY window removes the affected comparisons. For the paired Massive technical route, a missing or stale benchmark blocks both OpenAI endpoints. Align every pair on symbol, interval, provider, feed, currency, adjustment and both endpoints. The [feature inventory](SESSION_5A_3.md#7-quantitative-feature-inventory) gives units and warm-ups.
 
 ### What can leave Signum
 
 [Central permissions](../../src/lib/ai/evidence-policy.ts) separate local computation, current personal research, personal inference, production inference, storage, historical replay, redistribution and tracing. A product surface is a prerequisite. A destination-specific decision is still necessary. No historical vintage, new persistence, shared output or hosted trace is enabled. No account-backed external grant ships in [reviewed-grants.ts](../../src/lib/ai/reviewed-grants.ts).
 
-- **Current account feeds** retain the existing eight-kind projection ceiling. A reviewed grant would need exact account, processor, interval, feed, latency, symbol, license scope, projection, retention, time and destination matches. Grant counting and generation separately. An operator toggle cannot grant rights.
+- **Single-pass current feeds** retain the existing eight-kind projection ceiling. Grants require exact account, processor, interval, feed, latency, symbol, license scope, projection, retention, time and destination matches. Grant counting and generation separately. An operator toggle cannot grant rights.
+- **Personal Massive technical research** uses `--personal-eod` with the rich context, a dedicated Astra key for both roles, development mode, explicit shell billing consent, acknowledged `single_user_development` scope and a time-limited review in the registry. The credential fingerprints must match the actual calls. `research-massive-eod-technical@v2` requires the chosen NVDA or AAPL issuer and SPY, each with at least 22 consecutive split-adjusted daily bars through the latest released date. No fallback is allowed. Both series must remain authorized. It uses the technical allowlist of 18 relative measures and withholds raw bars, dollar changes, dollar averages and absolute volume from OpenAI. Missing comparable volume windows remove their tools. Earlier grants cannot authorize this route.
 - **Public historical files** have a separate 18-kind projection restricted to the reviewed bytes and local personal CLI. For every metric, resolve every original bar and recheck the capture, digest, permission and processor at both HTTP boundaries. Send compact observations, measurement methods, windows, limitations and evidence availability. Withhold absolute dollars, raw prices, volumes, credentials and portfolio data. The issuer return is mandatory. The benchmark is optional.
 - **Application AI** receives a purpose-specific projection. A server-created binding covers the exact prompts, schema, task and category across orchestration, fallback and retry. Web research uses independently constructed public company groups or explicitly selected public discovery topics. Local code matches article URLs, holdings, timing and direction. Desk commentary uses controlled concepts. Report editors see possible scenarios and section roles, while the app selects the relevant question and adds figures and citations locally. See the [application comparison](SESSION_5A_3.md#6-before-and-after).
 
@@ -68,7 +134,9 @@ The [technical tools](../../src/lib/research-engine/technical.ts) reveal only ne
 
 The [OpenAI transport](../../src/lib/research-engine/openai.ts) counts the same evidence, tools and schema it will generate against. It uses stateless Responses requests, `store: false`, default service tier and no redirects. The archive CLI caps an invocation at $1, six generations, 40,000 total tokens, 3,000 output tokens per turn, 45 s per turn, 180 s per graph and zero retries. The ordinary $0.15 and prior development $0.50 ceilings remain. Session spending was tracked across invocations in the [execution ledger](SESSION_5A_3.md#13-cost-and-latency).
 
-[Verify](../../src/lib/research-engine/market-verification.ts) independently rebuilds all measurements using the shared arithmetic. It checks identities, receipt order, windows, methods and input IDs. [Claim validation](../../src/lib/research-engine/claims.ts) reselects the permitted view and requires the exact rounded tuple and citation set. An accepted hypothesis still requires human review. Prose heuristics can catch some unsupported assertions but cannot prove meaning, causality or future results. The two NVDA runs proposed opposing directions with matching facts.
+The personal EOD route retains the $1 ceiling, token total, turn count and graph deadline. It allows 4,096 output tokens and 85 seconds per turn, with no automatic retry. Generation uses [explicit caching with no breakpoints](https://developers.openai.com/api/docs/guides/prompt-caching) to avoid cache writes. A new process has a new budget. Track aggregate spending separately.
+
+[Verify](../../src/lib/research-engine/market-verification.ts) independently rebuilds all measurements using the shared arithmetic. It checks identities, receipt order, windows, methods and input IDs. [Claim validation](../../src/lib/research-engine/claims.ts) reselects the permitted view and requires the exact rounded tuple and citation set. An accepted hypothesis still requires human review. Prose heuristics can catch some unsupported assertions but cannot prove meaning, causality or future results. The two historical NVDA runs proposed opposing directions with matching facts.
 
 ---
 

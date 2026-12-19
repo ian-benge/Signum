@@ -7,7 +7,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as registry from "../src/lib/ai/reviewed-grants";
 import type { ProcessingGrant } from "../src/lib/ai/evidence-policy";
 import { credentialFingerprint } from "../src/lib/research-engine/market-source";
-import { marketProjection } from "../src/lib/research-engine/market-policy";
+import {
+  marketProjection,
+  massiveTechnicalProjection,
+} from "../src/lib/research-engine/market-policy";
+import { resetUsageStore } from "../src/lib/market-data/usage";
 import * as settings from "./research-env";
 import { marketSettings } from "./research-env";
 import { runMarket } from "./research-market";
@@ -38,6 +42,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetUsageStore();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -126,6 +131,8 @@ it("projects only the market settings and respects the shell over the local file
 
 it.each([
   ["NVDA", "--provider", "massive", "--reads", "4"],
+  ["JPM", "--provider", "massive", "--live", "--context", "rich"],
+  ["NVDA", "--provider", "massive", "--live", "--context", "light"],
   ["NVDA", "--provider", "alpaca", "--context", "light"],
   ["NVDA", "--provider", "massive", "--provider", "kaggle"],
   ["NVDA", "--provider", "kaggle", "--reads", "5"],
@@ -370,3 +377,148 @@ it.each([
   if (summary) expect(output).not.toMatch(/Need more context|105\.25|1234567|"response"|"value"/);
   else expect(output).toContain('"response":"abstain"');
 });
+
+it.each(["rich", "legacy", "wrong_key", "restricted_spy", "stale_spy", "revoked", "team"])(
+  "isolates the paired Massive technical grant (%s)",
+  async (scenario) => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("SIGNUM_RESEARCH_LIVE", "1");
+    vi.stubEnv("VERCEL", undefined);
+    vi.setSystemTime(new Date("2026-12-19T06:00:00Z"));
+    const env = marketSettings(directory, {
+      ...acknowledged,
+      MASSIVE_API_KEY: "mock-massive",
+      MARKET_DATA_LICENSE_SCOPE: scenario === "team" ? "internal_team" : "single_user_development",
+    });
+    const config = settings.researchSettings(directory, acknowledged, "gpt-6.3-astra");
+    vi.spyOn(settings, "marketSettings").mockReturnValue(env);
+    vi.spyOn(settings, "researchSettings").mockReturnValue(config);
+    const grants: ProcessingGrant[] = (["openai_count", "openai"] as const).map((destination) => ({
+      reference: "simulated-eod",
+      provider: "massive",
+      feed: "eod",
+      latency: "eod",
+      interval: "1d",
+      licenseScopeId: "massive:" + env.MARKET_DATA_LICENSE_SCOPE,
+      accountFingerprint: credentialFingerprint(
+        "massive",
+        scenario === "wrong_key" ? "another" : env.MASSIVE_API_KEY!,
+      ),
+      processorFingerprint: credentialFingerprint("openai", config.key!),
+      revoked: false,
+      validFrom: "2026-12-19",
+      expiresAt: "2026-12-20",
+      symbols: scenario === "restricted_spy" ? ["NVDA"] : ["NVDA", "SPY"],
+      use: "personal_inference",
+      application: "research_cli",
+      destination,
+      projection: scenario === "legacy" ? marketProjection : massiveTechnicalProjection,
+      retention: "store_false_default_monitoring_private_output",
+    }));
+    const registrySpy = vi.spyOn(registry, "reviewedGrants").mockReturnValue(grants);
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const sent: string[] = [];
+    let turns = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init: RequestInit) => {
+        const url = new URL(input);
+        if (url.origin === "https://api.massive.com") {
+          const ticker = url.pathname.split("/")[4];
+          const results = Array.from({ length: 40 }, (_, i) => new Date(Date.UTC(2026, 10, 9 + i)))
+            .filter(
+              (d) =>
+                d.getUTCDay() % 6 &&
+                d.getUTCDate() !== 26 &&
+                !(
+                  scenario === "stale_spy" &&
+                  ticker === "SPY" &&
+                  d.toISOString().startsWith("2026-12-18")
+                ),
+            )
+            .map((d, i) => ({
+              t: d.getTime() + (d.toISOString().slice(0, 10) >= "2026-12-07" ? 2 : 5) * 3600000,
+              o: 101,
+              h: 150,
+              l: 98,
+              c: 100 + (ticker === "SPY" ? i % 3 : i),
+              v: 1234567 + i,
+            }));
+          return Response.json({ ticker, adjusted: true, results });
+        }
+        sent.push(String(init.body));
+        if (url.pathname.endsWith("input_tokens")) {
+          if (scenario === "revoked") registrySpy.mockReturnValue([]);
+          return Response.json({ input_tokens: 2000 });
+        }
+        const call = {
+          type: "function_call",
+          name: "compareBenchmarkPerformance",
+          arguments: JSON.stringify({ symbol: "NVDA" }),
+        };
+        const message = {
+          type: "message",
+          content: [
+            {
+              type: "output_text",
+              text: JSON.stringify({
+                result: {
+                  kind: "abstain",
+                  missingInformation: ["Longer trend confirmation is missing."],
+                },
+              }),
+            },
+          ],
+        };
+        return Response.json({
+          status: "completed",
+          usage: { input_tokens: 2000, output_tokens: 60 },
+          output: [turns++ ? message : call],
+        });
+      }),
+    );
+    const before = process.exitCode;
+    try {
+      await runMarket([
+        "--symbol",
+        "NVDA",
+        "--provider",
+        "massive",
+        "--live",
+        "--context",
+        "rich",
+        "--explain",
+      ]);
+      const output = log.mock.calls.flat().join("\n");
+      if (scenario !== "rich") {
+        expect(process.exitCode).toBe(1);
+        expect(sent).toHaveLength(scenario === "revoked" ? 1 : 0);
+        return;
+      }
+      expect(process.exitCode, output).toBe(before);
+      expect(sent).toHaveLength(4);
+      for (const body of sent) {
+        expect(body).not.toMatch(
+          /kaggle|retrospective study|volume_shares|change_usd|sma_20_session_usd|bar-|mock-massive|test-model-secret|1234567/,
+        );
+        expect(body).toContain("latest released");
+        expect(body).toContain("relative_to_spy_5_session_pp");
+      }
+      expect(JSON.parse(sent[1])).toMatchObject({
+        model: "gpt-6.3-astra",
+        store: false,
+        max_output_tokens: 4096,
+        prompt_cache_options: { mode: "explicit" },
+      });
+      expect(JSON.parse(sent[0]).input).not.toContain("spy_beta_21_session");
+      expect(JSON.parse(sent[2]).input).toContain("spy_beta_21_session");
+      expect(output).toContain('"eligibility":"current_only"');
+      expect(output).toContain('"modelReview":"abstained"');
+      expect(output).toContain('"tools":["compareBenchmarkPerformance"]');
+      expect(output).toContain("Longer trend confirmation is missing.");
+    } finally {
+      process.exitCode = before;
+    }
+  },
+);

@@ -1,4 +1,7 @@
 import type { ProcessingGrant, SourceRights } from "./evidence-policy";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash } from "node:crypto";
+import { createInterface } from "node:readline/promises";
 
 // The publisher explicitly released this version under CC0. The reviewed
 // identity here is the file content, not a user's subscription or API key.
@@ -42,9 +45,135 @@ export function permitsReviewedArchive(
   );
 }
 
-// Add only reviewed provider terms bound to the actual source and processor
-// credentials. Issue separate entries for counting and generation. An
-// operator setting, subscription name or client request cannot add grants.
+export const massiveTechnicalProjection = "research-massive-eod-technical@v2";
+
+export function credentialFingerprint(provider: string, key: string) {
+  return createHash("sha256")
+    .update(provider + "\0" + key)
+    .digest("hex");
+}
+
+// Only descendants of the reviewed CLI invocation can see these grants.
+// A detached async task must lose the grant when the invocation returns.
+const reviews = new AsyncLocalStorage<{
+  active: boolean;
+  entries: readonly ProcessingGrant[];
+}>();
+
+function localDevelopment() {
+  return (
+    process.env.NODE_ENV === "development" &&
+    !process.env.VERCEL &&
+    !process.env.CI &&
+    process.env.SIGNUM_RESEARCH_LIVE === "1"
+  );
+}
+
+// Only these fixed local messages may cross the CLI error boundary.
+export class PersonalReviewError extends Error {}
+
+export async function withPersonalEodReview(
+  issuer: "NVDA" | "AAPL",
+  massiveKey: string,
+  researchKey: string,
+  run: () => Promise<void>,
+) {
+  if (
+    !localDevelopment() ||
+    !process.stdin.isTTY ||
+    !process.stdout.isTTY ||
+    !["NVDA", "AAPL"].includes(issuer) ||
+    !massiveKey.trim() ||
+    !researchKey.startsWith("sk-proj-") ||
+    reviews.getStore()
+  ) {
+    throw new PersonalReviewError(
+      "Interactive local development review required.",
+    );
+  }
+  const model = "gpt-6.3-astra";
+  const response = await fetch("https://api.openai.com/v1/models/" + model, {
+    headers: { Authorization: "Bearer " + researchKey },
+    redirect: "error",
+    cache: "no-store",
+    signal: AbortSignal.timeout(10000),
+  });
+  const project = response.headers.get("openai-project");
+  if (
+    !response.ok ||
+    !project ||
+    !/^proj_[a-zA-Z0-9_-]{6,}$/.test(project) ||
+    (await response.json()).id !== model
+  ) {
+    throw new PersonalReviewError(
+      "Cannot verify the research project. No inference was requested.",
+    );
+  }
+  const prompt = createInterface({
+    input: process.stdin,
+    output: process.stdout,
+  });
+  const phrase = "AUTHORIZE " + issuer;
+  try {
+    const answer = await prompt.question(
+      [
+        "One private " +
+          issuer +
+          " vs SPY EOD run. Astra project ending " +
+          project.slice(-5) +
+          ".",
+        "Confirm your Massive key is Stocks Basic Free Individual and you qualify as a nonprofessional.",
+        "Confirm personal nonbusiness use only, no other recipients or additional EOD restrictions.",
+        "Confirm feedback, evaluation/fine-tuning and API input/output sharing are off for this project.",
+        "Allow OpenAI token counting and generation on selected indicators, with standard abuse monitoring.",
+        "No response storage or cache writes. Estimated spend ceiling $1. Ctrl+C stops future calls.",
+        "Type " +
+          phrase +
+          " to confirm all conditions and proceed, or Enter to cancel. ",
+      ].join("\n"),
+    );
+    if (answer !== phrase || !localDevelopment())
+      throw new PersonalReviewError(
+        "Review cancelled. No inference was requested.",
+      );
+  } finally {
+    prompt.close();
+  }
+  const now = Date.now();
+  const review = {
+    active: true,
+    entries: (["openai_count", "openai"] as const).map(
+      (destination): ProcessingGrant =>
+        Object.freeze({
+          reference: "personal-stocks-basic-eod-v2",
+          accountFingerprint: credentialFingerprint("massive", massiveKey),
+          processorFingerprint: credentialFingerprint("openai", researchKey),
+          validFrom: new Date(now).toISOString(),
+          expiresAt: new Date(now + 10 * 60_000).toISOString(),
+          revoked: false,
+          provider: "massive",
+          licenseScopeId: "massive:single_user_development",
+          feed: "eod",
+          latency: "eod",
+          interval: "1d",
+          symbols: Object.freeze([issuer, "SPY"]),
+          use: "personal_inference",
+          application: "research_cli",
+          destination,
+          projection: massiveTechnicalProjection,
+          retention: "store_false_default_monitoring_private_output",
+        } as const),
+    ),
+  };
+  Object.freeze(review.entries);
+  try {
+    await reviews.run(review, run);
+  } finally {
+    review.active = false;
+  }
+}
+
 export function reviewedGrants(): readonly ProcessingGrant[] {
-  return [];
+  const review = reviews.getStore();
+  return localDevelopment() && review?.active ? review.entries : [];
 }

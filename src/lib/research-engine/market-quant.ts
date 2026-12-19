@@ -246,7 +246,7 @@ export function marketMeasurements(market: MarketEvidence): MarketMeasurement[] 
         "spy_beta_21_session",
         beta,
         "coefficient",
-        "Covariance of issuer and SPY daily simple returns divided by SPY return variance over 21 paired sessions.",
+        "Covariance of issuer and SPY daily simple returns divided by SPY simple-return variance over 21 paired sessions. The beta identity uses simple-return standard deviations, unlike the log-return volatility shown separately.",
         paired,
       );
     }

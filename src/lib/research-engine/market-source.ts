@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { credentialFingerprint } from "../ai/reviewed-grants";
 import type { Env } from "@/lib/env";
 import { assertSurfaceAllowed, licenseConfigFromEnv } from "@/lib/market-data/licensing";
 import { rotationSchedule } from "@/lib/market-data/rotation";
@@ -66,11 +66,7 @@ export function sourceAccount(read: MarketRead) {
   return accounts.get(read);
 }
 
-export function credentialFingerprint(provider: string, key: string) {
-  return createHash("sha256")
-    .update(provider + "\0" + key)
-    .digest("hex");
-}
+export { credentialFingerprint };
 const providerByOrigin = new Map([
   ["https://data.alpaca.markets", "alpaca"],
   ["https://api.massive.com", "massive"],

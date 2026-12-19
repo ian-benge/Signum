@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { assertResearchRequest } from "./harness";
 import { credentialFingerprint } from "./market-source";
+import { massiveTechnicalProjection } from "./market-policy";
 import { modelIds, type ModelProvider, type ModelRequest } from "./model";
 import { ToolInput, toolDescriptions } from "./tools";
 import { technicalDescriptions } from "./technical";
@@ -124,6 +125,10 @@ export function openAIProvider(
           {
             ...inputFor(request),
             store: false,
+            // No explicit breakpoints. Avoid cache writes for private EOD evidence.
+            ...(request.context.technical?.source === massiveTechnicalProjection && {
+              prompt_cache_options: { mode: "explicit" },
+            }),
             service_tier: "default",
             max_output_tokens: request.maxTokens,
           },

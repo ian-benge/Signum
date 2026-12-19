@@ -6,7 +6,7 @@ import { createNewsSearch, followUp } from "./follow-up";
 import { createHarness, superviseAgents, type ResearchOptions } from "./harness";
 import { syntheticReaders } from "./tools";
 import { catalyst, loadSnapshot, marketSnapshot, quant, supervise, synthesize } from "./nodes";
-import { MarketEvidenceSchema, type MarketEvidence } from "./market";
+import { MarketEvidenceSchema, technicalCapture, type MarketEvidence } from "./market";
 import {
   ResearchState,
   RunSchema,
@@ -39,7 +39,7 @@ export function createResearchGraph(
 export function createMarketResearchGraph(market: MarketEvidence, options?: ResearchOptions) {
   MarketEvidenceSchema.parse(market);
   if (options && !market.aiAllowed) throw new Error("Market AI input is not permitted");
-  if (options && !!options.technical !== (market.eligibility === "historical_sample"))
+  if (options && !!options.technical !== technicalCapture(market))
     throw new Error("Research role does not match the approved projection");
   return localGraph(marketSnapshot(market), undefined, options);
 }
@@ -75,7 +75,7 @@ function localGraph(
       });
       if (!market) return updates;
       // A consumer must not be able to change tracing or mutate the evidence
-      // between market nodes. At most four archive reads and six model turns.
+      // between market nodes. At most four technical reads and six model turns.
       const completed = [];
       for await (const update of updates) completed.push(update);
       check();

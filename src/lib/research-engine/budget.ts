@@ -22,7 +22,7 @@ export const comparisonLimits = Limits.extend({
   maxModelCalls: z.int().min(0).max(3).default(3),
 });
 
-// Only used by the local, version-pinned historical CLI. At most four
+// Only used by the local, version-pinned technical CLI. At most four
 // non-repeating reads, an assessment and synthesis. Never retry a verdict.
 export const technicalLimits = comparisonLimits.extend({
   maxIterations: z.int().min(2).max(6).default(6),

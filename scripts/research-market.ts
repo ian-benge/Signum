@@ -1,4 +1,9 @@
+import { mkdirSync, lstatSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import { marketFacts } from "../src/lib/research-engine/claims";
+import { forecastTiming } from "../src/lib/research-engine/forecast-timing";
+import { withPersonalEodReview } from "../src/lib/ai/reviewed-grants";
 import { surfaceAllows } from "../src/lib/ai/evidence-policy";
 import { assertLocalExecution } from "../src/lib/research-engine/execution";
 import { createMarketResearchGraph } from "../src/lib/research-engine/graph";
@@ -16,7 +21,10 @@ import {
   credentialFingerprint,
 } from "../src/lib/research-engine/market-source";
 import { modelIds } from "../src/lib/research-engine/model";
-import { modelMeasurements } from "../src/lib/research-engine/market-policy";
+import {
+  massiveTechnicalProjection,
+  modelMeasurements,
+} from "../src/lib/research-engine/market-policy";
 import { archiveLicense, isArchiveSymbol } from "../src/lib/research-engine/equity-archive";
 import { latestTechnicalFindings, technicalView } from "../src/lib/research-engine/technical";
 import { openAIProvider } from "../src/lib/research-engine/openai";
@@ -52,7 +60,42 @@ function report(value: object) {
   console.log(JSON.stringify(value));
 }
 
-export async function runMarket([flag, ticker, ...flags]: string[]) {
+export async function runPersonalEod(args: string[]) {
+  const symbol = args[0]?.toUpperCase();
+  if (args.length !== 1 || (symbol !== "NVDA" && symbol !== "AAPL"))
+    return stop("Use --personal-eod NVDA or --personal-eod AAPL.");
+  if (
+    process.env.NODE_ENV !== "development" ||
+    process.env.VERCEL ||
+    process.env.CI ||
+    process.env.SIGNUM_RESEARCH_LIVE !== "1" ||
+    !process.stdin.isTTY ||
+    !process.stdout.isTTY
+  )
+    return stop("Use an interactive development terminal with SIGNUM_RESEARCH_LIVE=1.");
+  assertLocalExecution(true);
+  const env = marketSettings();
+  const research = researchSettings(process.cwd(), process.env, "gpt-6.3-astra");
+  if (
+    env.DEMO_MODE ||
+    env.MARKET_DATA_LICENSE_SCOPE !== "single_user_development" ||
+    !env.MARKET_DATA_LICENSE_ACKNOWLEDGED ||
+    !env.MASSIVE_API_KEY ||
+    !/^https:\/\/api\.massive\.com\/?$/.test(env.MASSIVE_API_BASE_URL) ||
+    !research.key?.startsWith("sk-proj-") ||
+    research.technicalModel !== "gpt-6.3-astra" ||
+    research.synthesisModel !== "gpt-6.3-astra"
+  )
+    return stop("Check the personal Massive EOD settings and dedicated Astra project key.");
+  await withPersonalEodReview(symbol, env.MASSIVE_API_KEY, research.key, () =>
+    runMarket(
+      ["--symbol", symbol, "--provider", "massive", "--live", "--context", "rich", "--explain"],
+      true,
+    ),
+  );
+}
+
+export async function runMarket([flag, ticker, ...flags]: string[], savePrivate = false) {
   const synthetic = flag === "--fictional" && ticker === "--live" && flags.length === 0;
   function option(name: string) {
     const i = flags.indexOf(name);
@@ -63,11 +106,13 @@ export async function runMarket([flag, ticker, ...flags]: string[]) {
   const contextOption = option("--context");
   const readOption = option("--reads");
   const context = contextOption ?? "light";
+  const eod = provider === "massive" && flags.includes("--live") && context === "rich";
+  const technical = archive || eod;
   const reads = readOption ?? "4";
   const explain = flags.includes("--explain");
   if (
     (provider !== undefined && !["alpaca", "massive", "kaggle"].includes(provider)) ||
-    (!archive && (contextOption !== undefined || readOption !== undefined)) ||
+    (!technical && (contextOption !== undefined || readOption !== undefined)) ||
     (context !== "light" && context !== "rich") ||
     !/^[0-4]$/.test(reads) ||
     (explain && flags.includes("--summary"))
@@ -100,6 +145,8 @@ export async function runMarket([flag, ticker, ...flags]: string[]) {
   if (process.env.NODE_ENV === undefined) Object.assign(process.env, { NODE_ENV: "development" });
   if (archive && !isArchiveSymbol(symbol.data))
     return stop("Kaggle v3 supports NVDA, AAPL, JPM, XOM and SPY.");
+  if (eod && !["NVDA", "AAPL"].includes(symbol.data))
+    return stop("Personal Massive technical research is limited to NVDA or AAPL with SPY.");
   const env = synthetic || archive ? null : marketSettings();
   if (env && (provider === "massive" || provider === "alpaca")) {
     env.MARKET_DATA_PRIMARY = provider;
@@ -117,6 +164,8 @@ export async function runMarket([flag, ticker, ...flags]: string[]) {
       "gpt-6.3-astra",
     );
     if (!key) return stop("A dedicated OPENAI_RESEARCH_API_KEY is required.");
+    if (eod && (technicalModel !== "gpt-6.3-astra" || synthesisModel !== "gpt-6.3-astra"))
+      return stop("Personal Massive technical research requires Astra for both roles.");
     processor = credentialFingerprint("openai", key);
     options = {
       provider: openAIProvider(key, explain ? (error) => report({ http: error }) : undefined),
@@ -124,7 +173,7 @@ export async function runMarket([flag, ticker, ...flags]: string[]) {
         onDiagnostic: ({ agent, field, reason, rule }) =>
           report({ diagnostic: { agent, field, reason, rule } }),
       }),
-      ...(archive && { technical: context }),
+      ...(technical && { technical: context }),
       models: {
         technical: modelIds.parse(technicalModel),
         catalyst: modelIds.parse(catalystModel),
@@ -138,9 +187,9 @@ export async function runMarket([flag, ticker, ...flags]: string[]) {
         maxRetries: 0,
         maxToolCalls: 0,
         maxTokens: 20_000,
-        maxOutputTokens: 3_000,
-        timeoutMs: 45_000,
-        ...(archive && {
+        maxOutputTokens: eod ? 4_096 : 3_000,
+        timeoutMs: eod ? 85_000 : 45_000,
+        ...(technical && {
           maxModelCalls: Number(reads) + 2,
           maxIterations: Number(reads) + 2,
           maxToolCalls: Number(reads),
@@ -156,7 +205,14 @@ export async function runMarket([flag, ticker, ...flags]: string[]) {
   const market = archive
     ? await captureEquityArchive(symbol.data, processor).catch(() => null)
     : env
-      ? await captureMarket(symbol.data, env, createMarketSource(env), undefined, processor)
+      ? await captureMarket(
+          symbol.data,
+          env,
+          createMarketSource(env),
+          undefined,
+          processor,
+          eod ? massiveTechnicalProjection : undefined,
+        )
       : fictionalMarket(processor!);
   if (!market)
     return stop(
@@ -183,7 +239,9 @@ export async function runMarket([flag, ticker, ...flags]: string[]) {
     currentPersonalResearch:
       issuer.daily.length >= 2 &&
       issuer.daily.every((bar) => surfaceAllows(bar, "current_personal_research")),
-    ...(archive && { archiveLicense, context, maxInvestigations: Number(reads) }),
+    ...(archive && { archiveLicense }),
+    ...(technical && { context, maxInvestigations: Number(reads) }),
+    ...(eod && { projection: massiveTechnicalProjection }),
     cutoff: market.cutoff,
     createdAt: market.createdAt,
     session: market.session,
@@ -269,6 +327,12 @@ export async function runMarket([flag, ticker, ...flags]: string[]) {
       }),
     authorizedContext: summary ? authorized.map((item) => item.kind) : marketFacts(authorized),
     tools: agent?.technical?.reads ?? [],
+    ...(eod &&
+      !summary && {
+        attempts: budget?.attempts,
+        permittedMeasurements: marketFacts(allowed),
+        requiresReview: review?.requiresReview,
+      }),
     modelCalls: budget?.modelCalls ?? 0,
     inputTokens: budget?.inputTokens ?? 0,
     outputTokens: budget?.outputTokens ?? 0,
@@ -288,6 +352,86 @@ export async function runMarket([flag, ticker, ...flags]: string[]) {
     if (!agent || (review?.status !== "review_required" && review?.status !== "abstained")) {
       return stop("Market synthesis did not pass verification.");
     }
-    if (!summary) preview(agent);
+    if (!summary && eod) {
+      const verifiedAt = new Date().toISOString();
+      const timing =
+        agent.result?.kind === "hypothesis" && agent.synthesisCompletedAt
+          ? forecastTiming(
+              issuer.daily.at(-1)!.endAt,
+              bars
+                .map((bar) => bar.receivedAt)
+                .sort()
+                .at(-1)!,
+              market.cutoff,
+              agent.synthesisCompletedAt,
+              verifiedAt,
+              agent.result.prediction.timeframe.count,
+            )
+          : null;
+      const output = {
+        assessment: agent.technicalAssessment ?? null,
+        technicalCompletedAt: agent.technicalCompletedAt,
+        synthesisCompletedAt: agent.synthesisCompletedAt,
+        resultStage: agent.synthesisCompletedAt ? "synthesis" : "technical",
+        result: agent.result,
+        timing,
+      };
+      report(output);
+      if (savePrivate) {
+        // A dedicated, Git-ignored directory. Do not follow a junction or
+        // overwrite a prior report. Never serialize source bars or credentials.
+        const base = join(process.cwd(), ".signum");
+        for (const dir of [base, join(base, "private")]) {
+          mkdirSync(dir, { recursive: true, mode: 0o700 });
+          const stat = lstatSync(dir);
+          if (!stat.isDirectory() || stat.isSymbolicLink())
+            throw new Error("Unsafe private output directory");
+        }
+        const file = ".signum/private/" + market.symbol + "-" + randomUUID() + ".json";
+        writeFileSync(
+          join(process.cwd(), file),
+          JSON.stringify(
+            {
+              ...output,
+              symbol: market.symbol,
+              comparison: "SPY",
+              projection: massiveTechnicalProjection,
+              cutoff: market.cutoff,
+              issuer: series(issuer.daily),
+              benchmark: series(benchmark!.daily),
+              referencePrices: {
+                issuer: issuer.daily.at(-1)!.close,
+                SPY: benchmark!.daily.at(-1)!.close,
+              },
+              measurements: measurements.map(
+                ({ kind, id, value, unit, method, startAt, endAt }) => ({
+                  kind,
+                  id,
+                  value,
+                  unit,
+                  method,
+                  startAt,
+                  endAt,
+                }),
+              ),
+              sent: marketFacts(authorized),
+              limitations: market.limitations,
+              tools: agent.technical?.reads,
+              verification: verdict.reason,
+              review: review.status,
+              reviewReason: review.reason,
+              requiresReview: review.requiresReview,
+              checkedIds: verdict.checkedIds.length,
+              attempts: budget?.attempts,
+              estimatedUsd: (budget?.estimatedNanoUsd ?? 0) / 1e9,
+            },
+            null,
+            2,
+          ) + "\n",
+          { flag: "wx", mode: 0o600 },
+        );
+        report({ privateReport: file });
+      }
+    } else if (!summary) preview(agent);
   }
 }
