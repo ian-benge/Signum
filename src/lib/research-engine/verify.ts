@@ -1,16 +1,40 @@
-import { snapshotIds, type Research } from "./state";
+import { inPriceWindow, isEligible } from "./evidence";
+import type { Research } from "./state";
 
-// Verify trusts only the eligible snapshot. Neither branch's summary is an input.
+// Recheck both sources without trusting the specialists or the Supervisor's decision.
 export function verify({
+  symbol,
+  cutoff,
   snapshot,
+  followUpFindings,
   hypothesis,
-}: Pick<Research, "snapshot" | "hypothesis">): Pick<Research, "verdict"> {
+}: Pick<Research, "symbol" | "cutoff" | "snapshot" | "followUpFindings" | "hypothesis">): Pick<
+  Research,
+  "verdict"
+> {
   const { previousClose, latest, article } = snapshot;
   const { observation, candidate, inference } = hypothesis;
-  const checkedIds = snapshotIds(snapshot);
+  const checkedIds: string[] = [];
   const rejected = {
     verdict: { checkedIds, status: "rejected", reason: "unsupported_claim" },
   } as const;
+
+  const run = { symbol, cutoff };
+  const seen = new Set<string>();
+  for (const item of [...Object.values(snapshot), ...followUpFindings]) {
+    if (!item) continue;
+    if (!isEligible(run, item) || seen.has(item.id)) return rejected;
+    seen.add(item.id);
+    checkedIds.push(item.id);
+  }
+  // Validate even uncited findings. Synthesis may select just one of several matches.
+  if (
+    followUpFindings.some(
+      (item) => item.event !== "contract_award" || !inPriceWindow(snapshot, item),
+    )
+  ) {
+    return rejected;
+  }
 
   if (!previousClose || !latest || latest.observedAt <= previousClose.observedAt) {
     if (observation || candidate || inference) return rejected;
@@ -27,15 +51,10 @@ export function verify({
   ) {
     return rejected;
   }
-  if (
-    candidate &&
-    (!article ||
-      candidate.evidenceId !== article.id ||
-      candidate.event !== article.event ||
-      article.publishedAt <= previousClose.observedAt ||
-      article.publishedAt > latest.observedAt)
-  ) {
-    return rejected;
+  if (candidate) {
+    const cited = [article, ...followUpFindings].find((item) => item?.id === candidate.evidenceId);
+    if (!cited || candidate.event !== cited.event || !inPriceWindow(snapshot, cited))
+      return rejected;
   }
   if (!inference)
     return { verdict: { checkedIds, status: "unresolved", reason: "no_supported_reaction" } };

@@ -12,7 +12,7 @@ const source = {
   availableAt: utc.nullish(),
 };
 const price = z.object({ ...source, observedAt: utc, price: z.number().positive() }).readonly();
-const article = z
+export const ArticleSchema = z
   .object({
     ...source,
     publishedAt: utc,
@@ -25,7 +25,7 @@ export const SnapshotSchema = z
   .object({
     previousClose: price.nullable(),
     latest: price.nullable(),
-    article: article.nullable(),
+    article: ArticleSchema.nullable(),
   })
   .readonly();
 
@@ -45,6 +45,14 @@ export const ResearchState = new StateSchema({
   snapshot: SnapshotSchema,
   quant: z.object({ observation: observation.nullable() }),
   catalyst: z.object({ candidate: candidate.nullable() }),
+  researchAttempts: z.union([z.literal(0), z.literal(1)]),
+  maxResearchAttempts: z.literal(1),
+  researchDecision: z.enum(["follow_up", "synthesize"]),
+  missingEvidence: z.enum(["prices", "news"]).nullable(),
+  followUpFindings: z.array(ArticleSchema).readonly(),
+  terminationReason: z
+    .enum(["snapshot_match", "follow_up_match", "missing_prices", "budget_exhausted"])
+    .nullable(),
   hypothesis: z.strictObject({
     observation: observation.nullable(),
     candidate: candidate.nullable(),
@@ -64,6 +72,7 @@ export const ResearchState = new StateSchema({
 });
 
 export type Research = typeof ResearchState.State;
+export type Article = z.infer<typeof ArticleSchema>;
 export type Snapshot = z.infer<typeof SnapshotSchema>;
 export type Run = z.infer<typeof RunSchema>;
 

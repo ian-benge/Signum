@@ -26,3 +26,12 @@ export const exampleSnapshot = {
     event: "contract_award",
   },
 } satisfies Snapshot;
+
+// A separate index can contain a timely article that the initial snapshot omitted.
+export const followUpArticle = {
+  ...exampleSnapshot.article,
+  id: "news-2",
+  publishedAt: "2026-12-18T14:32:00.000Z",
+  availableAt: exampleRun.cutoff,
+  headline: "Quillflux Robotics announces a new distribution center contract",
+};

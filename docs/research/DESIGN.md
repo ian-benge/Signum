@@ -1,8 +1,8 @@
 # Signum Research Engine
 
-Session 1 mapped Signum at `1068d92`. Session 2 added an isolated, offline [LangGraph workflow](../../src/lib/research-engine/graph.ts). The two groups below have no runtime connection. See the [build guide](SIGNUM_CODEX_GUIDE.md) for scope and the [handoff](STATUS.md) for results.
+Session 1 mapped Signum at `1068d92`. Session 2 added the offline graph. Session 3 adds a deterministic Supervisor and one read-only follow-up. See the [build guide](SIGNUM_CODEX_GUIDE.md) for scope and the [handoff](STATUS.md) for checks and next steps.
 
-**The key decision is who waits for whom.** Synthesis waits for Quant and Catalyst. Desk Intelligence, notifications and dashboard requests can finish even if research never starts. The only research source today is a fictional fixture. A later authorized reader will need to report lag and missing inputs explicitly.
+**Who waits for whom?** Supervisor waits for Quant and Catalyst. Synthesis waits for the final research decision. The CLI and tests are the only callers. No Desk request, alert, dashboard or scheduled job waits for this graph.
 
 ```mermaid
 flowchart TB
@@ -14,50 +14,78 @@ flowchart TB
     T["Position opened or closed"] --> P["Opt-in trade mail"]
     C["Active theme members + Yahoo bars + SPY"] --> R["Market Rotation"]
   end
-  subgraph Offline["Session 2 · local process only"]
-    Start([START]) --> S["LoadSnapshot · filter at cutoff"]
+  subgraph Offline["Session 3 · local process only"]
+    Start([START]) --> S["LoadSnapshot · fixed cutoff · 0 of 1 spent"]
     F["QFLX fixture"] -. private input .-> S
     S --> X["Quant"]
     S --> Y["Catalyst"]
-    X -->|quant| J["Synthesis · wait for both"]
-    Y -->|catalyst| J
-    J -->|hypothesis| V["Verify against snapshot"]
-    V -->|verdict| Done([END])
+    X -->|observation| J["Join both specialists"]
+    Y -->|candidate| J
+    J --> U{"Supervisor"}
+    U -->|follow_up| L["FollowUp · filter and spend attempt"]
+    I["Read-only news index"] -. private input .-> L
+    L -->|findings · 1 of 1 spent| U
+    U -->|synthesize| H["Synthesis · once"]
+    H --> V["Verify against both sources"]
+    V --> Done([END])
   end
 ```
 
-## Run and read the first graph
+## Run the offline graph
 
-From the repository root with dependencies installed, these commands run offline.
+Run each PowerShell command independently from the repository root with dependencies installed. No credentials or network access are needed.
 
 ```powershell
 npm.cmd run research:demo
+npm.cmd run research:demo -- --follow-up
 npm.cmd run research:demo -- --no-news
+npm.cmd run research:demo -- --late
+npm.cmd run research:demo -- --unknown
+npm.cmd run research:demo -- --missing-prices
 npm.cmd test -- src/lib/research-engine
 ```
 
-1. **Start with the evidence** in [fixture.ts](../../src/lib/research-engine/fixture.ts). Fictional Quillflux Robotics (QFLX) goes from $100 to $104. A contract award was published at 14:30 UTC and first available at 14:31. The price observed at 14:34:58 becomes available exactly at the 14:35 cutoff on December 18, 2026.
-2. **Read the contract** in [state.ts](../../src/lib/research-engine/state.ts). `RunSchema` limits caller input to symbol and cutoff. LangGraph's `StateSchema` gives each shared field a channel with a Zod validator. TypeScript derives `Research` from the same definition. A node returns a partial update. For example, Quant writes only `{ quant: { observation } }`. Each channel has one writer per step, so the default replacement behavior suffices. A custom reducer would be needed to combine concurrent writes to one field.
-3. **Follow the wiring** in [graph.ts](../../src/lib/research-engine/graph.ts). `StateGraph` is a builder. Each `addNode` pairs a name with a function. Each `addEdge` specifies when a function can run. Two edges out of LoadSnapshot schedule both branches in one execution step, called a super-step. Each reads the same snapshot. The single `addEdge(["Quant", "Catalyst"], "Synthesis")` waits for both completions. LangGraph applies both updates before Synthesis runs once. A completed branch can report a null finding.
-4. **Trace a claim** through [nodes.ts](../../src/lib/research-engine/nodes.ts) and [verify.ts](../../src/lib/research-engine/verify.ts). The loader filters the private fixture before it enters state. Quant calculates the observed +4%. Catalyst reads a structured event tag. Synthesis considers a contract award only within the price interval and infers a possible positive reaction only for a gain. Verify independently checks the return, citation roles, event and timing against the frozen snapshot. A fabricated +50% with valid IDs is rejected. The cause always stays unknown.
-5. **Run it** with [research-demo.ts](../../scripts/research-demo.ts). `compile()` validates the wiring and produces a reusable graph. `await graph.invoke(exampleRun)` executes it and returns the final state. The demo uses `stream` with `streamMode: "updates"` instead, executing once and receiving each completed node's write. [trace.ts](../../src/lib/research-engine/trace.ts) prints only the node, evidence IDs and status.
-6. **Inspect the proof** in [graph.test.ts](../../src/lib/research-engine/graph.test.ts). Both branches signal that they started before either can finish. The test releases one, observes LangGraph emit its update, checks Synthesis has zero calls, then releases the other and checks for exactly one call. It repeats with the order reversed. This proves concurrent scheduling without assuming a duration or multiple CPU threads.
+### Observed execution traces
 
-### Example traces
+The [CLI](../../scripts/research-demo.ts) streams one execution per command. [traceEvent](../../src/lib/research-engine/trace.ts) projects each write to `node`, `evidenceIds` and `status`. Never print the full update. The table condenses the six traces. All start with LoadSnapshot and the two specialists, then end with one Synthesis and one Verify. Either specialist may finish first.
 
-The CLI prints JSON lines. These are the same fields from two runs, arranged side by side. Either branch can finish first.
+| Scenario | Supervisor statuses in order | FollowUp IDs | Verify IDs | Verdict |
+| --- | --- | --- | --- | --- |
+| Default or `--existing` | snapshot_match | skipped | close-1, price-1, news-1 | supported |
+| `--follow-up` | follow_up → follow_up_match | news-2 | close-1, price-1, news-2 | supported |
+| `--no-news` | follow_up → budget_exhausted | ∅ | close-1, price-1 | unresolved |
+| `--late` | follow_up → budget_exhausted | ∅ | close-1, price-1 | unresolved |
+| `--unknown` | follow_up → budget_exhausted | ∅ | close-1, price-1 | unresolved |
+| `--missing-prices` | missing_prices | skipped | close-1 | unresolved |
 
-| Node | With article · IDs and status | Without article · IDs and status |
-| --- | --- | --- |
-| LoadSnapshot | close-1, price-1, news-1 · completed | close-1, price-1 · completed |
-| Catalyst | news-1 · completed | ∅ · completed |
-| Quant | close-1, price-1 · completed | close-1, price-1 · completed |
-| Synthesis | close-1, price-1, news-1 · completed | close-1, price-1 · completed |
-| Verify | close-1, price-1, news-1 · supported | close-1, price-1 · unresolved |
+The successful follow-up emitted these JSON lines. Notice that Catalyst finished with no news and its original result stayed intact.
 
-`supported` means the evidence makes a positive reaction plausible. It cannot establish causality. Removing the article or moving its availability one millisecond past the cutoff preserves +4% and leaves the explanation unresolved. With either price missing, the observation is null. Two equal prices yield a measured 0%.
+```jsonl
+{"node":"LoadSnapshot","evidenceIds":["close-1","price-1"],"status":"completed"}
+{"node":"Catalyst","evidenceIds":[],"status":"completed"}
+{"node":"Quant","evidenceIds":["close-1","price-1"],"status":"completed"}
+{"node":"Supervisor","evidenceIds":[],"status":"follow_up"}
+{"node":"FollowUp","evidenceIds":["news-2"],"status":"completed"}
+{"node":"Supervisor","evidenceIds":[],"status":"follow_up_match"}
+{"node":"Synthesis","evidenceIds":["close-1","price-1","news-2"],"status":"completed"}
+{"node":"Verify","evidenceIds":["close-1","price-1","news-2"],"status":"supported"}
+```
 
-**Exercise.** In [fixture.ts](../../src/lib/research-engine/fixture.ts), predict which IDs reach Synthesis if you change only the article's `availableAt` to `2026-12-18T14:35:00.001Z`. Run the demo, compare it with `--no-news`, then restore the timestamp. Which line in [graph.ts](../../src/lib/research-engine/graph.ts) still requires Catalyst to finish?
+### Read the code in execution order
+
+1. **Follow the edges** in [graph.ts](../../src/lib/research-engine/graph.ts). `compile()` checks the wiring. Each `invoke` or `stream` starts a fresh run. Two outgoing edges from LoadSnapshot schedule Quant and Catalyst in the same LangGraph step. The diagram's join is one array edge, `addEdge(["Quant", "Catalyst"], "Supervisor")`. Both updates become visible before Supervisor runs. A null finding counts as a completed branch.
+2. **Inspect the inputs** in [fixture.ts](../../src/lib/research-engine/fixture.ts) and [state.ts](../../src/lib/research-engine/state.ts). Quillflux Robotics (QFLX) rises from $100 to $104. The last observation is at 14:34:58 UTC and becomes available at the 14:35 cutoff. The separate news index can hold an article the initial snapshot omitted. `RunSchema` accepts only symbol and cutoff. The graph keeps private copies of the fixtures. Each node returns a partial update to typed state channels.
+3. **Step through Supervisor** in [nodes.ts](../../src/lib/research-engine/nodes.ts). With no valid price pair, news cannot fill the gap. Otherwise `selectCandidate` looks for a contract award within the measured interval. A match ends the search. A missing match allows one lookup if budget remains. Supervisor checks for success before exhaustion so a hit on the last attempt counts.
+4. **Separate deciding from routing.** Supervisor writes `researchDecision`. LangGraph calls `routeResearch` with that update applied. The map passed to `addConditionalEdges` translates `follow_up` to FollowUp and `synthesize` to Synthesis. Only one successor runs. Adding an unconditional edge to Synthesis would also schedule it while research was pending.
+5. **Trace the loop** in [follow-up.ts](../../src/lib/research-engine/follow-up.ts) and [evidence.ts](../../src/lib/research-engine/evidence.ts). The fake index searches by symbol and publication time. The node checks first availability, event, price window and IDs before writing results. Even an empty response changes attempts from 0 to 1. The return edge goes directly to Supervisor, bypassing the join and initialization. The remaining budget falls from 1 to 0 on the only cycle. Supervisor can run at most twice, giving six node completions without a search or eight with one. No recursion error is needed to stop.
+6. **Check the claim** in [nodes.ts](../../src/lib/research-engine/nodes.ts) and [verify.ts](../../src/lib/research-engine/verify.ts). Synthesis keeps Quant's observation and takes the first eligible matching article in fixture order. Verify rechecks timing, issuer and ID uniqueness across both sources, checks even uncited follow-up findings, recomputes the return and resolves the cited event. It ignores the routing decision and specialist summaries. A genuine article with a fabricated +50% return fails. A gain and a matching award support only a possible positive reaction. Cause stays unknown.
+7. **Read the proofs** in [graph.test.ts](../../src/lib/research-engine/graph.test.ts). Two promise gates force each specialist to finish first in turn. Other tests exhaust the update stream, count search and synthesis calls, and run one compiled graph concurrently at two cutoffs. One invocation can find the article while the other exhausts its own budget.
+
+### Walk one state transition
+
+For `--follow-up`, LoadSnapshot initializes attempts to 0 and findings to an empty array. Catalyst returns null. Supervisor writes `follow_up`, missing evidence `news` and a null termination reason. FollowUp accepts `news-2` and spends the attempt. On the second visit, Supervisor writes `synthesize`, clears the gap and records `follow_up_match`. With `--late`, the lookup returns the same publication but the node drops it. The second visit keeps the gap and records `budget_exhausted`. Both hypotheses retain +4%. A missing price yields a null observation. Two equal prices yield 0%.
+
+**Exercise.** Compare `followUpArticle.availableAt` in [fixture.ts](../../src/lib/research-engine/fixture.ts) with the one-millisecond change in [research-demo.ts](../../scripts/research-demo.ts). Which check in `isEligible` excludes the late article? Explain why a 09:30 publication first available at 09:40 cannot support a 09:35 run, even if the search executes later.
 
 ## Trace 1 · A holding moves
 
@@ -136,7 +164,7 @@ Follow a **fictional** equity up 4% during regular trading. Assume it is open, p
 - [FedWatch](../../src/lib/market-data/fedwatch/service.ts) uses New York Fed target context, optional official CME data, or delayed Yahoo ZQ futures and CME settlements. Preserve source, delay, `asOf`, `quoteAsOf` and missingness.
 - [Desk calendar](../../src/lib/market-data/catalyst-calendar-load.ts) combines Forex Factory, stored events and optional Finnhub. Desk selects up to 12 events from two hours before to 48 hours ahead. [Catalyst Radar](../../src/lib/market-data/catalyst-week.ts) adds official schedules and Nasdaq prints, reporting partial loads. [FRED](../../src/lib/providers/fred/macro.ts) is a separate macro adapter. Historical revisions still need to be dated.
 
-## Session 2 shared state and integration boundary
+## Session 3 shared state and integration boundary
 
 The [research library](../../src/lib/research-engine/) runs in Node without Next.js request state. The CLI and tests are its only callers. Keep future privileged adapters on the server and separate from delivery. Forecasts, benchmarks, persistent run IDs and source version history remain future work.
 
@@ -146,17 +174,22 @@ The [research library](../../src/lib/research-engine/) runs in Node without Next
 | `snapshot` | LoadSnapshot | Read-only previous close, latest price and article, each nullable |
 | `quant` | Quant | Observed return and ordered price IDs, or null observation |
 | `catalyst` | Catalyst | Contract award and article ID, or null candidate |
+| `researchAttempts`, `maxResearchAttempts` | LoadSnapshot, then FollowUp updates attempts only | Start at 0 of 1. Only a search spends the attempt |
+| `researchDecision` | Supervisor | `follow_up` or `synthesize`, read by the router |
+| `missingEvidence` | Supervisor | `prices`, `news` or null when a match exists |
+| `followUpFindings` | LoadSnapshot, then FollowUp | Initially empty. Separate read-only, validated articles with unique IDs |
+| `terminationReason` | Supervisor | Null while searching, then `snapshot_match`, `follow_up_match`, `missing_prices` or `budget_exhausted` |
 | `hypothesis` | Synthesis | Observation, candidate, possible reaction and explicit unknown cause |
 | `verdict` | Verify | Supported, unresolved or rejected, with reason and checked IDs |
 
-**Why split outputs?** Two branches writing one summary can erase each other's work. Separate fields make completion order irrelevant. A join lets Synthesis run once after both finish. An explicit unknown is a completed result. An absent branch is unfinished. Verification can preserve an observed price change while rejecting the proposed explanation.
+**Why split outputs?** Quant and Catalyst write separate channels in parallel. Sequential updates replace a channel's previous value. The two visits to Supervisor can therefore change the decision without a reducer. With at most one lookup, FollowUp can replace the initial empty findings array. The snapshot and original specialist results remain intact.
 
-**Where autonomy belongs later.** Start with fixed routing so failures are reproducible. Then allow one bounded follow-up, followed by model choices among approved read-only tools. Synthesis can propose competing explanations and original predictions across horizons. Application code owns evidence eligibility, permissions, budgets and stopping. Introduce Rotation and Macro only after their inputs are attributable. Independent risk review should receive minimal authorized aggregates. Keep private holdings, member data and secrets out of model inputs and traces.
+**Session 4 handoff.** The policy in `supervise` and the mapping in `routeResearch` are separate. A future mock-backed model can propose an approved lookup, a hypothesis, a missing fact or abstention. Validate the proposal with Zod, then have application code enforce the tool list, permissions, original cutoff, remaining budget and stopping rules. Any extra request must draw from the same invocation's budget. Keep deterministic verification of citation roles and claim support. A match ends the search even when the measured return is negative and the verdict remains unresolved. No model interface or calls are part of Session 3.
 
 **What is missing before historical evaluation.** Capture eligible versions, contemporaneous membership and the eligible universe, including omitted candidates. Keep immutable, idempotent runs with cutoff, input IDs, model and prompt versions, costs, duration, rejected and inconclusive results. Append outcomes separately by horizon and benchmark. Compare unsupported claims, missed evidence, latency and cost against a single-model baseline on the same inputs. Separate repeatable signals from one-off events. No such end-to-end ledger was found.
 
 ## Read and verify
 
-The checkout uses npm, [strict TypeScript](../../tsconfig.json) and [Vitest in Node](../../vitest.config.mts) with `@/` resolving to `src/`. Session 2 used Node 24.17.0, Next.js 16.3.0, TypeScript 5.9.3, Vitest 4.1.10 and tsx 4.23.12. LangGraph 1.8.1 and Core 1.3.7 share the existing Zod 4.4.3. The [Graph API overview](https://docs.langchain.com/oss/javascript/langgraph/graph-api) explains steps, state and reducers.
+The checkout uses npm, [strict TypeScript](../../tsconfig.json) and [Vitest in Node](../../vitest.config.mts) with `@/` resolving to `src/`. Session 3 used Node 24.17.0, Next.js 16.3.0, TypeScript 5.9.3, Vitest 4.1.10 and tsx 4.23.12. LangGraph 1.8.1 and Core 1.3.7 share the existing Zod 4.4.3. The [Graph API overview](https://docs.langchain.com/oss/javascript/langgraph/graph-api) explains steps, state and reducers.
 
 Start with [attribution tests](../../src/lib/intelligence/attribution.test.ts), [book-alert tests](../../src/lib/desk-intel/book-alerts.test.ts) and [rotation tests](../../src/lib/market-data/rotation.test.ts). Then inspect [model fallback](../../src/lib/desk-intel/generate.test.ts), [admin review permissions](../../src/app/api/intel/research/route.test.ts), [review caching](../../src/lib/desk-intel/research.test.ts) and [rotation UI](../../src/components/dashboard/MarketRotation.test.tsx). The missing integration proof is a slow or failed research source leaving notification behavior and latency unchanged.
