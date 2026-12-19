@@ -3,10 +3,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { MoreHorizontal, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { ChipToggle } from "@/components/ui/ChipToggle";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Panel } from "@/components/ui/Panel";
 import { StaleBanner } from "@/components/ui/StaleBanner";
@@ -17,16 +16,14 @@ import {
 } from "@/components/positions/BrokerageConnect";
 import type { PositionFormValues } from "@/components/positions/PositionFormDialog";
 import { useSnapshotRefresh } from "@/components/positions/useSnapshotRefresh";
+import { useBookLedger } from "@/components/positions/useBookLedger";
 import { PositionActivity } from "@/components/positions/PositionActivity";
-import {
-  PastPositionsMetrics,
-  PositionsAttribution,
-  PositionsMetricsStrip,
-} from "@/components/positions/PositionsSummary";
+import { ClosedTradeHistory } from "@/components/positions/ClosedTradeHistory";
+import { PositionsMetricsStrip } from "@/components/positions/PositionsSummary";
 import { PositionsOwnerTabs } from "@/components/positions/PositionsOwnerTabs";
 import { PositionsBookTabs } from "@/components/positions/PositionsBookTabs";
 import { PositionsTable } from "@/components/positions/PositionsTable";
-import { PositionsPrivacyProvider, useHideValues } from "@/components/positions/privacy-context";
+import { PositionsPrivacyProvider, useHideValues, usePositionsPrivacy } from "@/components/positions/privacy-context";
 import { PositionsValuePrivacyToggle } from "@/components/positions/PositionsPrivacy";
 import { PositionsTrustStrip } from "@/components/positions/PositionsTrustStrip";
 import { TradeEmailsToggle } from "@/components/positions/TradeEmailsToggle";
@@ -37,9 +34,11 @@ import {
 } from "@/lib/positions/assemble";
 import { applyCloseToBook, PositionCloseError } from "@/lib/positions/close";
 import { mergePolledSnapshot } from "@/lib/positions/coverage";
-import { omitOwnerPersonalMetrics } from "@/lib/positions/privacy";
+import { isOwnPositionsBook, omitOwnerPersonalMetrics } from "@/lib/positions/privacy";
 import { chicagoDateKey } from "@/lib/market-data/bars-window";
-import { isClosedWithinLookback } from "@/lib/positions/closed-window";
+import { closedLotChicagoDate } from "@/lib/positions/closed-window";
+import { bookWindowStart } from "@/lib/positions/book-ledger";
+import { clampBookPnlWindow } from "@/lib/positions/value-privacy";
 import { buildPositionActivity } from "@/lib/positions/math";
 import {
   UNASSIGNED_OWNER_ID,
@@ -94,13 +93,26 @@ function VisibleBookRisk({ tickers }: { tickers: string[] }) {
   return hidden ? null : <BookRiskPanel openTickers={tickers} />;
 }
 
-export function PositionsWorkspace({
-  initial,
-  initialTicker = null,
-}: {
+type PositionsWorkspaceProps = {
   initial: PositionsSnapshot;
   initialTicker?: string | null;
-}) {
+  localLive?: boolean;
+};
+
+export function PositionsWorkspace(props: PositionsWorkspaceProps) {
+  return (
+    <PositionsPrivacyProvider>
+      <PositionsWorkspaceInner {...props} />
+    </PositionsPrivacyProvider>
+  );
+}
+
+function PositionsWorkspaceInner({
+  initial,
+  initialTicker = null,
+  localLive = false,
+}: PositionsWorkspaceProps) {
+  const { pnlWindow: storedWindow } = usePositionsPrivacy();
   const [snapshot, setSnapshot] = useState(initial);
   const [book, setBook] = useState<PositionRecord[]>(() =>
     recordsFromSnapshot(initial),
@@ -136,15 +148,11 @@ export function PositionsWorkspace({
     return match?.id ?? null;
   });
   const [formMode, setFormMode] = useState<"add" | "edit" | null>(null);
-  const [confirmBrokerageAdd, setConfirmBrokerageAdd] = useState(false);
-  const [moreOpen, setMoreOpen] = useState(false);
+  const [moveToBookId, setMoveToBookId] = useState("");
   const [showFillTape, setShowFillTape] = useState(false);
-  const [closedScope, setClosedScope] = useState<"auto" | "today" | "all">(
-    "auto",
-  );
   const [viewBusy, setViewBusy] = useState(false);
+  const [historyRevision, setHistoryRevision] = useState(0);
   const [pollError, setPollError] = useState<string | null>(null);
-  const moreRef = useRef<HTMLDivElement>(null);
   const [submitting, setSubmitting] = useState(false);
   const [closing, setClosing] = useState(false);
   const [feedback, setFeedback] = useState<{
@@ -191,7 +199,7 @@ export function PositionsWorkspace({
     snapshot.ownerId === snapshot.viewerId && snapshot.brokerage
       ? snapshot.brokerage
       : viewerBrokerage;
-  const ownBook = snapshot.ownerId === snapshot.viewerId;
+  const ownBook = isOwnPositionsBook(snapshot);
   const viewedBrokerage = ownBook
     ? currentViewerBrokerage ?? snapshot.brokerage
     : snapshot.brokerage;
@@ -205,6 +213,24 @@ export function PositionsWorkspace({
   }, [accountValueForBook, snapshot]);
   const selected =
     displaySnapshot.positions.find((row) => row.id === selectedId) ?? null;
+  const activeBookRow = snapshot.books.find((row) => row.id === snapshot.bookId);
+  const savedBookId = snapshot.persistence === "supabase" && !snapshot.ownerLocked
+    ? activeBookRow?.id
+    : undefined;
+  const savedHistoryRevision = `${historyRevision}:${activeBookRow?.positionCount}:${activeBookRow?.fees}:${snapshot.summary.closedCount}:${snapshot.summary.realizedPnl}`;
+  const bookLedger = useBookLedger(
+    ownBook ? savedBookId ?? null : null,
+    savedHistoryRevision,
+  );
+  const snaptradeBook = activeBookRow?.source === "snaptrade";
+  const canRemoveBrokerageAccount = ownBook && Boolean(
+    viewedBrokerage?.connections.some((connection) =>
+      connection.accounts.some((account) => account.bookId === snapshot.bookId),
+    ),
+  );
+  const canManageManualLots = snapshot.canEdit && !!activeBookRow && !snaptradeBook;
+  const manualBooks = snapshot.books.filter((row) => row.source !== "snaptrade");
+  const canMoveSelected = snapshot.canEdit && snaptradeBook && !!selected && selected.source !== "snaptrade";
 
   function mergeOwnerBooks(
     server: PositionBook[],
@@ -271,13 +297,15 @@ export function PositionsWorkspace({
       ),
     [displaySnapshot.positions, query, side],
   );
-  const pastClosedRows = useMemo(
-    () =>
-      closedRows.filter((row) =>
-        isClosedWithinLookback(row, new Date(displaySnapshot.asOf)),
-      ),
-    [closedRows, displaySnapshot.asOf],
-  );
+  const pnlWindow = clampBookPnlWindow(storedWindow, ownBook);
+  const through = bookLedger?.kind === "ready"
+    ? bookLedger.ledger.through
+    : chicagoDateKey(displaySnapshot.asOf);
+  const closedFrom = bookWindowStart(pnlWindow, through);
+  const pastClosedRows = useMemo(() => closedRows.filter((row) => {
+    const date = closedLotChicagoDate(row);
+    return date != null && date <= through && (!closedFrom || date >= closedFrom);
+  }), [closedFrom, closedRows, through]);
   const activity = useMemo(
     () => buildPositionActivity([...openRows, ...closedRows]),
     [closedRows, openRows],
@@ -297,12 +325,11 @@ export function PositionsWorkspace({
   function inspectLot(id: string) {
     setQuery("");
     setSide("all");
-    setClosedScope("auto");
     setSelectedId(id);
     window.requestAnimationFrame(() => {
       const row = document.getElementById(`position-row-${id}`);
       row?.scrollIntoView({ block: "center" });
-      row?.querySelector("button")?.focus({ preventScroll: true });
+      (row?.querySelector("button") ?? row)?.focus({ preventScroll: true });
     });
   }
 
@@ -313,7 +340,6 @@ export function PositionsWorkspace({
     setSide("all");
     setViewBusy(true);
     setPollError(null);
-    setClosedScope("auto");
     const preferred = requestedBookId || lastBookByOwner[ownerId] || undefined;
     try {
       if (demo && preferred && sessionBooks[preferred]) {
@@ -566,17 +592,6 @@ export function PositionsWorkspace({
   );
 
   useEffect(() => {
-    if (!moreOpen) return;
-    function onPointer(event: MouseEvent) {
-      if (!moreRef.current?.contains(event.target as Node)) setMoreOpen(false);
-    }
-    window.addEventListener("mousedown", onPointer);
-    return () => {
-      window.removeEventListener("mousedown", onPointer);
-    };
-  }, [moreOpen]);
-
-  useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing || event.ctrlKey ||
           event.metaKey || event.altKey || (event.key !== "/" && event.key !== "Escape")) return;
@@ -595,9 +610,6 @@ export function PositionsWorkspace({
         if (!filter) return;
         event.preventDefault();
         filter.focus();
-      } else if (moreOpen) {
-        setMoreOpen(false);
-        moreRef.current?.querySelector("button")?.focus();
       } else if (selectedId) {
         document.getElementById(`position-row-${selectedId}`)?.querySelector("button")?.focus();
         setSelectedId(null);
@@ -605,9 +617,10 @@ export function PositionsWorkspace({
     }
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [moreOpen, selectedId]);
+  }, [selectedId]);
 
   async function handleCreate(values: PositionFormValues) {
+    if (!canManageManualLots) return;
     setSubmitting(true);
     setFeedback(null);
     try {
@@ -626,7 +639,6 @@ export function PositionsWorkspace({
           notes: values.notes || null,
           ownerId: snapshot.ownerId,
           bookId: snapshot.bookId || undefined,
-          confirmManualOnBrokerageBook: confirmBrokerageAdd || undefined,
         }),
       });
       const payload = (await response.json()) as {
@@ -675,7 +687,7 @@ export function PositionsWorkspace({
   }
 
   async function handleEdit(values: PositionFormValues) {
-    if (!selected) return;
+    if (!canManageManualLots || !selected || selected.source === "snaptrade") return;
     setSubmitting(true);
     setFeedback(null);
     try {
@@ -755,7 +767,7 @@ export function PositionsWorkspace({
     closeDate: string;
     quantity: number;
   }) {
-    if (!selected) return;
+    if (!canManageManualLots || !selected || selected.source === "snaptrade") return;
     setClosing(true);
     setFeedback(null);
     try {
@@ -820,6 +832,36 @@ export function PositionsWorkspace({
       });
     } finally {
       setClosing(false);
+    }
+  }
+
+  async function handleMoveManualLot() {
+    if (!canMoveSelected || !selected || !manualBooks.some((book) => book.id === moveToBookId)) return;
+    setSubmitting(true);
+    setFeedback(null);
+    try {
+      const response = await fetch(`/api/positions/${selected.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ moveToBookId }),
+      });
+      const payload = (await response.json()) as {
+        snapshot?: PositionsSnapshot;
+        error?: string;
+      };
+      if (!response.ok || !payload.snapshot) throw new Error(payload.error ?? "Move failed.");
+      const next = payload.snapshot;
+      rememberLots(bookKey, book.filter((row) => row.id !== selected.id));
+      rememberLots(next.bookId, recordsFromSnapshot(next));
+      rememberOwnerBooks(next.ownerId, next.books);
+      setSnapshot(next);
+      setLastBookByOwner((current) => ({ ...current, [next.ownerId]: next.bookId }));
+      setMoveToBookId("");
+      setFeedback({ tone: "success", message: "Lot moved to the manual book. You can edit or close it there." });
+    } catch (error) {
+      setFeedback({ tone: "error", message: error instanceof Error ? error.message : "Move failed." });
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -920,10 +962,15 @@ export function PositionsWorkspace({
 
   async function handleDeleteBook(id: string) {
     const removed = snapshot.books.find((book) => book.id === id);
+    const removeBrokerage = removed?.source === "snaptrade";
+    const failureMessage = removeBrokerage
+      ? "Unable to remove the brokerage account."
+      : "Unable to delete the book.";
     setBookBusy(true);
     setFeedback(null);
     try {
-      const response = await fetch(`/api/positions/books/${id}`, {
+      const bookPath = `/api/positions/books/${encodeURIComponent(id)}`;
+      const response = await fetch(removeBrokerage ? `${bookPath}/brokerage-account` : bookPath, {
         method: "DELETE",
       });
       const payload = (await response.json()) as {
@@ -932,7 +979,7 @@ export function PositionsWorkspace({
         error?: string;
       };
       if (!response.ok)
-        throw new Error(payload.error ?? "Unable to delete the book.");
+        throw new Error(payload.error ?? failureMessage);
       setSessionBooks((current) => {
         const next = { ...current };
         delete next[id];
@@ -946,6 +993,7 @@ export function PositionsWorkspace({
       const lotCount = payload.deletedLots ?? removed?.positionCount ?? 0;
       const title = removed?.title ?? "book";
       if (payload.snapshot) {
+        if (removeBrokerage) setViewerBrokerage(payload.snapshot.brokerage);
         setSnapshot(payload.snapshot);
         rememberLots(
           payload.snapshot.bookId,
@@ -969,7 +1017,9 @@ export function PositionsWorkspace({
       setFeedback({
         tone: "success",
         message:
-          lotCount > 0
+          removeBrokerage
+            ? `Removed ${title} from Positions.`
+            : lotCount > 0
             ? `Deleted ${title} and ${lotCount} ${lotCount === 1 ? "lot" : "lots"}.`
             : `Deleted ${title}.`,
       });
@@ -977,7 +1027,7 @@ export function PositionsWorkspace({
       setFeedback({
         tone: "error",
         message:
-          error instanceof Error ? error.message : "Unable to delete the book.",
+          error instanceof Error ? error.message : failureMessage,
       });
     } finally {
       setBookBusy(false);
@@ -1031,10 +1081,6 @@ export function PositionsWorkspace({
     }
   }
 
-  const activeBookRow = snapshot.books.find(
-    (row) => row.id === snapshot.bookId,
-  );
-  const snaptradeBook = activeBookRow?.source === "snaptrade";
   const openLotCount = displaySnapshot.positions.filter(
     (row) => row.status === "open",
   ).length;
@@ -1042,25 +1088,21 @@ export function PositionsWorkspace({
     (row) => row.status === "closed",
   ).length;
   const flatBook =
-    !snapshot.ownerLocked && openLotCount === 0 && closedLotCount > 0;
+    !snapshot.ownerLocked && openLotCount === 0 &&
+    (closedLotCount > 0 || (activeBookRow?.positionCount ?? 0) > 0);
   const emptyBook = openLotCount === 0 && closedLotCount === 0;
   const sameDayRoundTrips =
     flatBook && (displaySnapshot.summary.closedAverageHoldingDays ?? 0) < 1;
-  const chicagoToday = chicagoDateKey(displaySnapshot.asOf);
-  const todayClosedRows = closedRows.filter(
-    (row) =>
-      (row.closeDate ?? row.closedAt ?? "").slice(0, 10) === chicagoToday,
-  );
-  const showTodayCloses = flatBook && closedScope === "today";
-  const visibleClosed = showTodayCloses ? todayClosedRows : pastClosedRows;
-  const primaryRows = flatBook ? visibleClosed : openRows;
+  const primaryRows = flatBook ? pastClosedRows : openRows;
   const secondaryClosed = flatBook ? [] : pastClosedRows;
-  const lastSyncAt = viewedBrokerage?.connections
-    .map((row) => row.lastSyncAt)
-    .filter(Boolean)
-    .sort()
-    .at(-1);
-
+  const savedCloses = savedBookId ? (
+    <ClosedTradeHistory
+      bookId={savedBookId}
+      ownBook={ownBook}
+      through={through}
+      revision={savedHistoryRevision}
+    />
+  ) : null;
   if (snapshot.persistence === "unavailable" && !snapshot.usingFixtures) {
     return (
       <StatePanel
@@ -1075,143 +1117,133 @@ export function PositionsWorkspace({
   }
 
   return (
-    <PositionsPrivacyProvider>
       <div className="min-w-0 space-y-3">
-        <PageHeader
-          compact
-          title="Positions"
-          className="mb-1 gap-2"
-          actions={
-              <div className="flex flex-wrap items-center gap-1.5">
-                <PositionsValuePrivacyToggle />
-                {snapshot.ownerId !== UNASSIGNED_OWNER_ID ? (
-                  <TradeEmailsToggle
-                    enabled={snapshot.tradeEmails === true}
-                    busy={savingTradeEmails}
-                    onToggle={(next) => {
-                      void handleTradeEmails(next);
-                    }}
-                  />
-                ) : null}
-                <BrokerageConnect
-                  ref={brokerageRef}
-                  brokerage={viewedBrokerage}
-                  canManage={ownBook && snapshot.canEdit}
-                  canSync={
-                    ownBook
-                      ? Boolean(viewedBrokerage?.connectable)
-                      : Boolean(
-                          viewedBrokerage?.connections.some(
-                            (row) => row.status === "connected",
-                          ),
-                        )
-                  }
-                  headless={false}
-                  busy={submitting || closing || bookBusy}
-                  ownerId={snapshot.ownerId}
-                  bookId={snapshot.bookId}
-                  onSnapshot={(next) => {
-                    if (next.ownerId === snapshot.viewerId && next.brokerage) {
-                      setViewerBrokerage(next.brokerage);
-                    }
-                    rememberOwnerBooks(next.ownerId, next.books);
-                    if (!next.ownerLocked) {
-                      rememberLots(
-                        next.bookId || next.ownerId,
-                        recordsFromSnapshot(next),
-                      );
-                      rememberAccountValue(
-                        next.bookId || next.ownerId,
-                        next.accountValue,
-                      );
-                    }
-                    setLastBookByOwner((current) => ({
-                      ...current,
-                      [next.ownerId]: next.bookId,
-                    }));
-                    if (!snapshotBelongsToView(next, viewedOwnerRef.current))
-                      return;
-                    const keepBookId =
-                      snapshot.bookId &&
-                      next.books.some((book) => book.id === snapshot.bookId)
-                        ? snapshot.bookId
-                        : next.bookId;
-                    if (keepBookId && keepBookId !== next.bookId) {
-                      void loadNamedBook(next.ownerId, keepBookId);
-                      return;
-                    }
-                    const resolved = mergePolledSnapshot(snapshotRef.current, {
-                      ...next,
-                      bookId: keepBookId,
-                    });
-                    setSnapshot(resolved);
+        <header className="space-y-2.5">
+          <PageHeader
+            compact
+            title="Positions"
+            actions={
+              <PositionsTrustStrip
+                snapshot={displaySnapshot}
+                pollError={pollError}
+                viewingName={
+                  activeOwner && !activeOwner.isViewer
+                    ? activeOwner.displayName
+                    : null
+                }
+              />
+            }
+          />
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-[var(--ib-border-subtle)] pb-2.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <PositionsValuePrivacyToggle />
+              {snapshot.ownerId !== UNASSIGNED_OWNER_ID ? (
+                <TradeEmailsToggle
+                  enabled={snapshot.tradeEmails === true}
+                  busy={savingTradeEmails}
+                  onToggle={(next) => {
+                    void handleTradeEmails(next);
                   }}
-                  onFeedback={setFeedback}
                 />
-                {snapshot.ownerId === snapshot.viewerId &&
-                snapshot.canEdit &&
-                !snaptradeBook ? (
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    onClick={() => setFormMode("add")}
-                  >
-                    <Plus aria-hidden="true" className="size-3.5" />
-                    Add position
-                  </Button>
-                ) : snapshot.ownerId === snapshot.viewerId &&
-                  snapshot.canEdit &&
-                  snaptradeBook ? (
-                  <div className="relative" ref={moreRef}>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-expanded={moreOpen}
-                      onClick={() => setMoreOpen((value) => !value)}
-                    >
-                      <MoreHorizontal aria-hidden="true" className="size-3.5" />
-                      More
-                    </Button>
-                    {moreOpen ? (
-                      <div
-                        className="absolute right-0 z-20 mt-1 w-64 rounded-[4px] border border-[var(--ib-border-strong)] bg-[var(--ib-surface-1)] p-2 shadow-lg"
-                      >
-                        <p className="px-1 pb-2 text-[11px] leading-4 text-[var(--ib-text-muted)]">
-                          Manual lots on a linked book are not updated by the
-                          broker.
-                        </p>
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          className="w-full"
-                          onClick={() => {
-                            setMoreOpen(false);
-                            setConfirmBrokerageAdd(true);
-                            setFormMode("add");
-                          }}
-                        >
-                          Add position
-                        </Button>
-                      </div>
-                    ) : null}
-                  </div>
-                ) : snapshot.ownerId === snapshot.viewerId ? null : (
-                  <Badge tone="neutral">View only</Badge>
-                )}
-              </div>
-          }
-        />
-
-        <PositionsTrustStrip
-          snapshot={displaySnapshot}
-          pollError={pollError}
-          lastSyncAt={lastSyncAt}
-          viewingName={
-            activeOwner && !activeOwner.isViewer
-              ? activeOwner.displayName
-              : null
-          }
-        />
+              ) : null}
+              {savedBookId ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    document
+                      .getElementById("closed-trades")
+                      ?.scrollIntoView({ block: "start" });
+                  }}
+                >
+                  Closed trades
+                </Button>
+              ) : null}
+            </div>
+            <BrokerageConnect
+              ref={brokerageRef}
+              brokerage={viewedBrokerage}
+              canManage={ownBook && snapshot.canEdit}
+              canSync={
+                ownBook
+                  ? Boolean(viewedBrokerage?.connectable)
+                  : Boolean(
+                      viewedBrokerage?.connections.some(
+                        (row) => row.status === "connected",
+                      ),
+                    )
+              }
+              headless={false}
+              autoSync={!localLive}
+              busy={submitting || closing || bookBusy}
+              ownerId={snapshot.ownerId}
+              bookId={snapshot.bookId}
+              onSnapshot={(next) => {
+                if (localLive) {
+                  if (snapshotBelongsToView(next, viewedOwnerRef.current)) {
+                    void loadNamedBook(next.ownerId, snapshotRef.current.bookId).catch(() => {
+                      setPollError("Positions could not refresh after the brokerage update.");
+                    });
+                  }
+                  return;
+                }
+                if (next.ownerId === snapshot.viewerId && next.brokerage) {
+                  setViewerBrokerage(next.brokerage);
+                }
+                rememberOwnerBooks(next.ownerId, next.books);
+                if (!next.ownerLocked) {
+                  rememberLots(
+                    next.bookId || next.ownerId,
+                    recordsFromSnapshot(next),
+                  );
+                  rememberAccountValue(
+                    next.bookId || next.ownerId,
+                    next.accountValue,
+                  );
+                }
+                setLastBookByOwner((current) => ({
+                  ...current,
+                  [next.ownerId]: next.bookId,
+                }));
+                if (!snapshotBelongsToView(next, viewedOwnerRef.current))
+                  return;
+                const keepBookId =
+                  snapshot.bookId &&
+                  next.books.some((book) => book.id === snapshot.bookId)
+                    ? snapshot.bookId
+                    : next.bookId;
+                if (keepBookId && keepBookId !== next.bookId) {
+                  void loadNamedBook(next.ownerId, keepBookId);
+                  return;
+                }
+                const resolved = mergePolledSnapshot(snapshotRef.current, {
+                  ...next,
+                  bookId: keepBookId,
+                });
+                setSnapshot(resolved);
+              }}
+              onFeedback={setFeedback}
+              onHistoryChanged={() =>
+                setHistoryRevision((revision) => revision + 1)
+              }
+            />
+            {snapshot.ownerId === snapshot.viewerId && canManageManualLots ? (
+              <Button
+                variant="primary"
+                size="sm"
+                className="sm:ml-auto"
+                onClick={() => setFormMode("add")}
+              >
+                <Plus aria-hidden="true" className="size-3.5" />
+                Add position
+              </Button>
+            ) : snaptradeBook ? (
+              <Badge tone="brand">Broker-synced</Badge>
+            ) : snapshot.ownerId === snapshot.viewerId ? null : (
+              <Badge tone="neutral">View only</Badge>
+            )}
+          </div>
+        </header>
 
         {snapshot.owners.length > 0 ? (
           <div
@@ -1239,6 +1271,7 @@ export function PositionsWorkspace({
                 books={snapshot.books}
                 bookId={snapshot.bookId}
                 canEdit={snapshot.canEdit}
+                canRemoveBrokerageAccount={canRemoveBrokerageAccount}
                 busy={bookBusy || viewBusy}
                 onSelect={(id) => {
                   void loadNamedBook(snapshot.ownerId, id).catch(
@@ -1281,6 +1314,19 @@ export function PositionsWorkspace({
           </div>
         ) : null}
 
+        {feedback ? (
+          <div
+            role={feedback.tone === "error" ? "alert" : "status"}
+            className={
+              feedback.tone === "error"
+                ? "rounded-[4px] border border-[color-mix(in_oklab,var(--market-negative)_38%,transparent)] bg-[color-mix(in_oklab,var(--market-negative)_8%,transparent)] p-2.5 text-xs text-[var(--market-negative)]"
+                : "rounded-[4px] border border-[var(--ib-border-strong)] bg-[var(--ib-surface-2)] p-2.5 text-xs text-[var(--ib-text-secondary)]"
+            }
+          >
+            {feedback.message}
+          </div>
+        ) : null}
+
         {snapshot.stale ? <StaleBanner asOf={snapshot.asOf} /> : null}
             {snapshot.error && snapshot.quotesCovered > 0 ? (
               <StatePanel
@@ -1312,6 +1358,7 @@ export function PositionsWorkspace({
               <div className="min-w-0">
                   <PositionsMetricsStrip
                     snapshot={displaySnapshot}
+                    bookLedger={bookLedger}
                     onAccountValueChange={
                       snapshot.canEdit &&
                       snapshot.books.find((book) => book.id === snapshot.bookId)
@@ -1325,6 +1372,8 @@ export function PositionsWorkspace({
 
               <div className="min-w-0 space-y-3">
                 <Panel
+                  id={flatBook ? "closed-trades" : undefined}
+                  className={flatBook ? "scroll-mt-20" : undefined}
                   title={flatBook ? "Recent closes" : "Position blotter"}
                   actions={
                     <div className="flex flex-wrap items-center justify-end gap-2">
@@ -1337,15 +1386,16 @@ export function PositionsWorkspace({
                           Scan positions
                         </Link>
                       ) : null}
-                      <Badge tone="neutral">
+                      {flatBook && savedCloses ? null : <Badge tone="neutral">
                         {flatBook
-                          ? `${visibleClosed.length} closed`
+                          ? `${pastClosedRows.length} closed`
                           : `${openRows.length} shown`}
-                      </Badge>
+                      </Badge>}
                     </div>
                   }
                   bodyClassName="p-0"
                 >
+                  {flatBook && savedCloses ? null : (
                   <div className="flex flex-wrap items-center gap-2 px-3 py-2">
                     <div className="min-w-[160px] flex-1">
                       <label htmlFor="pos-filter" className="sr-only">
@@ -1360,26 +1410,6 @@ export function PositionsWorkspace({
                         onChange={(event) => setQuery(event.target.value)}
                       />
                     </div>
-                    {flatBook ? (
-                      <div
-                        role="group"
-                        aria-label="Closed lot range"
-                        className="flex gap-1"
-                      >
-                        <ChipToggle
-                          pressed={showTodayCloses}
-                          onClick={() => setClosedScope("today")}
-                        >
-                          Today
-                        </ChipToggle>
-                        <ChipToggle
-                          pressed={!showTodayCloses}
-                          onClick={() => setClosedScope("all")}
-                        >
-                          Last month
-                        </ChipToggle>
-                      </div>
-                    ) : null}
                     <div>
                       <label htmlFor="pos-side" className="sr-only">
                         Side
@@ -1398,38 +1428,57 @@ export function PositionsWorkspace({
                       </select>
                     </div>
                   </div>
+                  )}
 
-                  {feedback ? (
-                    <div
-                      role={feedback.tone === "error" ? "alert" : "status"}
-                      className={
-                        feedback.tone === "error"
-                          ? "mx-3 mt-3 rounded-[4px] border border-[color-mix(in_oklab,var(--market-negative)_38%,transparent)] bg-[color-mix(in_oklab,var(--market-negative)_8%,transparent)] p-2.5 text-xs text-[var(--market-negative)]"
-                          : "mx-3 mt-3 rounded-[4px] border border-[var(--ib-border-strong)] bg-[var(--ib-surface-2)] p-2.5 text-xs text-[var(--ib-text-secondary)]"
-                      }
-                    >
-                      {feedback.message}
-                    </div>
-                  ) : null}
+                    {canMoveSelected && selected ? (
+                      <div className="mx-3 mt-3 flex flex-wrap items-center gap-2 text-xs">
+                          <p>
+                          {displayPositionTicker(selected.ticker)} was entered manually. Move it to a manual book to edit or close it.
+                          </p>
+                        {manualBooks.length ? (
+                          <>
+                            <select
+                              id="move-manual-lot"
+                              aria-label="Destination manual book"
+                              className="field-control"
+                              value={moveToBookId}
+                              onChange={(event) => setMoveToBookId(event.target.value)}
+                            >
+                              <option value="">Choose manual book</option>
+                              {manualBooks.map((row) => <option key={row.id} value={row.id}>{row.title}</option>)}
+                            </select>
+                            <Button variant="secondary" size="sm" disabled={!moveToBookId || submitting} onClick={handleMoveManualLot}>
+                              Move lot
+                            </Button>
+                          </>
+                        ) : <span>Create a manual book first.</span>}
+                      </div>
+                    ) : null}
 
-                  {emptyBook && !query.trim() && side === "all" ? (
+                  {flatBook && savedCloses ? (
+                    savedCloses
+                  ) : emptyBook && !query.trim() && side === "all" ? (
                     <div className="p-3">
                       <StatePanel
                         kind="empty"
                         title={
-                          snaptradeBook
+                          activeBookRow && activeBookRow.positionCount > 0
+                            ? "No recent positions"
+                            : snaptradeBook
                             ? "Waiting for holdings"
                             : "No positions on the book"
                         }
                         description={
-                          snaptradeBook
+                          activeBookRow && activeBookRow.positionCount > 0
+                            ? "See past positions for closed lots saved for this book."
+                            : snaptradeBook
                             ? "This brokerage account has no holdings yet. Sync again after positions appear at the broker."
                             : snapshot.canEdit
                               ? "Add a ticker by hand, or connect a brokerage to import holdings."
                               : `${activeOwner?.displayName ?? "This user"} has no positions on the book.`
                         }
                         actions={
-                          snapshot.canEdit && !snaptradeBook ? (
+                          canManageManualLots ? (
                             <Button
                               variant="primary"
                               size="sm"
@@ -1448,7 +1497,7 @@ export function PositionsWorkspace({
                       selectedId={selectedId}
                       onSelect={setSelectedId}
                       history={snapshot.history}
-                      canEdit={snapshot.canEdit}
+                      canEdit={canManageManualLots}
                       onEdit={() => setFormMode("edit")}
                       onClosePosition={handleClose}
                       closing={closing}
@@ -1457,9 +1506,7 @@ export function PositionsWorkspace({
                       groupFills={flatBook}
                       emptyMessage={
                         flatBook
-                          ? showTodayCloses
-                            ? "No closes today."
-                            : "No closed lots in the last month match the current filters."
+                          ? "No closed lots match the book window and filters."
                           : "No open lots match the current filters."
                       }
                     />
@@ -1469,45 +1516,32 @@ export function PositionsWorkspace({
                 {openLotCount > 0 ? (
                   <VisibleBookRisk tickers={openRiskTickers} />
                 ) : null}
-                <PositionsAttribution
-                    key={snapshot.bookId}
-                    snapshot={displaySnapshot}
-                    defaultOpen={!flatBook}
-                    onInspect={inspectLot}
-                  />
+
 
                 {flatBook ? null : (
                   <>
                     <Panel
+                      id="closed-trades"
+                      className="scroll-mt-20"
                       title="Past positions"
-                      description="Closed lots from the last month."
-                      actions={
-                        <Badge tone="neutral">
-                          {secondaryClosed.length} closed
-                        </Badge>
-                      }
+                      actions={savedCloses ? undefined : <Badge tone="neutral">{secondaryClosed.length} closed</Badge>}
                       bodyClassName="p-0"
                     >
-                      <PastPositionsMetrics snapshot={displaySnapshot} />
+                      {savedCloses ?? (
                       <PositionsTable
                         rows={secondaryClosed}
                         selectedId={selectedId}
                         onSelect={setSelectedId}
                         history={snapshot.history}
-                        canEdit={snapshot.canEdit}
+                        canEdit={canManageManualLots}
                         onEdit={() => setFormMode("edit")}
                         onClosePosition={handleClose}
                         closing={closing}
                         variant="closed"
                         groupFills
-                        emptyMessage={
-                          pastClosedRows.length === 0
-                            ? snapshot.brokerage?.connections.length
-                              ? "No closed lots in the last month. Linked accounts keep checking for fills; same-day history can lag the brokerage."
-                              : "No closed lots in the last month on this book."
-                            : "No closed lots match the current filters."
-                        }
+                        emptyMessage="No closed lots match the book window and filters."
                       />
+                      )}
                     </Panel>
 
                   </>
@@ -1541,22 +1575,16 @@ export function PositionsWorkspace({
             </div>
 
             </div>
-        {formMode ? (
+        {formMode && canManageManualLots ? (
           <PositionFormDialog
             mode={formMode}
             initial={formMode === "edit" ? selected : null}
             submitting={submitting}
-            onClose={() => {
-              setFormMode(null);
-              setConfirmBrokerageAdd(false);
-            }}
+            onClose={() => setFormMode(null)}
             onSubmit={formMode === "edit" ? handleEdit : handleCreate}
-            brokerageWarning={
-              formMode === "add" && (confirmBrokerageAdd || snaptradeBook)
-            }
+            submitError={feedback?.tone === "error" ? feedback.message : null}
           />
         ) : null}
       </div>
-    </PositionsPrivacyProvider>
   );
 }

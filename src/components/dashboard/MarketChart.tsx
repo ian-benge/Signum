@@ -1,7 +1,8 @@
 "use client";
 
-import { AlertTriangle, BarChart3, ChevronDown, RefreshCw } from "lucide-react";
+import { AlertTriangle, BarChart3, ChevronDown, RefreshCw, X } from "lucide-react";
 import dynamic from "next/dynamic";
+import { pollWhileVisible } from "@/lib/dashboard/visible-poll";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 const MarketChartCanvas = dynamic(
@@ -98,6 +99,7 @@ function pctChange(first: number | null, last: number | null) {
 }
 
 export function MarketChart({
+  initialRange,
   initialSeries,
   initialSymbol,
   symbol: controlledSymbol,
@@ -108,6 +110,7 @@ export function MarketChart({
   initialState,
   marketSession,
   defaultOpen = true,
+  onClose,
 }: {
   initialSeries: Record<string, NormalizedBar[]>;
   initialSymbol: string;
@@ -117,19 +120,22 @@ export function MarketChart({
   asOf: string;
   mode: "mock" | "provider" | "unavailable";
   initialState?: ChartState;
+  initialRange?: ChartRange;
   marketSession?: string | null;
   defaultOpen?: boolean;
+  onClose?: () => void;
 }) {
+  const inDialog = Boolean(onClose);
   const [internalSymbol, setInternalSymbol] = useState(initialSymbol);
   const symbol = controlledSymbol ?? internalSymbol;
   const [series, setSeries] = useState(() =>
     hydrateInitialSeries(initialSeries),
   );
   const [range, setRange] = useState<ChartRange>(() =>
-    mode === "mock" ? "3M" : "1D",
+    initialRange ?? (mode === "mock" && !inDialog ? "3M" : "1D"),
   );
   const [interval, setInterval] = useState<ChartInterval>(() =>
-    mode === "mock" ? "1d" : "5m",
+    CHART_RANGES[range].interval,
   );
   const [style, setStyle] = useState<ChartStyle>("candles");
   const [indicators, setIndicators] = useState<IndicatorInstance[]>(
@@ -138,53 +144,44 @@ export function MarketChart({
   const [showVolume, setShowVolume] = useState(true);
   const [logScale, setLogScale] = useState(false);
   const [extendedHours, setExtendedHours] = useState(() =>
-    isExtendedHoursSession(marketSession),
+    initialRange && initialRange !== "1D" ? false : inDialog || isExtendedHoursSession(marketSession),
   );
   const userToggledExtended = useRef(false);
   const [tool, setTool] = useState<ChartTool>("cursor");
   const [priceLines, setPriceLines] = useState<number[]>([]);
   const [compareSymbol, setCompareSymbol] = useState<string | null>(null);
   const [symbolQuery, setSymbolQuery] = useState(initialSymbol);
-  const [state, setState] = useState<ChartState>(
-    () =>
-      initialState ??
-      (mode === "unavailable"
-        ? "unavailable"
-        : mode === "mock"
-          ? defaultOpen
-            ? "mock"
-            : "idle"
-          : defaultOpen
-            ? "loading"
-            : "idle"),
-  );
-  const [message, setMessage] = useState<string | null>(null);
-  const [historyLabel, setHistoryLabel] = useState<string | null>(null);
+  const [history, setHistory] = useState<{
+    key: string;
+    state: ChartState;
+    label?: string;
+    message?: string;
+  } | null>(null);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [fitNonce, setFitNonce] = useState(0);
   const [panelOpen, setPanelOpen] = useState(defaultOpen);
 
-  const loadedKeys = useRef(
-    new Set(Object.keys(hydrateInitialSeries(initialSeries))),
-  );
-  const retriedThinKeys = useRef(new Set<string>());
-  const seriesRef = useRef(series);
+  // The same ticker and interval can have different history windows.
+  const historyKey = [mode, symbol, interval, range].join(":");
+  const current = history?.key === historyKey ? history : null;
+  const message = current?.message;
+  const historyLabel = current?.label;
   const fitFn = useRef<(() => void) | null>(null);
   const chartMounted = useRef(false);
   const prevSymbolRef = useRef(symbol);
   const spec = CHART_RANGES[range];
-  const displayedState = mode === "unavailable" ? "unavailable" : state;
+  const displayedState: ChartState = mode === "unavailable"
+    ? "unavailable"
+    : !panelOpen
+      ? "idle"
+      : current?.state ?? initialState ?? (mode === "mock" ? "mock" : "loading");
 
   useEffect(() => {
-    seriesRef.current = series;
-  }, [series]);
-
-  useEffect(() => {
-    if (userToggledExtended.current) return;
+    if (inDialog || userToggledExtended.current) return;
     setExtendedHours(isExtendedHoursSession(marketSession));
-  }, [marketSession]);
+  }, [inDialog, marketSession]);
 
-  // External symbol picks (pulse / watchlist / earnings) open the panel.
+  // Keep the symbol search and chart in sync with externally controlled picks.
   useEffect(() => {
     if (!chartMounted.current) {
       chartMounted.current = true;
@@ -194,23 +191,10 @@ export function MarketChart({
     if (prevSymbolRef.current === symbol) return;
     prevSymbolRef.current = symbol;
     setActiveIndex(null);
-    setMessage(null);
     setSymbolQuery(symbol);
     setPanelOpen(true);
     setFitNonce((value) => value + 1);
-    const nextKey = seriesKey(symbol, interval);
-    setState(
-      mode === "unavailable"
-        ? "unavailable"
-        : loadedKeys.current.has(nextKey)
-          ? mode === "mock"
-            ? "mock"
-            : "delayed"
-          : mode === "mock"
-            ? "mock"
-            : "loading",
-    );
-  }, [interval, mode, symbol]);
+  }, [symbol]);
 
   const loadBars = useCallback(
     async (
@@ -218,15 +202,13 @@ export function MarketChart({
       nextInterval: ChartInterval,
       nextRange: ChartRange,
       signal: AbortSignal,
-      options?: { force?: boolean },
     ) => {
       const key = seriesKey(ticker, nextInterval);
-      if (!options?.force && loadedKeys.current.has(key)) return;
       const limit = fetchLimitFor(nextInterval, nextRange);
       const start = rangeStartIso(nextRange);
       const response = await fetch(
         `/api/market/bars?symbol=${encodeURIComponent(ticker)}&interval=${nextInterval}&limit=${limit}&start=${encodeURIComponent(start)}&surface=derived_charts`,
-        { signal },
+        { signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) },
       );
       const payload = (await response.json()) as BarsResponse;
       if (!response.ok) {
@@ -236,98 +218,71 @@ export function MarketChart({
         (error as Error & { status?: number }).status = response.status;
         throw error;
       }
-      loadedKeys.current.add(key);
+      if (signal.aborted) return;
       setSeries((current) => ({ ...current, [key]: payload.bars ?? [] }));
-      if (payload.feedCoverage && payload.latencyClass) {
-        setHistoryLabel(
-          `${payload.latencyClass === "realtime" ? "Real-time" : payload.latencyClass} — ${payload.feedCoverage.toUpperCase()}`,
-        );
-      }
       return payload;
     },
     [],
   );
 
   useEffect(() => {
-    const key = seriesKey(symbol, interval);
     if (mode === "unavailable" || !panelOpen) return;
-    const existing = seriesRef.current[key];
-    const thinIntraday =
-      interval !== "1d" &&
-      existing != null &&
-      existing.length > 0 &&
-      existing.length < 15;
-    if (loadedKeys.current.has(key)) {
-      if (thinIntraday && !retriedThinKeys.current.has(key)) {
-        retriedThinKeys.current.add(key);
-        loadedKeys.current.delete(key);
-      } else {
-        return;
+    const intraday = mode === "provider" && CHART_RANGES[range].seriesKind === "intraday";
+
+    async function pull(signal: AbortSignal) {
+      try {
+        const payload = await loadBars(symbol, interval, range, signal);
+        if (!payload || signal.aborted) return;
+        const state: ChartState = !payload.bars?.length ? "empty"
+          : mode === "mock" ? "mock"
+          : payload.stale || payload.latencyClass === "stale" ? "stale"
+          : payload.latencyClass === "realtime" ? "realtime"
+          : "delayed";
+        setHistory({
+          key: historyKey,
+          state,
+          label: payload.feedCoverage?.toUpperCase(),
+        });
+      } catch (error) {
+        if (signal.aborted) return;
+        const status = (error as { status?: number }).status;
+        setHistory((last) => ({
+          key: historyKey,
+          state: status === 403 || status === 401 ? "entitlement"
+            : status === 429 ? "rate-limited"
+            : last?.key === historyKey && ["realtime", "delayed", "stale"].includes(last.state)
+              ? "stale"
+              : "unavailable",
+          label: "History refresh failed",
+          message: error instanceof Error ? error.message : "History unavailable.",
+        }));
       }
     }
-    const controller = new AbortController();
-    void loadBars(symbol, interval, range, controller.signal)
-      .then((payload) => {
-        if (!payload) return;
-        if (!(payload.bars ?? []).length) setState("empty");
-        else if (mode === "mock") setState("mock");
-        else if (payload.stale || payload.latencyClass === "stale")
-          setState("stale");
-        else if (payload.latencyClass === "realtime") setState("realtime");
-        else setState("delayed");
-      })
-      .catch((error: unknown) => {
-        if (error instanceof DOMException && error.name === "AbortError")
-          return;
-        const status = (error as { status?: number }).status;
-        if (status === 403) setState("entitlement");
-        else if (status === 429) setState("rate-limited");
-        else setState("unavailable");
-        setMessage(
-          error instanceof Error
-            ? error.message
-            : "Price history is unavailable. Current quote data remains visible.",
-        );
-      });
-    return () => controller.abort();
-  }, [interval, loadBars, mode, panelOpen, range, symbol]);
 
-  useEffect(() => {
-    if (!compareSymbol || compareSymbol === symbol) return;
-    const key = seriesKey(compareSymbol, interval);
-    if (loadedKeys.current.has(key)) return;
+    // A range change can require a longer lookback even at the same interval.
+    // Let the first request finish before starting the refresh countdown.
+    if (intraday) return pollWhileVisible(pull, 15_000);
     const controller = new AbortController();
-    void loadBars(compareSymbol, interval, range, controller.signal).catch(
-      () => undefined,
-    );
-    return () => controller.abort();
-  }, [compareSymbol, interval, loadBars, range, symbol]);
-
-  useEffect(() => {
-    if (
-      mode !== "provider" ||
-      !panelOpen ||
-      (range !== "1D" && range !== "5D")
-    ) {
-      return;
-    }
-    const poll = () => {
-      if (document.visibilityState === "hidden") return;
-      const controller = new AbortController();
-      void loadBars(symbol, interval, range, controller.signal, {
-        force: true,
-      }).catch(() => undefined);
-    };
-    const id = window.setInterval(poll, 15_000);
-    const onVisible = () => {
-      if (document.visibilityState === "visible") poll();
-    };
-    document.addEventListener("visibilitychange", onVisible);
+    const timer = window.setTimeout(() => void pull(controller.signal), 0);
     return () => {
-      window.clearInterval(id);
-      document.removeEventListener("visibilitychange", onVisible);
+      window.clearTimeout(timer);
+      controller.abort();
     };
-  }, [interval, loadBars, mode, panelOpen, range, symbol]);
+  }, [historyKey, interval, loadBars, mode, panelOpen, range, symbol]);
+
+  useEffect(() => {
+    if (!panelOpen || mode === "unavailable" || !compareSymbol || compareSymbol === symbol) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void loadBars(compareSymbol, interval, range, controller.signal).catch(
+        () => undefined,
+      );
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [compareSymbol, interval, loadBars, mode, panelOpen, range, symbol]);
 
   const availableSymbols = useMemo(() => {
     const known = symbolsFromSeries(series);
@@ -375,22 +330,7 @@ export function MarketChart({
     if (!/^[A-Z0-9.-]{1,16}$/.test(ticker)) return;
     setInternalSymbol(ticker);
     setActiveIndex(null);
-    setMessage(null);
     setPriceLines([]);
-    const nextKey = seriesKey(ticker, interval);
-    setState(
-      mode === "unavailable"
-        ? "unavailable"
-        : loadedKeys.current.has(nextKey)
-          ? mode === "mock"
-            ? "mock"
-            : "delayed"
-          : mode === "mock"
-            ? "mock"
-            : panelOpen
-              ? "loading"
-              : "idle",
-    );
     if (onSymbolChange) onSymbolChange(ticker);
     else {
       const url = new URL(window.location.href);
@@ -404,44 +344,17 @@ export function MarketChart({
     setInterval(CHART_RANGES[next].interval);
     setActiveIndex(null);
     setPriceLines([]);
-    const nextKey = seriesKey(symbol, CHART_RANGES[next].interval);
-    if (mode === "unavailable") setState("unavailable");
-    else if (!loadedKeys.current.has(nextKey) && mode !== "mock") {
-      setState(panelOpen ? "loading" : "idle");
-    }
   }
 
   function selectInterval(next: ChartInterval) {
     setInterval(next);
     setActiveIndex(null);
-    const nextKey = seriesKey(symbol, next);
-    if (mode === "unavailable") setState("unavailable");
-    else if (!loadedKeys.current.has(nextKey) && mode !== "mock") {
-      setState(panelOpen ? "loading" : "idle");
-    }
   }
 
   function togglePanel() {
-    const nextOpen = !panelOpen;
-    const nextKey = seriesKey(symbol, interval);
-    setPanelOpen(nextOpen);
+    setPanelOpen(!panelOpen);
     setActiveIndex(null);
-    setMessage(null);
-    setState(
-      mode === "unavailable"
-        ? "unavailable"
-        : loadedKeys.current.has(nextKey)
-          ? mode === "mock"
-            ? "mock"
-            : state
-          : mode === "mock"
-            ? nextOpen
-              ? "mock"
-              : "idle"
-            : nextOpen
-              ? "loading"
-              : "idle",
-    );
+    setHistory(null);
   }
 
   return (
@@ -459,7 +372,7 @@ export function MarketChart({
                   id="primary-market-chart-title"
                   className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--ib-text-muted)]"
                 >
-                  Primary market chart
+                  {onClose ? "Price chart" : "Primary market chart"}
                 </h2>
                 <StatusIndicator
                   kind={statusKind(displayedState)}
@@ -490,24 +403,38 @@ export function MarketChart({
             <div className="text-right font-mono text-[10px] leading-4 text-[var(--ib-text-muted)]">
               <p>{historyLabel ?? coverageLabel ?? "Coverage unavailable"}</p>
               <p>{intervalLabel(interval)} · America/Chicago</p>
-              <p>As of {formatMarketDateTime(asOf, { seconds: true })}</p>
+              <p>
+                {lastBar ? "Last bar " : "Snapshot "}
+                {formatMarketDateTime(lastBar?.barStart ?? asOf, { date: true, seconds: true })}
+              </p>
             </div>
-            <button
-              type="button"
-              aria-expanded={panelOpen}
-              aria-controls="primary-market-chart-body"
-              onClick={togglePanel}
-              className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-[4px] border border-[var(--ib-border-control)] bg-[var(--ib-surface-2)] px-2.5 text-[12px] font-medium text-[var(--ib-text-secondary)] hover:bg-[var(--ib-surface-hover)] hover:text-[var(--ib-text-primary)] max-sm:min-h-11"
-            >
-              {panelOpen ? "Collapse chart" : "Open chart"}
-              <ChevronDown
-                aria-hidden="true"
-                className={cn(
-                  "size-3.5 transition-transform",
-                  panelOpen && "rotate-180",
-                )}
-              />
-            </button>
+            {onClose ? (
+              <button
+                type="button"
+                aria-label="Close chart"
+                onClick={onClose}
+                className="grid size-9 shrink-0 place-items-center rounded text-[var(--ib-text-secondary)] hover:bg-[var(--ib-surface-hover)]"
+              >
+                <X aria-hidden="true" className="size-4" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                aria-expanded={panelOpen}
+                aria-controls="primary-market-chart-body"
+                onClick={togglePanel}
+                className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-[4px] border border-[var(--ib-border-control)] bg-[var(--ib-surface-2)] px-2.5 text-[12px] font-medium text-[var(--ib-text-secondary)] hover:bg-[var(--ib-surface-hover)] hover:text-[var(--ib-text-primary)] max-sm:min-h-11"
+              >
+                {panelOpen ? "Collapse chart" : "Open chart"}
+                <ChevronDown
+                  aria-hidden="true"
+                  className={cn(
+                    "size-3.5 transition-transform",
+                    panelOpen && "rotate-180",
+                  )}
+                />
+              </button>
+            )}
           </div>
         </div>
 

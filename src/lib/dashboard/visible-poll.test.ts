@@ -12,7 +12,7 @@ it("coalesces wake-ups, serializes requests, and aborts obsolete work", async ()
   const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
   const visibility = () => document.dispatchEvent(new Event("visibilitychange"));
   const pending = Promise.withResolvers<void>();
-  const pull = vi.fn((_signal: AbortSignal) => pending.promise);
+  const pull = vi.fn<(signal: AbortSignal) => Promise<void>>(() => pending.promise);
   const stop = pollWhileVisible(pull, 1000, 100);
   try {
     await vi.advanceTimersByTimeAsync(99);

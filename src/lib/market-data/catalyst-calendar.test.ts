@@ -4,6 +4,7 @@ import {
   catalystFillWindows,
   catalystWeekBounds,
   chicagoEventDay,
+  mergeCatalystWeekEvents,
   mergePreferredCalendarEvents,
   sundayOfChicagoDate,
 } from "@/lib/market-data/catalyst-calendar";
@@ -86,4 +87,16 @@ describe("catalystFillWindows", () => {
       expect(windows[index]!.start > windows[index - 1]!.end).toBe(true);
     }
   });
+});
+
+it("preserves separate releases on the same day and deduplicates an official CPI schedule", () => {
+  const scheduledAt = "2026-12-23T13:30:00Z";
+  const cpi = event({ id: "cpi", title: "Core CPI m/m", scheduledAt, consensus: "0.2%" });
+  const official = { sourceQuality: "primary" as const, scheduledAt };
+  const centralBank = event({ id: "ecb", title: "ECB remarks", country: "EUR", scheduledAt });
+  const merged = mergeCatalystWeekEvents([cpi, centralBank], [
+    event({ ...official, id: "bls-cpi", title: "Consumer Price Index" }),
+    event({ ...official, id: "bea-gdp", title: "Gross Domestic Product" }),
+  ]);
+  expect(merged.map((release) => release.id)).toEqual(["cpi", "ecb", "bea-gdp"]);
 });

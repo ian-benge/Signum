@@ -14,11 +14,7 @@ export function ProductIdentity({
   context?: string;
 }) {
   return (
-    <BrandMark
-      size="lg"
-      subtitle={context}
-      className="[&>span:last-child>span:first-child]:text-xl"
-    />
+    <BrandMark size="lg" subtitle={context} />
   );
 }
 
@@ -162,7 +158,6 @@ export function LoadingScreen({
 }) {
   return (
     <main
-      id="main-content"
       tabIndex={-1}
       className="flex min-h-[100svh] w-full items-center justify-center px-4 py-10 sm:px-6"
       aria-busy="true"

@@ -1,5 +1,7 @@
 "use client";
 
+import { TapeSymbols } from "./TapeSymbols";
+
 export function DivergenceNotes({ notes }: { notes: string[] }) {
   if (!notes.length) return null;
   return (
@@ -19,7 +21,7 @@ export function DivergenceNotes({ notes }: { notes: string[] }) {
             key={note.slice(0, 48)}
             className="border-l-2 border-[var(--ib-maroon-500)] pl-2.5 text-[11px] leading-4 text-[var(--ib-text-secondary)]"
           >
-            {note}
+            <TapeSymbols text={note} />
           </li>
         ))}
       </ul>

@@ -28,9 +28,10 @@ export function BookImpactStrip({
 }) {
   const empty = book.openCount === 0;
   const unavailable = book.persistence === "unavailable";
+  const openPositions = book.openPositions ?? book.contributors;
   const extraUnexplained = book.unexplainedTickers.filter(
     (ticker) =>
-      !book.contributors.some((row) => row.ticker.toUpperCase() === ticker.toUpperCase()),
+      !openPositions.some((row) => row.ticker.toUpperCase() === ticker.toUpperCase()),
   );
   return (
     <Panel
@@ -54,10 +55,13 @@ export function BookImpactStrip({
         <p className="text-[12px] text-[var(--ib-text-muted)]">
           {unavailable
             ? "Book unavailable — open Positions after persistence is connected."
-            : "No open lots in the active book."}
+            : "No open lots across your books."}
         </p>
       ) : empty ? null : (
         <div className="min-w-0 space-y-3">
+          {book.accounts && book.accounts.length > 1 ? (
+            <p className="text-xs font-medium text-[var(--ib-text-secondary)]">All {book.accounts.length} accounts</p>
+          ) : null}
           <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-[11px] text-[var(--ib-text-muted)] sm:grid-cols-4 xl:grid-cols-2 2xl:grid-cols-[1.35fr_1fr_0.7fr_1fr]">
             <div>
               <dt>
@@ -92,12 +96,13 @@ export function BookImpactStrip({
               </dd>
             </div>
           </dl>
-          {book.contributors.length || extraUnexplained.length ? (
-            <ul className="divide-y divide-[var(--ib-border-subtle)] border-y border-[var(--ib-border-subtle)]">
-              {book.contributors.map((row, index) => (
-                <li key={`${row.ticker}-${index}`}>
+          {!book.accounts?.length && (openPositions.length || extraUnexplained.length) ? (
+            <ul className="terminal-scroll max-h-80 divide-y divide-[var(--ib-border-subtle)] overflow-y-auto border-y border-[var(--ib-border-subtle)]">
+              {openPositions.map((row, index) => (
+                <li key={row.id ?? `${row.ticker}-${index}`}>
                   <button
                     type="button"
+                    data-chart-symbol={row.ticker}
                     onClick={() => onSelectSymbol?.(row.ticker)}
                     className="flex min-h-8 w-full items-center gap-3 py-1.5 text-left hover:bg-[var(--ib-surface-hover)] max-sm:min-h-10"
                     aria-label={`Select ${row.ticker}`}
@@ -122,6 +127,7 @@ export function BookImpactStrip({
                 <li key={`unexplained-${ticker}`}>
                   <button
                     type="button"
+                    data-chart-symbol={ticker}
                     onClick={() => onSelectSymbol?.(ticker)}
                     className="inline-flex items-center gap-1.5 rounded-[3px] border border-[color-mix(in_oklab,var(--state-warning)_38%,var(--ib-border-subtle))] bg-[var(--ib-surface-2)] px-2 py-1"
                     aria-label={`Select ${ticker}`}
@@ -134,13 +140,52 @@ export function BookImpactStrip({
                 </li>
               ))}
             </ul>
-          ) : (
+          ) : !book.accounts?.length ? (
             <p className="text-[12px] text-[var(--ib-text-muted)]">
               No open lots in the active book.
             </p>
-          )}
+          ) : null}
         </div>
       )}
+      {book.accounts?.length ? (
+        <section className="mt-3 divide-y divide-[var(--ib-border-subtle)] border-y border-[var(--ib-border-subtle)]" aria-label="Book impact by account">
+          {book.accounts.map((account) => (
+            <details key={account.id} className="group py-2">
+              <summary className="cursor-pointer text-xs">
+                <span className="font-medium text-[var(--ib-text-primary)]">{account.title}</span>
+                {account.brokerageName && !account.title.includes(account.brokerageName) ? (
+                  <span className="ml-2 text-[var(--ib-text-muted)]">{account.brokerageName}</span>
+                ) : null}
+                <span className="ml-2 text-[var(--ib-text-muted)]">{account.openCount} open</span>
+                {account.dayPnl != null ? (
+                  <span className={cn("ml-2 font-mono tabular-nums", marketToneClass(account.dayPnl))}>
+                    {formatSignedCurrency(account.dayPnl, { compact: true })}
+                  </span>
+                ) : null}
+                {account.dayPercent != null ? (
+                  <span className="ml-2 font-mono tabular-nums text-[var(--ib-text-muted)]">{formatSignedPercent(account.dayPercent)}</span>
+                ) : null}
+              </summary>
+              {(account.openPositions ?? account.contributors).length ? (
+                <ul className="terminal-scroll mt-1 max-h-80 divide-y divide-[var(--ib-border-subtle)] overflow-y-auto pl-3">
+                  {(account.openPositions ?? account.contributors).map((row, index) => (
+                    <li key={row.id ?? `${row.ticker}-${index}`}>
+                      <button type="button" data-chart-symbol={row.ticker} onClick={() => onSelectSymbol?.(row.ticker)} className="flex min-h-8 w-full items-center gap-2 text-left text-xs hover:bg-[var(--ib-surface-hover)]">
+                        <span className="font-semibold">{row.ticker}</span>
+                        <span className="text-[var(--ib-text-muted)]">{row.side}</span>
+                        {row.unexplained ? <Badge tone="warn">Unexplained</Badge> : null}
+                        <span className={cn("ml-auto font-mono tabular-nums", marketToneClass(row.dayPnl))}>
+                          {formatSignedCurrency(row.dayPnl, { compact: true })}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </details>
+          ))}
+        </section>
+      ) : null}
       {!unavailable ? (
         <p className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--ib-text-muted)]">
           {book.stale && <span className="text-[var(--state-warning)]">Stale ·</span>}

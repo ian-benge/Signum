@@ -6,6 +6,8 @@ import {
 import { FinnhubNewsProvider } from "@/lib/providers/finnhub/news";
 import { MassiveNewsProvider, isNewsEntitlementError } from "@/lib/providers/massive/news";
 import { createNewsProvider } from "@/lib/providers/registry";
+import { issuerRssFeeds, tickerNewsRssFeeds } from "@/lib/providers/rss/default-feeds";
+import { RssNewsProvider } from "@/lib/providers/rss/news";
 import type { DateRange, NormalizedFiling, NormalizedNewsItem } from "@/lib/providers/types";
 import type { CoverageGap, SourceStatus } from "./types";
 
@@ -85,67 +87,73 @@ export type IngestResult = {
 };
 
 const COMPANY_NEWS_TTL_MS = 2 * 60 * 1000;
+const COMPANY_NEWS_CACHE_CAP = 128;
 const companyNewsCache = new Map<string, { expiresAt: number; result: IngestResult }>();
 
 export function resetCompanyNewsCache() {
   companyNewsCache.clear();
 }
 
-/** Issuer-tagged Finnhub company news for explicit ticker search / why-moving. */
+/** Company news for explicit ticker search and Why Moving. */
 export async function ingestCompanyNews(
   env: Env,
   tickers: string[],
+  options?: { marketSearch?: boolean },
 ): Promise<IngestResult> {
   const sources: SourceStatus[] = [];
   const gaps: CoverageGap[] = [];
-  const priority = [...new Set(tickers.map((ticker) => ticker.toUpperCase()).filter(Boolean))].slice(
-    0,
-    COMPANY_TICKER_CAP,
-  );
+  const symbols = [...new Set(tickers.map((ticker) => ticker.trim().toUpperCase()).filter(Boolean))];
+  const priority = symbols.slice(0, COMPANY_TICKER_CAP);
   if (!priority.length) return { items: [], sources, gaps };
 
-  const cacheKey = priority.slice().sort().join(",");
+  const issuerFeeds = issuerRssFeeds(symbols);
+  const publicFeeds = options?.marketSearch ? tickerNewsRssFeeds(priority) : [];
+  const cacheKey = JSON.stringify([Boolean(env.FINNHUB_API_KEY), priority.slice().sort(), issuerFeeds, publicFeeds.sort()]);
   const hit = companyNewsCache.get(cacheKey);
   if (hit && hit.expiresAt > Date.now()) return hit.result;
 
+  const [company, issuer, marketNews] = await Promise.allSettled([
+    env.FINNHUB_API_KEY
+      ? new FinnhubNewsProvider({ apiKey: env.FINNHUB_API_KEY }).search({ tickers: priority, limit: 40 })
+      : Promise.resolve([]),
+    issuerFeeds.length
+      ? new RssNewsProvider({ feedUrls: issuerFeeds }).search({ limit: 40, range: coverageWindow() })
+      : Promise.resolve([]),
+    publicFeeds.length
+      ? new RssNewsProvider({ feedUrls: publicFeeds }).search({ limit: 100 })
+      : Promise.resolve([]),
+  ]);
+  sources.push(status("finnhub-company", "Finnhub company news", company,
+    env.FINNHUB_API_KEY ? undefined : "FINNHUB_API_KEY is not set."));
   if (!env.FINNHUB_API_KEY) {
-    return {
-      items: [],
-      sources: [
-        {
-          id: "finnhub-company",
-          label: "Finnhub company news",
-          status: "unavailable",
-          note: "FINNHUB_API_KEY is not set. Issuer-tagged company news is unavailable.",
-          itemCount: 0,
-        },
-      ],
-      gaps: [
-        {
-          code: "finnhub_unkeyed",
-          message:
-            "Finnhub is not keyed. Company-tagged headlines are limited to RSS entity resolution and EDGAR.",
-        },
-      ],
-    };
+    gaps.push({
+      code: "finnhub_unkeyed",
+      message: "Finnhub is not keyed. Company coverage uses configured issuer releases, other public feeds, and EDGAR.",
+    });
   }
-
-  const finnhub = new FinnhubNewsProvider({ apiKey: env.FINNHUB_API_KEY });
-  const company = await Promise.allSettled([
-    finnhub.search({ tickers: priority, limit: 40 }),
-  ]).then((rows) => rows[0]!);
-  sources.push(status("finnhub-company", "Finnhub company news", company));
   if (company.status === "rejected") {
     gaps.push({
       code: "company_news_error",
       message: `Company news for ${priority.join(", ")} failed. Watchlist attribution may miss issuer-specific copy.`,
     });
   }
+  if (issuerFeeds.length) sources.push(status("issuer-rss", "Company press releases", issuer));
+  if (publicFeeds.length) sources.push(status("ticker-rss", "Yahoo Finance ticker news", marketNews));
+
   const result: IngestResult = {
-    items: company.status === "fulfilled" ? mergeItems([company.value]) : [],
+    items: mergeItems([
+      company.status === "fulfilled" ? company.value : [],
+      issuer.status === "fulfilled" ? issuer.value : [],
+      marketNews.status === "fulfilled" ? marketNews.value : [],
+    ]),
     sources,
     gaps,
   };
+  companyNewsCache.delete(cacheKey);
+  if (companyNewsCache.size >= COMPANY_NEWS_CACHE_CAP) {
+    const oldest = companyNewsCache.keys().next().value;
+    if (oldest !== undefined) companyNewsCache.delete(oldest);
+  }
   companyNewsCache.set(cacheKey, {
     expiresAt: Date.now() + COMPANY_NEWS_TTL_MS,
     result,

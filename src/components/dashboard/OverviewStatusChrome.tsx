@@ -1,101 +1,87 @@
-"use client";
-
-import { type ComponentProps } from "react";
-import { AlertTriangle, ChevronRight, ShieldAlert } from "lucide-react";
+import type { ReactNode } from "react";
+import { ShieldAlert } from "lucide-react";
 import { AttentionStrip } from "@/components/dashboard/AttentionStrip";
 import { OverviewJumpRail } from "@/components/dashboard/OverviewJumpRail";
-import {
-  dataTrustKind,
-  sessionCompactLabel,
-  SessionControlStrip,
-  trustCompactLabel,
-} from "@/components/dashboard/SessionControlStrip";
-import { StatusIndicator } from "@/components/ui/StatusIndicator";
+import { ClientMarketTime } from "@/components/ui/ClientMarketTime";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { StatusIndicator, type StatusKind } from "@/components/ui/StatusIndicator";
 import type { AttentionItem } from "@/lib/market-data/overview-attention";
-import { formatMarketTime } from "@/lib/utils/format";
 
-function TrustBody({
-  items,
-  onSelectSymbol,
-  ...strip
-}: ComponentProps<typeof SessionControlStrip> & {
-  items: AttentionItem[];
-  onSelectSymbol?: (ticker: string) => void;
-}) {
-  return (
-    <>
-      <SessionControlStrip {...strip} />
-      <AttentionStrip items={items} onSelectSymbol={onSelectSymbol} />
-    </>
-  );
+function dataTrustKind(latencyClass?: string | null): StatusKind {
+  if (latencyClass === "mock") return "mock";
+  if (latencyClass === "stale") return "stale";
+  if (latencyClass === "realtime") return "realtime";
+  if (latencyClass?.includes("delayed")) return "delayed";
+  if (latencyClass === "unavailable") return "unavailable";
+  return "neutral";
 }
 
+const sessionLabels = new Map([
+  ["regular", "Regular session"],
+  ["premarket", "Premarket"],
+  ["afterhours", "After-hours"],
+  ["closed", "Market closed"],
+]);
+
 export function OverviewStatusChrome({
+  asOf,
+  session,
+  coverageLabel,
+  latencyClass,
+  licenseWarning,
+  refreshError,
   items,
   onSelectSymbol,
-  ...strip
-}: ComponentProps<typeof SessionControlStrip> & {
+  children,
+}: {
+  asOf: string;
+  session?: string | null;
+  coverageLabel?: string | null;
+  latencyClass?: string | null;
+  licenseWarning?: string | null;
+  refreshError?: string | null;
   items: AttentionItem[];
   onSelectSymbol?: (ticker: string) => void;
+  children?: ReactNode;
 }) {
-  const lead = items[0];
-
   return (
-    <div className="space-y-2 lg:space-y-3">
-      <details className="group lg:hidden">
-        <summary className="sticky top-12 z-20 flex min-h-11 w-full min-w-0 cursor-pointer list-none items-center gap-2 overflow-hidden rounded-[6px] border border-[var(--ib-border-subtle)] bg-[var(--ib-surface-1)] px-3 py-2 marker:hidden [&::-webkit-details-marker]:hidden">
-          <ChevronRight
-            aria-hidden="true"
-            className="size-4 shrink-0 text-[var(--ib-text-muted)] transition-transform group-open:rotate-90"
-          />
-          <span className="sr-only">Toggle session and attention details</span>
-          <span className="shrink-0 text-[12px] font-medium text-[var(--ib-text-primary)] group-open:hidden">
-            {sessionCompactLabel(strip.session)}
-          </span>
-          <StatusIndicator
-            kind={dataTrustKind(strip.latencyClass)}
-            label={trustCompactLabel(strip.latencyClass)}
-            className="shrink-0 group-open:hidden"
-          />
-          {lead ? (
-            <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-[var(--ib-text-primary)] group-open:hidden">
-              {lead.print}
+    <div className="space-y-3">
+      <PageHeader
+        compact
+        title="Market Overview"
+        titleAside={
+          <div
+            role="group"
+            aria-label="Data trust"
+            className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[var(--ib-text-muted)]"
+          >
+            <StatusIndicator kind={dataTrustKind(latencyClass)} label={coverageLabel ?? "Unknown coverage"} />
+            <span className="tabular-nums">
+              {latencyClass === "unavailable" ? (
+                "Market update time unavailable"
+              ) : (
+                <>Updated <ClientMarketTime value={asOf} seconds /></>
+              )}
             </span>
-          ) : null}
-          {strip.unhealthyCount ? (
-            <AlertTriangle
-              aria-hidden="true"
-              className="size-3.5 shrink-0 text-[var(--state-warning)] group-open:hidden"
-            />
-          ) : null}
-          {strip.licenseWarning ? (
-            <ShieldAlert
-              aria-hidden="true"
-              className="size-3.5 shrink-0 text-[var(--state-warning)] group-open:hidden"
-            />
-          ) : null}
-          <span className="hidden min-w-0 truncate text-[12px] font-medium text-[var(--ib-text-primary)] group-open:inline">
-            Session & attention
-          </span>
-          <span className="ml-auto shrink-0 font-mono text-[10px] text-[var(--ib-text-muted)]">
-            {formatMarketTime(strip.asOf)}
-          </span>
-        </summary>
-        <div className="mt-3 space-y-3">
-          <TrustBody
-            {...strip}
-            items={items}
-            onSelectSymbol={onSelectSymbol}
-          />
+            <span>{sessionLabels.get(session ?? "") ?? "Market session unavailable"}</span>
+          </div>
+        }
+      />
+      {children}
+      {[refreshError, licenseWarning].filter(Boolean).map((message) => (
+        <p
+          key={message}
+          className="flex items-start gap-2 text-xs text-[var(--state-warning)]"
+        >
+          <ShieldAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+          {message}
+        </p>
+      ))}
+      {items.length > 0 ? (
+        <div className="bg-[var(--ib-canvas)] lg:sticky lg:top-11 lg:z-20">
+          <AttentionStrip items={items} onSelectSymbol={onSelectSymbol} />
         </div>
-      </details>
-      <div className="hidden space-y-2 bg-[var(--ib-canvas)] pb-0.5 lg:sticky lg:top-11 lg:z-20 lg:block">
-        <TrustBody
-          {...strip}
-          items={items}
-          onSelectSymbol={onSelectSymbol}
-        />
-      </div>
+      ) : null}
       <OverviewJumpRail />
     </div>
   );

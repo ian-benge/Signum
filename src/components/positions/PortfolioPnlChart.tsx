@@ -42,16 +42,11 @@ function plotX(index: number, count: number) {
   return PAD_X + (index / (count - 1)) * (WIDTH - PAD_X * 2);
 }
 
-function ChartHeading({ windowLabel }: { windowLabel: string }) {
+function ChartHeading({ windowLabel, realizedOnly }: { windowLabel: string; realizedOnly: boolean }) {
   return (
-    <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-      <p className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--ib-text-muted)]">
-        Cumulative book P&L · {windowLabel}
-      </p>
-      <p className="font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--ib-text-muted)]">
-        Follows book window
-      </p>
-    </div>
+    <p className="mb-1.5 text-xs font-medium text-[var(--ib-text-secondary)]">
+      {realizedOnly ? "Cumulative realized P&L" : "Cumulative book P&L"} · {windowLabel}
+    </p>
   );
 }
 
@@ -98,12 +93,14 @@ export function PortfolioPnlChart({
   positions = [],
   asOf,
   pnlWindow: pnlWindowProp,
+  realizedOnly = false,
   className,
 }: {
   series: PortfolioPoint[];
   positions?: PositionRecord[];
   asOf?: string;
   pnlWindow?: BookPnlWindow;
+  realizedOnly?: boolean;
   className?: string;
 }) {
   const gradientId = useId().replaceAll(":", "");
@@ -115,13 +112,13 @@ export function PortfolioPnlChart({
 
   const windowed = useMemo(
     () =>
-      sliceSeriesForBookWindow(
+      realizedOnly ? series : sliceSeriesForBookWindow(
         series,
         pnlWindow,
         asOf ?? series.at(-1)?.date ?? "",
         positions,
       ),
-    [asOf, pnlWindow, positions, series],
+    [asOf, pnlWindow, positions, realizedOnly, series],
   );
   const points = useMemo(
     () =>
@@ -135,7 +132,7 @@ export function PortfolioPnlChart({
   if (!layout) {
     return (
       <div className={cn("min-w-0", className)}>
-        <ChartHeading windowLabel={windowLabel} />
+        <ChartHeading windowLabel={windowLabel} realizedOnly={realizedOnly} />
         <div className="grid h-[208px] place-items-center rounded-[4px] border border-[var(--ib-border-subtle)] bg-[var(--ib-surface-inset)] text-[12px] text-[var(--ib-text-muted)]">
           Not enough history to plot book P&L.
         </div>
@@ -146,7 +143,7 @@ export function PortfolioPnlChart({
   if (hideValues) {
     return (
       <div className={cn("min-w-0", className)}>
-        <ChartHeading windowLabel={windowLabel} />
+        <ChartHeading windowLabel={windowLabel} realizedOnly={realizedOnly} />
         <div className="grid h-[208px] place-items-center rounded-[4px] border border-[var(--ib-border-subtle)] bg-[var(--ib-surface-inset)] text-[12px] text-[var(--ib-text-muted)]">
           P&L path hidden
         </div>
@@ -211,10 +208,10 @@ export function PortfolioPnlChart({
 
   return (
     <figure className={cn("min-w-0", className)}>
-      <ChartHeading windowLabel={windowLabel} />
+      <ChartHeading windowLabel={windowLabel} realizedOnly={realizedOnly} />
       <div
         aria-live="polite"
-        className="mb-1.5 min-h-[34px] font-mono text-[11px] leading-snug text-[var(--ib-text-secondary)]"
+        className="mb-1.5 font-mono text-[11px] leading-snug text-[var(--ib-text-secondary)]"
       >
         <p>
           <span className="uppercase tracking-[0.08em] text-[var(--ib-text-muted)]">
@@ -222,13 +219,13 @@ export function PortfolioPnlChart({
           </span>
           <span className="text-[var(--ib-text-muted)]">
             {" "}
-            · {active.point.openCount} open · cum{" "}
+            {realizedOnly ? "· cum" : `· ${active.point.openCount} open · cum`}{" "}
           </span>
           <SignedValue value={active.value} />
           <span className="text-[var(--ib-text-muted)]"> · day </span>
           <SignedValue value={active.point.dayPnl} compact />
         </p>
-        <p className="truncate text-[10px] tracking-[0.02em] text-[var(--ib-text-muted)]">
+        {!realizedOnly ? <p className="truncate text-[10px] tracking-[0.02em] text-[var(--ib-text-muted)]">
           {[
             carried.length ? `Carried in ${labels(carried)}` : null,
             opened.length ? `Opened ${labels(opened)}` : null,
@@ -239,13 +236,13 @@ export function PortfolioPnlChart({
           ]
             .filter(Boolean)
             .join(" · ") || "No lot events this session"}
-        </p>
+        </p> : null}
       </div>
       <svg
         viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
         role="img"
         tabIndex={0}
-        aria-label={`${windowLabel} cumulative book P&L from ${formatEntryDate(coords[0]!.point.date)} to ${formatEntryDate(last.point.date)}, ending at ${formatSignedCurrency(last.value)}. Use arrow keys to inspect sessions. Markers show when lots were opened or closed.`}
+        aria-label={`${windowLabel} cumulative ${realizedOnly ? "realized" : "book"} P&L from ${formatEntryDate(coords[0]!.point.date)} to ${formatEntryDate(last.point.date)}, ending at ${formatSignedCurrency(last.value)}. Use arrow keys to inspect dates.${realizedOnly ? "" : " Markers show when lots were opened or closed."}`}
         className="h-[208px] w-full rounded-[4px] border border-[var(--ib-border-subtle)] bg-[var(--ib-surface-inset)] outline-none focus-visible:ring-1 focus-visible:ring-[var(--ib-border-control)]"
         onPointerLeave={() => setHover(null)}
         onPointerMove={(event) =>
@@ -406,7 +403,7 @@ export function PortfolioPnlChart({
           />
         ) : null}
       </svg>
-      <figcaption className="mt-1.5 space-y-1">
+      <figcaption className="sr-only">
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--ib-text-muted)]">
           <span>{formatEntryDate(coords[0]!.point.date)}</span>
           <span>

@@ -90,12 +90,18 @@ const coverage: DashboardCoverageDigest = {
 };
 
 describe("buildAttentionItems", () => {
+  it("does not repeat a mover as a pulse driver", () => {
+    const items = buildAttentionItems({
+      drivers: [driver()], movers: [mover("SPY", 0.4)], watchlist: [],
+      calendar: [], asOf: "2026-08-14T18:00:00Z", marketSession: "regular",
+    });
+    expect(items.map((item) => item.ticker)).toEqual(["SPY"]);
+  });
+
   it("includes a coverage-unusual candidate and stays at most 5", () => {
     const items = buildAttentionItems({
       drivers: [driver()],
       movers: [mover("AMD", 3.1)],
-      sectors: [{ key: "XLK", label: "Tech", changePercent: 1.2, available: true }],
-      spyChange: 0.4,
       watchlist: [
         {
           ticker: "CEG",
@@ -129,7 +135,7 @@ describe("buildAttentionItems", () => {
       coverage,
     });
 
-    expect(items.length).toBeLessThanOrEqual(5);
+    expect(items.map((item) => item.kind)).toEqual(["event", "mover", "coverage", "driver"]);
     expect(items.some((item) => item.kind === "event")).toBe(true);
     expect(items.some((item) => item.kind === "mover" && item.ticker === "AMD")).toBe(
       true,
@@ -144,8 +150,6 @@ describe("buildAttentionItems", () => {
     const items = buildAttentionItems({
       drivers: [driver()],
       movers: [mover("AMD", 3.1)],
-      sectors: [{ key: "XLK", label: "Tech", changePercent: 1.2, available: true }],
-      spyChange: 0.4,
       watchlist: [],
       calendar: [],
       asOf: "2026-08-14T17:00:00.000Z",
@@ -181,12 +185,10 @@ describe("buildAttentionItems", () => {
     );
   });
 
-  it("does not promote Friday movers or weekend RVOL when the session is closed", () => {
+  it("does not promote Friday movers or watchlist exceptions when the session is closed", () => {
     const items = buildAttentionItems({
       drivers: [driver()],
       movers: [mover("UMAC", 25.12)],
-      sectors: [{ key: "XLK", label: "Tech", changePercent: 1.2, available: true }],
-      spyChange: 0.4,
       watchlist: [
         {
           ticker: "IWM",
@@ -207,7 +209,6 @@ describe("buildAttentionItems", () => {
       marketSession: "closed",
     });
     expect(items.some((item) => item.kind === "mover")).toBe(false);
-    expect(items.some((item) => item.kind === "rvol")).toBe(false);
     expect(items.some((item) => item.kind === "coverage")).toBe(false);
     expect(items.some((item) => item.ticker === "UMAC")).toBe(false);
     expect(items.some((item) => item.ticker === "IWM")).toBe(false);

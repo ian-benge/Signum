@@ -3,11 +3,13 @@ import {
   Document,
   Link,
   Page,
+  Path,
   StyleSheet,
+  Svg,
   Text,
   View,
 } from "@react-pdf/renderer";
-import { BRAND_COLORS } from "@/lib/brand";
+import { BRAND, BRAND_COLORS, SIGNUM_LETTERING_PATH, SIGNUM_SYMBOL_PATH } from "@/lib/brand";
 import type { ReportDocumentModel } from "@/lib/reports/content-builder";
 import { editionLabel } from "@/lib/reports/editions";
 import { formatPrice, formatSignedPct, sleeveRows } from "@/lib/reports/analytics";
@@ -21,18 +23,17 @@ import type { TapeRow } from "@/lib/reports/analytics";
 import { formatMarketDateTime } from "@/lib/utils/format";
 
 const colors = {
-  navy: "#0B1F33",
-  signal: BRAND_COLORS.markFill,
-  signalLight: BRAND_COLORS.markAccent,
-  slate: "#334155",
-  muted: "#64748B",
-  line: "#C9C5BB",
-  paper: "#F5F3EE",
+  navy: BRAND_COLORS.ink,
+  signal: BRAND_COLORS.canvas,
+  slate: "#424242",
+  muted: BRAND_COLORS.muted,
+  line: "#c7c7c7",
+  paper: BRAND_COLORS.paper,
   white: "#FFFFFF",
-  inset: "#ECE9E1",
-  green: "#1B7A4E",
-  red: "#B42318",
-  ink: "#18191B",
+  inset: "#eaeaea",
+  positive: "#1b7a4e",
+  negative: "#b42318",
+  ink: "#181818",
 };
 
 const styles = StyleSheet.create({
@@ -51,7 +52,7 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   coverBrand: {
-    color: colors.signalLight,
+    color: BRAND_COLORS.inverseInk,
     fontSize: 8,
     letterSpacing: 1.4,
     textTransform: "uppercase",
@@ -64,7 +65,7 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   coverMeta: {
-    color: "#E2E8F0",
+    color: "#dddddd",
     fontSize: 8,
     marginBottom: 2,
   },
@@ -241,8 +242,8 @@ const styles = StyleSheet.create({
     marginBottom: 2,
     textDecoration: "underline",
   },
-  pos: { color: colors.green },
-  neg: { color: colors.red },
+  pos: { color: colors.positive },
+  neg: { color: colors.negative },
 });
 
 function signedStyle(n: number | null | undefined) {
@@ -251,13 +252,14 @@ function signedStyle(n: number | null | undefined) {
 }
 
 function heatBg(pct: number | null): string {
-  if (pct == null) return "#94A3B8";
-  if (pct > 1.2) return "#145A38";
-  if (pct > 0.4) return "#1B7A4E";
-  if (pct > 0) return "#5AA67A";
-  if (pct > -0.4) return "#D96B6B";
-  if (pct > -1.2) return "#B42318";
-  return "#7A1210";
+  if (pct == null) return "#737373";
+  if (pct > 1.2) return "#145a38";
+  if (pct > 0.4) return "#1b6945";
+  if (pct > 0) return "#297551";
+  if (pct === 0) return "#737373";
+  if (pct > -0.4) return "#a34c43";
+  if (pct > -1.2) return "#b42318";
+  return "#7a1210";
 }
 
 function barFill(row: TapeRow, maxAbs: number) {
@@ -294,8 +296,18 @@ export function ReportDocument({ document }: ReportDocumentProps) {
     >
       <Page size="LETTER" style={styles.page}>
         <View style={styles.coverBanner}>
+          <Svg width={108} height={16} viewBox="0 0 96 14" style={{ marginBottom: 10 }}>
+            <Path
+              d={`${SIGNUM_SYMBOL_PATH} ${SIGNUM_LETTERING_PATH}`}
+              fill="none"
+              stroke={BRAND_COLORS.inverseInk}
+              strokeWidth={2.2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </Svg>
           <Text style={styles.coverBrand}>
-            {document.firmName} · Proprietary research
+            {document.firmName === BRAND.name ? "Proprietary research" : `${document.firmName} · Proprietary research`}
           </Text>
           <Text style={styles.coverTitle}>{document.title}</Text>
           <Text style={styles.coverMeta}>
@@ -376,7 +388,7 @@ export function ReportDocument({ document }: ReportDocumentProps) {
                     <View
                       style={{
                         width: fill.width,
-                        backgroundColor: colors.red,
+                        backgroundColor: colors.negative,
                         height: 7,
                       }}
                     />
@@ -387,7 +399,7 @@ export function ReportDocument({ document }: ReportDocumentProps) {
                     <View
                       style={{
                         width: fill.width,
-                        backgroundColor: colors.green,
+                        backgroundColor: colors.positive,
                         height: 7,
                       }}
                     />
@@ -529,21 +541,21 @@ export function ReportDocument({ document }: ReportDocumentProps) {
                 <View
                   style={{
                     width: `${bar.riskPct}%`,
-                    backgroundColor: colors.red,
+                    backgroundColor: colors.negative,
                     height: 6,
                   }}
                 />
                 <View
                   style={{
                     width: `${bar.rewardPct}%`,
-                    backgroundColor: colors.green,
+                    backgroundColor: colors.positive,
                     height: 6,
                   }}
                 />
               </View>
               <Text style={{ fontSize: 7, color: colors.muted, marginTop: 2 }}>
                 Risk to stop (red) vs reward to T1 (green), scaled to this
-                idea's R/R — not live vol.
+                idea&apos;s R/R — not live vol.
               </Text>
             </View>
           );

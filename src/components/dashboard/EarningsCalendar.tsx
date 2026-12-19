@@ -1,5 +1,12 @@
 "use client";
 
+import { reactionWindow } from "@/lib/market-data/earnings/reaction-window";
+import { useEarningsReactions } from "./useEarningsReactions";
+import { EarningsReactionValue } from "./EarningsReactionValue";
+import { calendarWithReports, historyWithReports } from "@/lib/market-data/earnings/reports";
+import { useEarningsReports } from "./useEarningsReports";
+import { useDashboardEarnings } from "./DashboardEarningsProvider";
+
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { fromZonedTime } from "date-fns-tz";
 import {
@@ -13,6 +20,7 @@ import {
   Sun,
   X,
 } from "lucide-react";
+import { EarningsResearch } from "./EarningsResearch";
 import { EarningsHistoryPanel } from "@/components/dashboard/EarningsHistoryChart";
 import { Badge } from "@/components/ui/Badge";
 import { ChipToggle } from "@/components/ui/ChipToggle";
@@ -30,14 +38,13 @@ import {
 import { rankOverviewEarningsRisk } from "@/lib/market-data/earnings/overview-risk";
 import type { EarningsHistorySnapshot } from "@/lib/market-data/earnings/history-types";
 import {
-  EARNINGS_REFRESH_MS,
   type EarningsCalendarEvent,
   type EarningsCalendarSnapshot,
   type EarningsSession,
   type EarningsSourceHealth,
 } from "@/lib/market-data/earnings/types";
 import { looksLikeListedTicker, toCanonicalSymbol } from "@/lib/market-data/earnings/symbols";
-import { addCalendarDays, foldWeekendReportDate, mondayOfChicagoWeek } from "@/lib/market-data/earnings/window";
+import { addCalendarDays, foldWeekendReportDate, mondayOfChicagoWeek, parseIsoDateOnly } from "@/lib/market-data/earnings/window";
 import {
   CHICAGO_TZ,
   chicagoDateString,
@@ -48,7 +55,6 @@ import {
   formatCompactCurrency,
   formatMarketDateTime,
   formatPrice,
-  formatSignedNumber,
   formatVolume,
 } from "@/lib/utils/format";
 
@@ -88,7 +94,7 @@ function formatLongDay(iso: string) {
 
 function formatEps(value: number | null | undefined) {
   if (value == null || !Number.isFinite(value)) return "—";
-  return value.toFixed(2);
+  return (value < 0 ? "-$" : "$") + Math.abs(value).toFixed(2);
 }
 
 function impliedTone(percent: number | null | undefined) {
@@ -177,6 +183,7 @@ function EventRow({
             <button
               type="button"
               className="font-mono text-[12px] font-semibold text-[var(--ib-maroon-300)] hover:underline"
+              data-chart-symbol={event.ticker}
               onClick={(click) => {
                 click.stopPropagation();
                 onSelectSymbol?.(event.ticker);
@@ -198,14 +205,17 @@ function EventRow({
             </span>
           </span>
           <span className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[10px] text-[var(--ib-text-muted)]">
-            <span>EPS {formatEps(event.epsEstimate)}</span>
-            <span>Rev {formatCompactCurrency(event.revenueEstimate)}</span>
-            {event.epsActual != null ? <span>Act {formatEps(event.epsActual)}</span> : null}
+            {event.epsActual != null && <span className="text-[var(--ib-text-primary)]">EPS actual {formatEps(event.epsActual)}</span>}
+            <span>EPS est. {formatEps(event.epsEstimate)}</span>
+            {event.revenueActual != null && <span>Rev actual {formatCompactCurrency(event.revenueActual)}</span>}
+            {event.revenueEstimate != null && <span>Rev est. {formatCompactCurrency(event.revenueEstimate)}</span>}
           </span>
         </span>
-        <Badge tone={impliedTone(event.impliedMove?.percent)}>
-          {event.impliedMove ? `${event.impliedMove.percent.toFixed(1)}%` : "—"}
-        </Badge>
+        {event.reaction && <span className="text-[12px]"><EarningsReactionValue reaction={event.reaction} /></span>}
+        {!event.reaction && event.impliedMove && <Badge tone={impliedTone(event.impliedMove.percent)}
+          title={"ATM straddle through " + event.impliedMove.expiry}>
+          {"\u00b1"}{event.impliedMove.percent.toFixed(1)}%
+        </Badge>}
       </div>
     </li>
   );
@@ -267,9 +277,7 @@ export function EarningsCalendar({
   coverageTickers?: readonly string[];
   inBookTickers?: readonly string[];
 }) {
-  const [data, setData] = useState<EarningsCalendarSnapshot | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [fetchError, setFetchError] = useState<string | null>(null);
+  const { data, loading, fetchError, today, monday, calendar } = useDashboardEarnings();
   const [weekStart, setWeekStart] = useState(() =>
     earningsDefaultWeekStart(new Date()),
   );
@@ -280,67 +288,45 @@ export function EarningsCalendar({
   const [avgVolumeFilter, setAvgVolumeFilter] = useState<AvgVolumeFilter>("any");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [history, setHistory] = useState<EarningsHistorySnapshot | null>(null);
-  const [historyLoading, setHistoryLoading] = useState(false);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(true);
+  const [clickedTicker,setClickedTicker]=useState("");
 
-  useEffect(() => {
-    let cancelled = false;
-
-    async function pull() {
-      try {
-        const response = await fetch("/api/market/earnings", { cache: "no-store" });
-        if (cancelled) return;
-        if (!response.ok) {
-          setFetchError(
-            `Earnings calendar unavailable (${response.status}). No fixture values were substituted.`,
-          );
-          return;
-        }
-        const next = (await response.json()) as EarningsCalendarSnapshot;
-        if (cancelled) return;
-        setData(next);
-        setFetchError(null);
-      } catch {
-        if (!cancelled) {
-          setFetchError(
-            "Earnings calendar unavailable. Status unknown. No fixture values were substituted.",
-          );
-        }
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    }
-
-    function pullIfVisible() {
-      if (document.visibilityState === "hidden") return;
-      void pull();
-    }
-
-    void pull();
-    const interval = window.setInterval(pullIfVisible, EARNINGS_REFRESH_MS);
-    document.addEventListener("visibilitychange", pullIfVisible);
-    return () => {
-      cancelled = true;
-      window.clearInterval(interval);
-      document.removeEventListener("visibilitychange", pullIfVisible);
-    };
-  }, []);
 
   const weekDays = useMemo(
     () => Array.from({ length: 5 }, (_, index) => addChicagoDays(weekStart, index)),
     [weekStart],
   );
-  const today = chicagoDateString(new Date());
+  const searchNeedle = query.trim();
+  const {week,weekLoading,partial,lookup: lookupResult,searching,searchFailed,
+    listings,listingsLoading,listingsFailed} = useEarningsReports(
+    weekStart, expanded ? clickedTicker || searchNeedle : "", weekStart === monday ? calendar : undefined,
+  );
+  const listed = useMemo(() => new Set(listings ?? []), [listings]);
+  const lookup = lookupResult && listed.has(lookupResult.ticker) ? lookupResult : null;
+  const events = useMemo(() => {
+    const isListed = ({ ticker }: { ticker: string }) =>
+      listed.has(toCanonicalSymbol(ticker) ?? "");
+    return calendarWithReports(
+      (data?.events ?? []).filter(isListed),
+      [...(week?.reports ?? []), ...(lookup?.reports ?? [])].filter(isListed),
+      today,
+    );
+  }, [data?.events, week, lookup, today, listed]);
+  const research = searchNeedle && !clickedTicker && lookup && (lookup.forecast || lookup.reports.length) ? lookup : null;
+  const upcoming = research ? events.filter(event=>event.ticker===research.ticker && event.reportDate>=today &&
+    event.epsActual==null && event.revenueActual==null)
+    .sort((a,b)=>a.reportDate.localeCompare(b.reportDate))
+    .find(event=>!research.forecast?.date || event.reportDate===research.forecast.date) ?? null : null;
   const riskRows = useMemo(
     () =>
       rankOverviewEarningsRisk({
-        events: data?.events ?? [],
+        events,
         today,
         coverageTickers,
         inBookTickers,
         limit: 8,
       }),
-    [coverageTickers, data?.events, inBookTickers, today],
+    [coverageTickers, events, inBookTickers, today],
   );
   const activeDay = weekDays.includes(selectedDay)
     ? selectedDay
@@ -350,7 +336,7 @@ export function EarningsCalendar({
 
   const display = useMemo(
     () =>
-      applyEarningsDisplayFilters(data?.events ?? [], {
+      applyEarningsDisplayFilters(events, {
         weekStart: weekDays[0]!,
         weekEnd: addChicagoDays(weekDays[0]!, 6),
         session: sessionFilter,
@@ -358,11 +344,10 @@ export function EarningsCalendar({
         marketCap: marketCapFilter,
         avgVolume: avgVolumeFilter,
       }),
-    [avgVolumeFilter, data?.events, marketCapFilter, query, sessionFilter, weekDays],
+    [avgVolumeFilter, events, marketCapFilter, query, sessionFilter, weekDays],
   );
   const filtered = display.visible;
   const sizeFilterActive = marketCapFilter !== "any" || avgVolumeFilter !== "any";
-  const searchNeedle = query.trim();
   const searchScope = useMemo(
     () => ({
       session: sessionFilter,
@@ -375,26 +360,28 @@ export function EarningsCalendar({
   const searchMatches = useMemo(
     () =>
       searchNeedle
-        ? findEarningsSearchMatches(data?.events ?? [], searchScope)
+        ? findEarningsSearchMatches(events, searchScope)
         : [],
-    [data?.events, searchNeedle, searchScope],
+    [events, searchNeedle, searchScope],
   );
   const bestMatch = useMemo(
     () =>
       searchNeedle
-        ? pickBestEarningsSearchMatch(data?.events ?? [], searchScope, today)
+        ? pickBestEarningsSearchMatch(events, searchScope, today)
         : null,
-    [data?.events, searchNeedle, searchScope, today],
+    [events, searchNeedle, searchScope, today],
   );
-  const matchId = bestMatch?.id ?? null;
-  const matchDate = bestMatch?.reportDate ?? null;
-
-  useEffect(() => {
-    if (!matchId || !matchDate) return;
-    setWeekStart(mondayOfChicagoWeek(matchDate));
-    setSelectedDay(foldWeekendReportDate(matchDate));
-    setSelectedId(matchId);
-  }, [matchId, matchDate]);
+  // Jump once per search hit; subsequent manual navigation takes precedence.
+  const matchKey = bestMatch && !research && !clickedTicker && !searching ? bestMatch.id + ":" + bestMatch.reportDate : null;
+  const [previousMatch, setPreviousMatch] = useState<string | null>(null);
+  if (matchKey !== previousMatch) {
+    setPreviousMatch(matchKey);
+    if (bestMatch && !research && !clickedTicker && !searching) {
+      setWeekStart(mondayOfChicagoWeek(bestMatch.reportDate));
+      setSelectedDay(foldWeekendReportDate(bestMatch.reportDate));
+      setSelectedId(bestMatch.id);
+    }
+  }
 
   const byDay = useMemo(() => {
     const map = new Map<string, EarningsCalendarEvent[]>();
@@ -406,86 +393,102 @@ export function EarningsCalendar({
     return map;
   }, [filtered, weekDays]);
 
-  const dayEvents = byDay.get(activeDay) ?? [];
+  const rawDayEvents = byDay.get(activeDay) ?? [];
+  const selected =
+    rawDayEvents.find((event) => event.id === selectedId) ??
+    (bestMatch && bestMatch.id === selectedId ? bestMatch : null);
+  const canonicalQuery = toCanonicalSymbol(searchNeedle);
+  const queryTicker = canonicalQuery && looksLikeListedTicker(canonicalQuery) &&
+    listed.has(canonicalQuery) ? canonicalQuery : null;
+  const historyTicker = expanded ? clickedTicker || lookup?.ticker || selected?.ticker || (!searching && !searchMatches.length ? queryTicker : null) : null;
+  const historyName = research?.name ?? selected?.companyName ?? lookup?.name ?? null;
+
+  const fromCalendar = Boolean(selected);
+  const historyForTicker = history?.ticker===historyTicker ? history : null;
+  const rawHistory=useMemo(()=>lookup && lookup.ticker===historyTicker
+    ? historyWithReports(historyForTicker,lookup) : historyForTicker,[lookup,historyForTicker,historyTicker]);
+  const reactions=useEarningsReactions(expanded && !research ? rawDayEvents : [],rawHistory,today);
+  const dayEvents=rawDayEvents.map(row=>{
+    const reaction=row.reaction ?? reactions[row.ticker+":"+row.reportDate];
+    return reaction ? {...row,reaction,session:reaction.session} : row;
+  });
   const beforeOpen = dayEvents.filter((event) => event.session === "bmo" || event.session === "during");
   const afterClose = dayEvents.filter((event) => event.session === "amc");
   const unconfirmed = dayEvents.filter((event) => event.session === "unknown");
-  const selected =
-    dayEvents.find((event) => event.id === selectedId) ??
-    (bestMatch && bestMatch.id === selectedId ? bestMatch : null);
-  const queryTicker =
-    looksLikeListedTicker(searchNeedle) ? toCanonicalSymbol(searchNeedle) : null;
-  const historyTicker =
-    selected?.ticker ?? (searchMatches.length === 0 ? queryTicker : null);
-  const historyName = selected?.companyName ?? null;
+  const priorSession = reactionWindow(today,"bmo")!.baseline;
+  const combinedHistory=rawHistory && {...rawHistory, quarters:rawHistory.quarters.map(row=>{
+    const reaction=row.reaction ?? reactions[rawHistory.ticker+":"+row.reportDate];
+    if (reaction) return {...row,reaction,session:reaction.session,reactionNextPercent:reaction.percent};
+    // Hosted history can include a partial daily bar or an assumed after-close time.
+    if (row.session==="unknown" || !row.reportDate || row.reportDate>=today ||
+        (row.session==="amc" && row.reportDate>=priorSession)) return {...row,reactionNextPercent:null};
+    return row;
+  })};
+  const historyLoading = Boolean(historyTicker && !combinedHistory);
+  const latest = lookup?.reports.filter(row=>row.epsActual!=null).sort((a,b)=>b.reportDate.localeCompare(a.reportDate))[0];
 
+  const latestReaction = latest && (latest.reaction ?? reactions[latest.ticker+":"+latest.reportDate]);
+  const selectedReaction = selected && (selected.reaction ?? reactions[selected.ticker+":"+selected.reportDate]);
   useEffect(() => {
-    if (!historyTicker) {
-      setHistory(null);
-      setHistoryLoading(false);
-      return;
-    }
-    let cancelled = false;
-    void (async () => {
-      setHistoryLoading(true);
+    if (!historyTicker) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    // Debounce free-form ticker searches, not explicit calendar selections.
+    const timer = window.setTimeout(async () => {
+      let message = "History request failed.";
       try {
         const params = new URLSearchParams({ symbol: historyTicker });
         if (historyName) params.set("name", historyName);
         const response = await fetch(`/api/market/earnings/history?${params}`, {
           cache: "no-store",
+          signal,
         });
-        if (cancelled) return;
         if (!response.ok) {
-          const body = (await response.json().catch(() => null)) as { error?: string } | null;
-          setHistory({
-            ticker: historyTicker,
-            companyName: historyName,
-            asOf: new Date().toISOString(),
-            stale: false,
-            usingFixtures: false,
-            quarters: [],
-            sources: {
-              finnhub: { configured: true, ok: false, stale: false, fetchedAt: null, rowCount: 0, error: null },
-              alphaVantage: { configured: true, ok: false, stale: false, fetchedAt: null, rowCount: 0, error: null },
-              yahoo: { configured: true, ok: false, stale: false, fetchedAt: null, rowCount: 0, error: null },
-            },
-            error: body?.error ?? `History request failed (${response.status}).`,
-          });
-          return;
+          const body = await response.json().catch(() => null);
+          message = body?.error ?? `History request failed (${response.status}).`;
+          throw new Error(message);
         }
-        setHistory((await response.json()) as EarningsHistorySnapshot);
+        const result = (await response.json()) as EarningsHistorySnapshot;
+        if (!signal.aborted) setHistory(result);
       } catch {
-        if (!cancelled) {
-          setHistory({
-            ticker: historyTicker,
-            companyName: historyName,
-            asOf: new Date().toISOString(),
-            stale: false,
-            usingFixtures: false,
-            quarters: [],
-            sources: {
-              finnhub: { configured: true, ok: false, stale: false, fetchedAt: null, rowCount: 0, error: null },
-              alphaVantage: { configured: true, ok: false, stale: false, fetchedAt: null, rowCount: 0, error: null },
-              yahoo: { configured: true, ok: false, stale: false, fetchedAt: null, rowCount: 0, error: null },
-            },
-            error: "History request failed.",
-          });
-        }
-      } finally {
-        if (!cancelled) setHistoryLoading(false);
+        if (signal.aborted) return;
+        setHistory({
+          ticker: historyTicker,
+          companyName: historyName,
+          asOf: new Date().toISOString(),
+          stale: false,
+          usingFixtures: false,
+          quarters: [],
+          sources: {
+            finnhub: { configured: true, ok: false, stale: false, fetchedAt: null, rowCount: 0, error: null },
+            alphaVantage: { configured: true, ok: false, stale: false, fetchedAt: null, rowCount: 0, error: null },
+            yahoo: { configured: true, ok: false, stale: false, fetchedAt: null, rowCount: 0, error: null },
+          },
+          error: message,
+        });
       }
-    })();
+    }, fromCalendar ? 0 : 250);
     return () => {
-      cancelled = true;
+      window.clearTimeout(timer);
+      controller.abort();
     };
-  }, [historyTicker, historyName]);
+  }, [historyTicker, historyName, fromCalendar]);
 
   function selectId(id: string) {
+    setClickedTicker(selectedId===id ? "" : events.find(row=>row.id===id)?.ticker ?? "");
     setSelectedId((current) => (current === id ? null : id));
   }
 
   function onQueryChange(next: string) {
+    setSelectedId(null);
+    setClickedTicker("");
     setQuery(next);
+  }
+
+  function jumpToDay(day:string) {
+    onQueryChange("");
+    setWeekStart(mondayOfChicagoWeek(day));
+    setSelectedDay(foldWeekendReportDate(day));
   }
 
   function onSessionChange(value: SessionFilter) {
@@ -503,50 +506,10 @@ export function EarningsCalendar({
   return (
     <Panel
       title="Earnings risk"
-      description={
-        expanded
-          ? `Earnings scheduled · full slate · estimates + expected move · ${data?.sourceLabel ?? "loading"}`
-          : `Today / tomorrow ∩ coverage ∪ book ∪ high expected move · ${data?.sourceLabel ?? "loading"}`
-      }
       bodyClassName="space-y-3 p-3"
       actions={
         <div className="flex flex-wrap items-center gap-2">
-          {data ? <SourceHealth data={data} /> : null}
-          {expanded ? (
-            <label className="relative hidden sm:block">
-              <Search
-                aria-hidden="true"
-                className="pointer-events-none absolute top-1/2 left-2 size-3 -translate-y-1/2 text-[var(--ib-text-muted)]"
-              />
-              <input
-                type="search"
-                value={query}
-                onChange={(event) => onQueryChange(event.target.value)}
-                placeholder="Search ticker or company"
-                className="h-7 max-sm:min-h-11 w-44 rounded-[3px] border border-[var(--ib-border-subtle)] bg-transparent pr-2 pl-6 font-mono text-[10px] text-[var(--ib-text-primary)] outline-none placeholder:text-[var(--ib-text-muted)] focus:border-[var(--ib-border-control)]"
-              />
-            </label>
-          ) : null}
-          {expanded ? (
-            <div className="flex rounded-[3px] border border-[var(--ib-border-subtle)]">
-              {(["all", "bmo", "amc"] as const).map((item) => (
-                <button
-                  key={item}
-                  type="button"
-                  aria-pressed={sessionFilter === item}
-                  onClick={() => onSessionChange(item)}
-                  className={cn(
-                    "h-7 max-sm:min-h-11 px-2 font-mono text-[10px] uppercase",
-                    sessionFilter === item
-                      ? "bg-[var(--ib-surface-3)] text-[var(--ib-text-primary)]"
-                      : "text-[var(--ib-text-muted)] hover:text-[var(--ib-text-primary)]",
-                  )}
-                >
-                  {item === "all" ? "All" : item.toUpperCase()}
-                </button>
-              ))}
-            </div>
-          ) : null}
+          {expanded && week && !partial && week.reports.length ? <StatusIndicator kind="healthy" label="Nasdaq" /> : data ? <SourceHealth data={data} /> : null}
           <ChipToggle
             pressed={expanded}
             aria-expanded={expanded}
@@ -562,9 +525,14 @@ export function EarningsCalendar({
         </div>
       }
     >
+      {listingsFailed && !listings ? (
+        <p role="status" className="text-[11px] text-[var(--state-warning)]">
+          Nasdaq listings are temporarily unavailable.
+        </p>
+      ) : null}
       {!expanded ? (
         <div className="space-y-2">
-          {loading && !data ? (
+          {(loading && !data) || listingsLoading ? (
             <p className="py-6 text-center text-[13px] text-[var(--ib-text-muted)]">
               Loading earnings calendar…
             </p>
@@ -591,6 +559,7 @@ export function EarningsCalendar({
                     <button
                       type="button"
                       className="w-14 shrink-0 text-left font-mono text-[12px] font-semibold text-[var(--ib-text-primary)] hover:text-[var(--ib-maroon-300)]"
+                      data-chart-symbol={event.ticker}
                       onClick={() => onSelectSymbol?.(event.ticker)}
                     >
                       {event.ticker}
@@ -609,7 +578,7 @@ export function EarningsCalendar({
                 );
               })}
             </ul>
-          ) : data ? (
+          ) : data && listings ? (
             <p className="py-6 text-center text-[12px] text-[var(--ib-text-muted)]">
               No coverage, book, or high expected-move prints in the next session window.
             </p>
@@ -619,11 +588,49 @@ export function EarningsCalendar({
 
       {expanded ? (
         <>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="relative min-w-0 flex-[1_1_11rem]">
+          <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-[var(--ib-text-muted)]" />
+          <input
+            type="search"
+            aria-label="Search earnings by ticker or company"
+            value={query}
+            onChange={(event) => onQueryChange(event.target.value)}
+            placeholder="Search ticker or company"
+            className="h-8 w-full min-w-0 rounded-[3px] border border-[var(--ib-border-strong)] bg-[var(--ib-surface-inset)] pr-2 pl-7 text-xs text-[var(--ib-text-primary)] placeholder:text-[var(--ib-text-muted)] focus:border-[var(--ib-border-control)] max-sm:min-h-11"
+          />
+        </label>
+        {!research && (
+          <div role="group" aria-label="Earnings session" className="flex overflow-hidden rounded-[3px] border border-[var(--ib-border-subtle)]">
+            {(["all", "bmo", "amc"] as const).map((item) => (
+              <button
+                key={item}
+                type="button"
+                title={item === "all" ? "All sessions" : item === "bmo" ? "Before market open" : "After market close"}
+                aria-pressed={sessionFilter === item}
+                onClick={() => onSessionChange(item)}
+                className={cn(
+                  "h-[30px] px-2 font-mono text-[10px] uppercase max-sm:min-h-10",
+                  sessionFilter === item
+                    ? "bg-[var(--ib-surface-selected)] text-[var(--ib-text-primary)]"
+                    : "text-[var(--ib-text-muted)] hover:bg-[var(--ib-surface-hover)] hover:text-[var(--ib-text-primary)]",
+                )}
+              >
+                {item === "all" ? "All" : item.toUpperCase()}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      {research ? (
+        <EarningsResearch key={research.ticker} lookup={research} quarters={combinedHistory?.quarters ?? []} upcoming={upcoming} today={today} clear={()=>onQueryChange("")}/>
+      ) : (
+      <>
       <div className="flex items-center justify-between gap-2">
         <button
           type="button"
           aria-label="Previous week"
-          onClick={() => setWeekStart((current) => addChicagoDays(current, -7))}
+          onClick={() => jumpToDay(addChicagoDays(weekStart,-7))}
           className="shrink-0 rounded-[3px] border border-[var(--ib-border-subtle)] p-1 text-[var(--ib-text-secondary)] hover:text-[var(--ib-text-primary)]"
         >
           <ChevronLeft className="size-3.5" />
@@ -634,13 +641,20 @@ export function EarningsCalendar({
         <button
           type="button"
           aria-label="Next week"
-          onClick={() => setWeekStart((current) => addChicagoDays(current, 7))}
+          onClick={() => jumpToDay(addChicagoDays(weekStart,7))}
           className="shrink-0 rounded-[3px] border border-[var(--ib-border-subtle)] p-1 text-[var(--ib-text-secondary)] hover:text-[var(--ib-text-primary)]"
         >
           <ChevronRight className="size-3.5" />
         </button>
       </div>
 
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <input type="date" aria-label="Jump to earnings date" value={activeDay}
+          className="min-h-7 rounded border border-[var(--ib-border-subtle)] bg-[var(--ib-surface-inset)] px-1.5 font-mono text-[10px]"
+          onChange={event => { const date=parseIsoDateOnly(event.target.value); if(date) jumpToDay(date); }} />
+        <button type="button" onClick={()=>jumpToDay(today)}
+          className="min-h-7 rounded border border-[var(--ib-border-subtle)] px-2 text-[11px] text-[var(--ib-text-secondary)] hover:text-[var(--ib-text-primary)]">Today</button>
+      </div>
       <div className="grid grid-cols-5 gap-1">
         {weekDays.map((day) => {
           const count = byDay.get(day)?.length ?? 0;
@@ -651,8 +665,9 @@ export function EarningsCalendar({
               type="button"
               aria-pressed={active}
               onClick={() => {
+                setClickedTicker("");
                 setSelectedDay(day);
-                if (!searchNeedle) setSelectedId(null);
+                setSelectedId(null);
               }}
               className={cn(
                 "rounded-[4px] border px-2 py-1.5 text-center transition-colors",
@@ -733,30 +748,28 @@ export function EarningsCalendar({
         </div>
       </div>
 
-      <label className="relative sm:hidden">
-        <Search
-          aria-hidden="true"
-          className="pointer-events-none absolute top-1/2 left-2 size-3 -translate-y-1/2 text-[var(--ib-text-muted)]"
-        />
-        <input
-          type="search"
-          value={query}
-          onChange={(event) => onQueryChange(event.target.value)}
-          placeholder="Search ticker or company"
-          className="h-8 w-full rounded-[3px] border border-[var(--ib-border-subtle)] bg-transparent pr-2 pl-6 font-mono text-[11px] text-[var(--ib-text-primary)] outline-none placeholder:text-[var(--ib-text-muted)]"
-        />
-      </label>
 
-      {loading && !data ? (
+
+      {searching && searchNeedle ? <p role="status" className="text-xs text-[var(--ib-text-muted)]">Looking up earnings...</p> : null}
+      {lookup && (latest || lookup.forecast) ? (
+        <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 rounded border border-[var(--ib-border-subtle)] bg-[var(--ib-surface-inset)] px-3 py-2 text-[12px]">
+          <strong data-chart-symbol={lookup.ticker}>{lookup.ticker}</strong>
+          {lookup.forecast && <span>Next EPS est. <strong>{formatEps(lookup.forecast.estimate)}</strong> &middot; {lookup.forecast.date ? "Expected " + lookup.forecast.date : "Date pending"} &middot; Quarter ending {lookup.forecast.period}</span>}
+          {latest && <span>{latest.reportDate} &middot; EPS actual <strong>{formatEps(latest.epsActual)}</strong> vs. est. {formatEps(latest.epsEstimate)}</span>}
+          {latestReaction && <EarningsReactionValue reaction={latestReaction} />}
+        </div>
+      ) : null}
+      {partial || searchFailed ? <p className="text-[11px] text-[var(--ib-text-muted)]">Some earnings data could not be refreshed.</p> : null}
+      {(weekLoading || listingsLoading) && !dayEvents.length && !lookup ? (
         <p className="py-8 text-center text-[13px] text-[var(--ib-text-muted)]">
           Loading earnings calendar…
         </p>
       ) : null}
 
-      {data && !dayEvents.length && !selected ? (
+      {listings && !weekLoading && !searching && !dayEvents.length && !selected && !latest && !lookup?.forecast ? (
         <p className="rounded-[4px] border border-dashed border-[var(--ib-border-subtle)] px-3 py-8 text-center text-[12px] text-[var(--ib-text-muted)]">
-          {data.error
-            ? data.error
+          {fetchError && !week
+            ? fetchError
             : searchNeedle && searchMatches.length === 0
               ? `No companies match “${searchNeedle}” in the loaded calendar window.`
               : searchNeedle && searchMatches.length > 0
@@ -765,8 +778,8 @@ export function EarningsCalendar({
         </p>
       ) : null}
 
-      {dayEvents.length ? (
-        <div className="grid gap-3 lg:grid-cols-2">
+      {beforeOpen.length || afterClose.length ? (
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-3">
           <SessionColumn
             title="Before the Open"
             icon={<Sun className="size-3.5 text-[var(--state-warning)]" aria-hidden="true" />}
@@ -802,7 +815,7 @@ export function EarningsCalendar({
           <div className="flex items-start justify-between gap-2">
             <div>
               <p className="font-mono text-[9px] uppercase tracking-[0.08em] text-[var(--ib-text-muted)]">
-                {selected.ticker} · {SESSION_LABEL[selected.session]} ·{" "}
+                <span data-chart-symbol={selected.ticker}>{selected.ticker}</span> · {SESSION_LABEL[selectedReaction?.session ?? selected.session]} ·{" "}
                 {selected.fiscalPeriod ?? "Estimates"}
               </p>
               <h3 className="mt-0.5 text-[13px] font-semibold text-[var(--ib-text-primary)]">
@@ -821,7 +834,7 @@ export function EarningsCalendar({
             <button
               type="button"
               aria-label="Close earnings detail"
-              onClick={() => setSelectedId(null)}
+              onClick={() => {setSelectedId(null);setClickedTicker("");}}
               className="rounded-[3px] p-1 text-[var(--ib-text-muted)] hover:bg-[var(--ib-surface-hover)] hover:text-[var(--ib-text-primary)]"
             >
               <X className="size-3.5" />
@@ -829,22 +842,22 @@ export function EarningsCalendar({
           </div>
           <dl className="mt-2 grid grid-cols-2 gap-2 border-t border-[var(--ib-border-subtle)] pt-2 font-mono text-[10px] sm:grid-cols-4">
             <div>
-              <dt className="text-[var(--ib-text-muted)]">EPS est. / act.</dt>
+              <dt className="text-[var(--ib-text-muted)]">EPS actual / est.</dt>
               <dd className="mt-0.5 text-[var(--ib-text-primary)]">
-                {formatEps(selected.epsEstimate)} / {formatEps(selected.epsActual)}
+                {formatEps(selected.epsActual)} / {formatEps(selected.epsEstimate)}
               </dd>
             </div>
             <div>
-              <dt className="text-[var(--ib-text-muted)]">EPS surprise</dt>
+              <dt className="text-[var(--ib-text-muted)]">Report date</dt>
               <dd className="mt-0.5 text-[var(--ib-text-primary)]">
-                {formatSignedNumber(selected.epsSurprise)}
+                {selected.reportDate}
               </dd>
             </div>
             <div>
-              <dt className="text-[var(--ib-text-muted)]">Rev est. / act.</dt>
+              <dt className="text-[var(--ib-text-muted)]">Rev actual / est.</dt>
               <dd className="mt-0.5 text-[var(--ib-text-primary)]">
-                {formatCompactCurrency(selected.revenueEstimate)} /{" "}
-                {formatCompactCurrency(selected.revenueActual)}
+                {formatCompactCurrency(selected.revenueActual)} /{" "}
+                {formatCompactCurrency(selected.revenueEstimate)}
               </dd>
             </div>
             <div>
@@ -855,7 +868,7 @@ export function EarningsCalendar({
               </dd>
             </div>
           </dl>
-          {selected.impliedMove ? (
+          {selectedReaction ? <div className="mt-2 flex gap-2 text-[12px]">Stock move &middot; {selectedReaction.date} <EarningsReactionValue reaction={selectedReaction} /></div> : selected.impliedMove ? (
             <dl className="mt-2 grid grid-cols-2 gap-2 border-t border-[var(--ib-border-subtle)] pt-2 font-mono text-[10px] sm:grid-cols-4">
               <div>
                 <dt className="text-[var(--ib-text-muted)]">Expected move</dt>
@@ -883,52 +896,43 @@ export function EarningsCalendar({
                 </dd>
               </div>
             </dl>
-          ) : (
+          ) : selected.reportDate >= today && selected.epsActual == null ? (
             <p className="mt-2 text-[11px] text-[var(--ib-text-muted)]">
-              No usable options chain for an expected move.
+              Expected move unavailable for this release.
             </p>
-          )}
+          ) : null}
           <p className="mt-2 text-[10px] leading-4 text-[var(--ib-text-muted)]">
             {selected.coverageNotes}
+            {selected.impliedMove && " Options via "+(selected.impliedMove.source==="nasdaq_options"?"Nasdaq":"Yahoo")+" through "+selected.impliedMove.expiry+"."}
           </p>
           <EarningsHistoryPanel
             key={selected.ticker}
             ticker={selected.ticker}
             companyName={selected.companyName}
-            data={history?.ticker === selected.ticker ? history : null}
+            data={combinedHistory?.ticker === selected.ticker ? combinedHistory : null}
             loading={historyLoading}
           />
         </div>
       ) : historyTicker ? (
         <div className="rounded-[4px] border border-[var(--ib-border-subtle)] bg-[var(--ib-surface-inset)] px-3 py-2.5">
           <p className="font-mono text-[9px] uppercase tracking-[0.08em] text-[var(--ib-text-muted)]">
-            {historyTicker} · next and previous prints
-          </p>
-          <p className="mt-1 text-[11px] text-[var(--ib-text-muted)]">
-            No matching row in this week’s filtered calendar. Showing earnings history for{" "}
-            {historyTicker}.
+            <span data-chart-symbol={historyTicker}>{historyTicker}</span> · next and previous prints
           </p>
           <EarningsHistoryPanel
             key={historyTicker}
             ticker={historyTicker}
             companyName={historyName}
-            data={history?.ticker === historyTicker ? history : null}
+            data={combinedHistory}
             loading={historyLoading}
           />
         </div>
       ) : null}
 
       <p className="text-[10px] leading-4 text-[var(--ib-text-muted)]">
-        {data?.attribution ??
-          "Full earnings calendar with consensus estimates and options-implied expected move."}
-        {data?.scanned
-          ? ` · ${data.events.length} companies in window (${data.scanned} prints scanned)`
-          : ""}
-        {data?.meta
-          ? ` · ${data.meta.merge.unionCount} union · ${data.meta.merge.finnhubOnly} FH-only · ${data.meta.merge.alphaVantageOnly} AV-only`
-          : ""}
-        {data?.error ? ` · ${data.error}` : ""}
+        Stock move compares the prior regular close with the first trading session after release. Nasdaq prices and EPS. Timing from the calendar and OptionSlam. Dates may change. Implied move is the at-the-money call and put midpoint total divided by spot, through the displayed expiry.
       </p>
+      </>
+      )}
         </>
       ) : null}
     </Panel>

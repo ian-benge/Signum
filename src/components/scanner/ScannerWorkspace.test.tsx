@@ -106,12 +106,11 @@ describe("ScannerWorkspace", () => {
       />,
     );
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("heading", { name: "Scanner Center" }),
-      ).toBeInTheDocument();
-    });
-    expect(screen.getByText(/mock · not live/i)).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Scanner Center" }),
+    ).toBeInTheDocument();
+    // The heading renders before the initial scanner request resolves.
+    expect(await screen.findByText(/mock · not live/i)).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: /ross · warrior trading/i }),
     ).toBeInTheDocument();

@@ -59,3 +59,6 @@ supabase/.branches
 # local git worktrees used to isolate PRs
 .worktrees/
 
+
+# Local public earnings archive
+/.signum/

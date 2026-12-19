@@ -7,6 +7,7 @@ import { Panel } from "@/components/ui/Panel";
 import { EvidenceChips } from "@/components/intel/EvidenceChips";
 import { GenerationMeta } from "@/components/intel/GenerationMeta";
 import { fetchIntelProgressive } from "@/components/intel/fetch";
+import { pollWhileVisible } from "@/lib/dashboard/visible-poll";
 import { formatCurrency, formatSignedPercent } from "@/lib/utils/format";
 import type { BookRisk, DeskIntelEnvelope } from "@/lib/desk-intel/types";
 
@@ -28,33 +29,24 @@ export function BookRiskPanel({
   const [refining, setRefining] = useState(false);
 
   useEffect(() => {
-    let cancelled = false;
-    async function load(refresh = false) {
-      if (!refresh) setRefining(false);
-      let painted = false;
+    let refresh = false;
+    return pollWhileVisible(async (signal) => {
       const result = await fetchIntelProgressive<DeskIntelEnvelope<BookRisk>>({
         url: "/api/intel/book-risk",
         refresh,
+        signal: AbortSignal.any([signal, AbortSignal.timeout(45_000)]),
         onUpdate: (data, phase) => {
-          if (cancelled) return;
-          painted = true;
+          if (signal.aborted) return;
           setEnvelope(data);
           setError(null);
           setRefining(!refresh && phase === "rules");
         },
       });
-      if (cancelled) return;
-      if (!result.ok && !painted && !refresh) setError(result.error);
+      if (signal.aborted) return;
+      if (!result.ok) setError(result.error);
+      refresh = result.ok;
       setRefining(false);
-    }
-    void load(false);
-    const timer = window.setInterval(() => {
-      void load(true);
     }, 60_000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
   }, []);
 
   if (error) {
@@ -83,7 +75,7 @@ export function BookRiskPanel({
   if (!items.length) {
     return (
       <p className="rounded-[6px] border border-[var(--ib-border-subtle)] bg-[var(--ib-surface-1)] px-3 py-2 text-[12px] text-[var(--ib-text-muted)]">
-        No significant tape overlap on this book's open lots.
+        No significant tape overlap on this book&apos;s open lots.
       </p>
     );
   }

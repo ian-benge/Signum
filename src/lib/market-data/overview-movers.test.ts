@@ -126,8 +126,6 @@ describe("buildAttentionItems", () => {
     const items = buildAttentionItems({
       drivers,
       movers: joinMaterialMovers([mover("NVDA", 1.94, 131.4)], news, "regular"),
-      sectors: [{ key: "XLK", label: "Technology", changePercent: 1, available: true }],
-      spyChange: 0.41,
       watchlist: [
         {
           ticker: "NVDA",

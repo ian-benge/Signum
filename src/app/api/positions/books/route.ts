@@ -9,7 +9,7 @@ import { requirePermission } from "@/lib/auth/authorize";
 import { normalizeBookTitle } from "@/lib/positions/books";
 import { canEditPositionBook, UNASSIGNED_OWNER_ID } from "@/lib/positions/owners";
 import { PositionBookWriteSchema } from "@/lib/positions/schemas";
-import { buildPositionsSnapshot } from "@/lib/positions/service";
+import { positionMutationSnapshot } from "@/lib/positions/mutation-snapshot";
 import {
   insertStoredBook,
   resolvePersistenceMode,
@@ -58,10 +58,8 @@ export async function POST(request: Request) {
     }
 
     const stored = await insertStoredBook(user, ownerId, title);
-    const snapshot = await buildPositionsSnapshot({
-      user,
-      includeClosed: true,
-      ownerId,
+    const snapshot = await positionMutationSnapshot(user, {
+      createdBy: ownerId,
       bookId: stored.id,
     });
     return jsonOk({

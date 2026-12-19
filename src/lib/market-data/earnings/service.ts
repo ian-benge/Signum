@@ -1,3 +1,4 @@
+import { chicagoDateString } from "@/lib/scheduling/chicago-schedule";
 import { isDemoAuthEnabled } from "@/lib/auth/demo";
 import type { Env } from "@/lib/env";
 import { fetchAlphaVantageEarningsCalendar } from "@/lib/market-data/earnings/alpha-vantage";
@@ -158,7 +159,7 @@ export function optionsPriority(
   return near + knownSize + liquidBonus + (quote?.avgVolume ?? 0);
 }
 
-async function impliedForEvent(
+export async function impliedForEvent(
   ticker: string,
   reportDate: string,
   session: EarningsSession,
@@ -168,14 +169,13 @@ async function impliedForEvent(
   const nearest = await fetchChain(yahooSymbol);
   if (!nearest) return null;
   const expiry = pickEarningsExpiry(nearest.expirationDates, reportDate, session);
-  const chain =
-    expiry != null && expiry !== nearest.expiration
-      ? ((await fetchChain(yahooSymbol, expiry)) ?? nearest)
-      : nearest;
+  if (expiry == null) return null;
+  const chain = expiry === nearest.expiration ? nearest : await fetchChain(yahooSymbol, expiry);
+  if (!chain || chain.expiration !== expiry) return null;
   const spot = chain.quote.price;
   if (spot == null) return null;
   const move = atmStraddleMove(spot, chain.calls, chain.puts);
-  const usedExpiry = chain.expiration ?? expiry;
+  const usedExpiry = chain.expiration;
   if (!move || usedExpiry == null) return null;
   return {
     percent: move.percent,
@@ -293,9 +293,10 @@ export function assembleEarningsSnapshot(input: {
     alphaInWindow,
   );
 
+  const today = chicagoDateString(now);
   const events = inWindow.map((event) => {
     const quote = lookupQuote(input.quotes, event.canonicalSymbol);
-    const implied = input.impliedBySymbol.get(event.canonicalSymbol) ?? null;
+    const implied = event.reportDate < today || event.epsActual != null || event.revenueActual != null ? null : input.impliedBySymbol.get(event.id) ?? input.impliedBySymbol.get(event.canonicalSymbol) ?? null;
     const attempted = input.optionsAttempted.has(event.canonicalSymbol);
     const optionsStatus: EarningsOptionsStatus = implied
       ? "succeeded"
@@ -445,11 +446,11 @@ async function loadImpliedMoves(
       return chain;
     });
 
-  const impliedByTicker = new Map<string, EarningsImpliedMove | null>();
+  const impliedByEvent = new Map<string, EarningsImpliedMove | null>();
   await mapPool(targets, 6, async (event) => {
     try {
-      impliedByTicker.set(
-        event.canonicalSymbol,
+      impliedByEvent.set(
+        event.id,
         await impliedForEvent(
           event.canonicalSymbol,
           event.reportDate,
@@ -458,11 +459,11 @@ async function loadImpliedMoves(
         ),
       );
     } catch {
-      impliedByTicker.set(event.canonicalSymbol, null);
+      impliedByEvent.set(event.id, null);
     }
     return null;
   });
-  return impliedByTicker;
+  return impliedByEvent;
 }
 
 async function loadLive(
@@ -507,7 +508,7 @@ async function loadLive(
   const inWindow = merged.filter((event) =>
     isDateInInclusiveWindow(event.reportDate, window.from, window.to),
   );
-  const today = now.toISOString().slice(0, 10);
+  const today = chicagoDateString(now);
   const quoteTargets = [...inWindow]
     .sort(
       (a, b) =>
@@ -518,7 +519,7 @@ async function loadLive(
     quoteTargets.map((event) => event.canonicalSymbol),
     deps,
   );
-  const ranked = [...inWindow].sort(
+  const ranked = inWindow.filter(event => event.reportDate >= today && event.epsActual == null && event.revenueActual == null).sort(
     (a, b) =>
       optionsPriority(b, lookupQuote(quotes, b.canonicalSymbol), today) -
       optionsPriority(a, lookupQuote(quotes, a.canonicalSymbol), today),

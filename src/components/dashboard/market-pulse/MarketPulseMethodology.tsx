@@ -136,7 +136,7 @@ export function MarketPulseMethodology({
               {result.drivers.map((driver) => (
                 <tr key={driver.id}>
                   <td className="py-2 pr-4">{driver.label}</td>
-                  <td className="py-2 pr-4 font-mono">{driver.metric}</td>
+                  <td className="py-2 pr-4 font-mono" data-chart-symbol={driver.quote?.ticker}>{driver.metric}</td>
                   <td className="py-2 pr-4 font-mono">
                     {driver.normalizedValue == null
                       ? "—"

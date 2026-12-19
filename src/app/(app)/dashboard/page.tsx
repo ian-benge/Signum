@@ -1,12 +1,13 @@
 import { LiveMarketOverview } from "@/components/dashboard/LiveMarketOverview";
-import { OnDemandReportButton } from "@/components/dashboard/OnDemandReportButton";
-import { PageHeader } from "@/components/ui/PageHeader";
 import { StatePanel } from "@/components/ui/StatePanel";
 import { fixturesEnabled } from "@/lib/api/http";
 import { requirePermission } from "@/lib/auth/authorize";
-import { AuthError } from "@/lib/auth/session";
+import { AuthError, type SessionUser } from "@/lib/auth/session";
 import { loadDashboardSnapshot } from "@/lib/dashboard/snapshot";
 import { loadDashboardBookImpact } from "@/lib/dashboard/book-impact-load";
+import { getHeatmapDiscoveryModels } from "@/lib/dashboard/sector-discovery";
+import { localLiveEnabled } from "@/lib/dev/live-data";
+import { liveSnapshot } from "@/lib/dev/live-snapshot";
 import {
   attachMovesToBookImpact,
   type DashboardBookImpact,
@@ -101,8 +102,9 @@ function applyDemoViewState(
     return {
       ...data,
       movers: [],
+      intelligence: null,
       watchlist: data.watchlist
-        ? { ...data.watchlist, rows: [], error: "Empty-result fixture." }
+        ? { ...data.watchlist, rows: [], quotedCount: 0, error: "No symbols in this coverage preview." }
         : data.watchlist,
       headlines: [],
       calendar: [],
@@ -169,18 +171,16 @@ function unavailableDashboard(reason: string): DashboardView {
 }
 
 async function loadDashboard(
+  user: SessionUser,
   listId?: string | null,
   sectorId?: string | null,
 ): Promise<DashboardView> {
   try {
-    const user = await requirePermission("viewDashboard");
+    const hosted = localLiveEnabled();
     const [snapshot, rawBook] = await Promise.all([
-      loadDashboardSnapshot({
-        user,
-        listId,
-        sectorId,
-        live: false,
-      }),
+      hosted
+        ? liveSnapshot<DashboardSnapshot>("/api/dashboard", { listId, sectorId })
+        : loadDashboardSnapshot({ user, listId, sectorId, live: false }),
       loadDashboardBookImpact(user).catch(() => undefined),
     ]);
     return {
@@ -211,14 +211,15 @@ export default async function DashboardPage({
 }: {
   searchParams: Promise<{
     symbol?: string;
-    generate?: string;
+    chart?: string;
     state?: string;
     listId?: string;
     sectorId?: string;
   }>;
 }) {
   const params = await searchParams;
-  const snapshot = await loadDashboard(params.listId, params.sectorId);
+  const user = await requirePermission("viewDashboard");
+  const snapshot = await loadDashboard(user, params.listId, params.sectorId);
   const previewState = fixturesEnabled() ? demoViewState(params.state) : null;
   const data = applyDemoViewState(snapshot, previewState);
   const availableSymbols = new Set([
@@ -234,20 +235,25 @@ export default async function DashboardPage({
       : "provider";
 
   return (
-    <div className="min-w-0 space-y-3">
-      <PageHeader
-        compact
-        title="Market Overview"
-        description="Session, book, regime, coverage, and the next catalysts. Research only."
-        actions={
-          <OnDemandReportButton
-            key={params.generate === "1" ? "auto-open" : "manual"}
-            autoOpen={params.generate === "1"}
-            demoMode={fixturesEnabled()}
-          />
-        }
-      />
-
+    <LiveMarketOverview
+      key={selectedSymbol}
+      initial={data}
+      initialBookImpact={data.bookImpact}
+      selectedSymbol={selectedSymbol}
+      openChart={params.chart === "1"}
+      selectedListId={params.listId}
+      selectedSectorId={params.sectorId}
+      live={!fixturesEnabled() && !data.unavailableReason}
+      deskResearch={!user.isDemo && user.firmId ? (user.role === "admin" ? "admin" : "read") : undefined}
+      discoveryModels={
+        user.role === "admin" && !user.isDemo && user.firmId
+          ? getHeatmapDiscoveryModels()
+          : undefined
+      }
+      pulseLoading={previewState === "loading"}
+      emptyPreview={previewState === "empty"}
+      chartMode={chartMode}
+    >
       {previewState ? (
         <StatePanel
           kind="info"
@@ -266,17 +272,6 @@ export default async function DashboardPage({
         />
       ) : null}
 
-      <LiveMarketOverview
-        key={selectedSymbol}
-        initial={data}
-        initialBookImpact={data.bookImpact}
-        selectedSymbol={selectedSymbol}
-        selectedListId={params.listId}
-        selectedSectorId={params.sectorId}
-        live={!fixturesEnabled() && !data.unavailableReason}
-        pulseLoading={previewState === "loading"}
-        chartMode={chartMode}
-      />
-    </div>
+    </LiveMarketOverview>
   );
 }

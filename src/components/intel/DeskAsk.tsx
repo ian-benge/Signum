@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { EvidenceChips } from "@/components/intel/EvidenceChips";
@@ -9,15 +9,19 @@ import { fetchIntelProgressive } from "@/components/intel/fetch";
 import { cn } from "@/lib/utils/cn";
 import type { AskAnswer, DeskIntelEnvelope } from "@/lib/desk-intel/types";
 
-export function DeskAsk({
+type AskProps = { initialQuestion?: string; compact?: boolean };
+
+export function DeskAsk(props: AskProps) {
+  return <QuestionForm key={props.initialQuestion ?? ""} {...props} />;
+}
+
+function QuestionForm({
   initialQuestion = "",
   compact = false,
-}: {
-  initialQuestion?: string;
-  compact?: boolean;
-}) {
+}: AskProps) {
   const [question, setQuestion] = useState(initialQuestion);
-  const [busy, setBusy] = useState(false);
+  const pending = useRef<AbortController | null>(null);
+  const [busy, setBusy] = useState(initialQuestion.trim().length >= 3);
   const [error, setError] = useState<string | null>(null);
   const [envelope, setEnvelope] = useState<DeskIntelEnvelope<AskAnswer> | null>(
     null,
@@ -27,11 +31,17 @@ export function DeskAsk({
   async function submitQuestion(raw: string) {
     const next = raw.trim();
     if (next.length < 3) return;
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    const { signal } = controller;
     setBusy(true);
     setError(null);
+    setEnvelope(null);
     setRefining(false);
     let painted = false;
     const result = await fetchIntelProgressive<DeskIntelEnvelope<AskAnswer>>({
+      signal,
       url: "/api/intel/ask",
       init: {
         method: "POST",
@@ -44,22 +54,28 @@ export function DeskAsk({
         body: JSON.stringify({ question: next, rulesOnly: true }),
       },
       onUpdate: (data, phase) => {
+        if (signal.aborted) return;
         painted = true;
         setEnvelope(data);
         setRefining(phase === "rules");
         if (phase === "rules") setBusy(false);
       },
     });
+    if (signal.aborted) return;
     if (!result.ok && !painted) setError(result.error);
     setRefining(false);
     setBusy(false);
   }
 
   useEffect(() => {
-    setQuestion(initialQuestion);
-    if (initialQuestion.trim().length >= 3) {
-      void submitQuestion(initialQuestion);
-    }
+    const timer = window.setTimeout(() => {
+      if (!pending.current) void submitQuestion(initialQuestion);
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+      pending.current?.abort();
+      pending.current = null;
+    };
   }, [initialQuestion]);
 
   return (

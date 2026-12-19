@@ -97,6 +97,7 @@ describe("calculateMarketPulse", () => {
     expect(calculate([quote("SPY", 0)], { now: new Date("2026-08-11T15:01:00.000Z") }).freshness).toBe("Aging");
     expect(calculate([quote("SPY", 0)], { now: new Date("2026-08-11T15:04:00.000Z") }).freshness).toBe("Stale");
     expect(calculate([quote("SPY", 0)], { latencyClass: "delayed_15m" }).freshness).toBe("Delayed");
+    expect(calculate([quote("SPY", 0)], { latencyClass: "delayed" }).freshness).toBe("Delayed");
     const mock = calculate([quote("SPY", 0)], { latencyClass: "mock" });
     expect(mock.freshness).toBe("Delayed");
     expect(mock.dataQualityLabel).toContain("Mock data");

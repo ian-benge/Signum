@@ -1,5 +1,6 @@
 import { chicagoDateKey } from "@/lib/market-data/bars-window";
 import { groupLotsForBlotter } from "./lot-groups";
+import { bookLedgerDays, type BookLedger } from "./book-ledger";
 import type {
   EnrichedPosition,
   NamedContributor,
@@ -184,8 +185,39 @@ function maxReturn(
 export function bookPnlForWindow(
   snapshot: Pick<PositionsSnapshot, "series" | "summary" | "asOf">,
   window: BookPnlWindow,
+  ledger?: BookLedger,
 ): WindowedBookPnl {
   const summary = snapshot.summary;
+  if (ledger && window !== "1d") {
+    const closed = bookLedgerDays(ledger, window);
+    const basis = closed.reduce((total, day) => total + day.cost, 0);
+    const gross = closed.length ? closed.reduce((total, day) => total + day.gross, 0) : null;
+    const lotFees = closed.reduce((total, day) => total + day.fees, 0);
+    const closedAllOptions = closed.length > 0 && closed.every((day) => day.optionsOnly);
+    if (window === "max") {
+      const open = summary.unrealizedPnl;
+      const beforeFees = gross == null && open == null ? null : (gross ?? 0) + (open ?? 0);
+      const fees = ledger.accountFees + lotFees;
+      const afterFees = beforeFees == null && !fees ? null : (beforeFees ?? 0) - fees;
+      const { percent, percentBase } = maxReturn({
+        ...summary, totalPnl: afterFees, closedCostBasis: basis, closedAllOptions,
+      });
+      return {
+        beforeFees, afterFees, percent, percentBase,
+        hint: percentBase === "nav"
+          ? "All saved closes + open P&L · net vs account NAV"
+          : "All saved closes + open P&L · net after fees",
+      };
+    }
+    const afterFees = gross == null ? null : gross - lotFees;
+    return {
+      beforeFees: gross,
+      afterFees,
+      percent: percentOfBase(afterFees, basis),
+      percentBase: basis > 0 ? (closedAllOptions ? "premium" : "cost") : null,
+      hint: window === "ytd" ? "YTD realized after lot fees · return vs closed cost" : "Realized after lot fees · return vs closed cost",
+    };
+  }
   if (window === "max") {
     const { percent, percentBase } = maxReturn(summary);
     return {

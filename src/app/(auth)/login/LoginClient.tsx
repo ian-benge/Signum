@@ -12,7 +12,7 @@ type Message = {
   text: string;
 };
 
-type PendingAction = "password" | "admin" | "member" | null;
+type PendingAction = "password" | "workspace" | "admin" | "member" | null;
 
 const inputClassName =
   "mt-1.5 h-11 w-full rounded-[4px] border border-[var(--border)] bg-[var(--background)] px-3 text-sm text-[var(--fg)] placeholder:text-[var(--muted)] focus:border-[var(--accent)]";
@@ -37,6 +37,7 @@ export default function LoginClient({
     e.preventDefault();
     setPendingAction("password");
     setMessage(null);
+    let openingWorkspace = false;
     try {
       if (!passwordAvailable) {
         setMessage({
@@ -56,19 +57,22 @@ export default function LoginClient({
       if (error) {
         setMessage({
           tone: "error",
-          text: "Sign-in failed. Check your credentials and try again.",
+          text: error.status === 0
+            ? "The sign-in service could not be reached. Try again in a moment."
+            : "Sign-in failed. Check your credentials and try again.",
         });
         return;
       }
-      router.replace(nextPath);
-      router.refresh();
+      setPendingAction("workspace");
+      window.location.replace(nextPath);
+      openingWorkspace = true;
     } catch {
       setMessage({
         tone: "error",
         text: "The sign-in service could not be reached. Your session was not changed.",
       });
     } finally {
-      setPendingAction(null);
+      if (!openingWorkspace) setPendingAction(null);
     }
   }
 
@@ -163,10 +167,12 @@ export default function LoginClient({
                 type="submit"
                 variant="primary"
                 disabled={pendingAction !== null}
-                aria-busy={pendingAction === "password"}
+                aria-busy={pendingAction === "password" || pendingAction === "workspace"}
                 className="h-11 w-full"
               >
-                {pendingAction === "password" ? "Signing in…" : "Sign in"}
+                {pendingAction === "workspace"
+                  ? "Opening workspace…"
+                  : pendingAction === "password" ? "Signing in…" : "Sign in"}
               </Button>
             </fieldset>
           </form>

@@ -64,14 +64,14 @@ export function PositionFormDialog({
   submitting,
   onClose,
   onSubmit,
-  brokerageWarning = false,
+  submitError,
 }: {
   mode: "add" | "edit";
   initial?: EnrichedPosition | null;
   submitting: boolean;
   onClose: () => void;
   onSubmit: (values: PositionFormValues) => void;
-  brokerageWarning?: boolean;
+  submitError?: string | null;
 }) {
   const titleId = useId();
   const [values, setValues] = useState<PositionFormValues>(
@@ -135,13 +135,12 @@ export function PositionFormDialog({
           </button>
         </div>
         <form onSubmit={handleSubmit} className="space-y-3 p-4" noValidate>
-          {brokerageWarning ? (
+          {submitError ? (
             <p
               role="alert"
               className="rounded-[4px] border border-[color-mix(in_oklab,var(--state-warning)_38%,transparent)] bg-[color-mix(in_oklab,var(--state-warning)_8%,transparent)] p-2.5 text-[12px] text-[var(--ib-text-secondary)]"
             >
-              This book is linked to a brokerage. A manual lot will not stay in
-              sync with SnapTrade and can double-count the same ticker.
+              {submitError}
             </p>
           ) : null}
           <div className="grid grid-cols-2 gap-3">

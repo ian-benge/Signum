@@ -29,6 +29,8 @@ describe("yahoo earnings parsers", () => {
         symbol: "MSFT",
         name: "Microsoft Corporation",
         price: 503.81,
+        regularPrice: 503.81,
+        regularChangePercent: 1.25,
         marketCap: 3_741_064_101_888,
         avgVolume: 49_765_410,
         quoteType: "EQUITY",

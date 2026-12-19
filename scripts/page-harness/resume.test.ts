@@ -260,7 +260,7 @@ describe("contract-reviewer interruption", () => {
   it("does not count an incomplete reviewer decision toward consensus", async () => {
     const tmp = mkdtempSync(path.join(os.tmpdir(), "phr-incomplete-"));
     try {
-      const { store, hash, paths } = seedRetryableDualReview(tmp);
+      const { store, paths } = seedRetryableDualReview(tmp);
       const opened: string[] = [];
       const host: AgentHost = {
         async open({ role, purpose }): Promise<AgentSession> {

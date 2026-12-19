@@ -67,17 +67,20 @@ export async function persistForexFactoryWeek(
 
 export async function loadStoredCatalystEvents(
   now = new Date(),
+  range?: { start: string; end: string },
 ): Promise<NormalizedCalendarEvent[]> {
   if (!canCreateAdminClient()) return [];
   const supabase = createAdminClient();
-  const from = addCalendarDays(chicagoDateString(now), -STORED_LOOKBACK_DAYS);
+  const from = range?.start ?? addCalendarDays(chicagoDateString(now), -STORED_LOOKBACK_DAYS);
 
   try {
     const rows = await fetchAllRows(async (start, end) => {
-      const { data, error } = await supabase
+      const query = supabase
         .from("economic_events")
         .select("raw")
-        .gte("event_date", from)
+        .gte("event_date", from);
+      if (range) query.lte("event_date", range.end);
+      const { data, error } = await query
         .order("event_date", { ascending: true })
         .order("id", { ascending: true })
         .range(start, end);

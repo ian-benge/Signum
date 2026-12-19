@@ -1,15 +1,30 @@
 import type { MoveExplanation } from "@/lib/intelligence/types";
+import { applyWeights, summarizePositions } from "@/lib/positions/math";
 import type {
   EnrichedPosition,
   PositionsSnapshot,
 } from "@/lib/positions/types";
 
 export type BookImpactContributor = {
+  id?: string;
   ticker: string;
   side: "long" | "short";
   dayPnl: number | null;
   dayPercent: number | null;
   unexplained: boolean;
+};
+
+type BookImpactPosition = BookImpactContributor & { id: string };
+
+export type BookImpactAccount = {
+  id: string;
+  title: string;
+  brokerageName: string | null;
+  openCount: number;
+  dayPnl: number | null;
+  dayPercent: number | null;
+  contributors: BookImpactContributor[];
+  openPositions?: BookImpactPosition[];
 };
 
 export type DashboardBookImpact = {
@@ -23,6 +38,8 @@ export type DashboardBookImpact = {
   largestWeight: number | null;
   openTickers: string[];
   contributors: BookImpactContributor[];
+  openPositions?: BookImpactPosition[];
+  accounts?: BookImpactAccount[];
   unexplainedTickers: string[];
   error: string | null;
   stale: boolean;
@@ -58,6 +75,13 @@ function unexplainedSet(moves: MoveExplanation[], inBook: Set<string>) {
 
 function openLots(positions: EnrichedPosition[]) {
   return positions.filter((row) => row.status === "open");
+}
+
+function byDailyPnl(a: BookImpactPosition, b: BookImpactPosition) {
+  const aPnl = a.dayPnl ?? -Infinity;
+  const bPnl = b.dayPnl ?? -Infinity;
+  if (aPnl !== bPnl) return bPnl - aPnl;
+  return a.ticker.localeCompare(b.ticker) || a.side.localeCompare(b.side) || a.id.localeCompare(b.id);
 }
 
 export function emptyBookImpact(
@@ -101,7 +125,8 @@ export function compactBookImpact(
     if (bScore !== aScore) return bScore - aScore;
     return a.ticker.localeCompare(b.ticker);
   });
-  const contributors = ranked.slice(0, CONTRIBUTOR_CAP).map((row) => ({
+  const positions = ranked.map((row) => ({
+    id: row.id,
     ticker: row.ticker.toUpperCase(),
     side: row.side,
     dayPnl: locked ? null : row.dayPnl,
@@ -119,7 +144,8 @@ export function compactBookImpact(
     dayPercent: locked ? null : snapshot.summary.dayPercent,
     largestWeight: locked ? null : snapshot.summary.largestWeight,
     openTickers,
-    contributors,
+    contributors: positions.slice(0, CONTRIBUTOR_CAP),
+    openPositions: [...positions].sort(byDailyPnl),
     unexplainedTickers: [...unexplained],
     error: snapshot.error,
     stale: snapshot.stale,
@@ -139,12 +165,91 @@ export function attachMovesToBookImpact(
   );
   const unexplained = [...unexplainedSet(moves, inBook)];
   const flagged = new Set(unexplained);
+  const flag = <T extends BookImpactContributor>(row: T) => ({
+    ...row,
+    unexplained: flagged.has(row.ticker.toUpperCase()),
+  });
   return {
     ...book,
     unexplainedTickers: unexplained,
-    contributors: book.contributors.map((row) => ({
-      ...row,
-      unexplained: flagged.has(row.ticker.toUpperCase()),
+    contributors: book.contributors.map(flag),
+    openPositions: book.openPositions?.map(flag),
+    accounts: book.accounts?.map((account) => ({
+      ...account,
+      contributors: account.contributors.map(flag),
+      openPositions: account.openPositions?.map(flag),
     })),
   };
+}
+
+export function combineBookImpact(
+  snapshots: [PositionsSnapshot, ...PositionsSnapshot[]],
+  moves: MoveExplanation[] = [],
+): DashboardBookImpact {
+  const [first] = snapshots;
+  if (first.persistence === "unavailable" || !first.books.length || first.ownerLocked) {
+    return compactBookImpact(first, moves);
+  }
+
+  const lots = new Map<string, EnrichedPosition[]>();
+  const seen = new Set<string>();
+  for (const snapshot of snapshots) {
+    for (const row of openLots(snapshot.positions)) {
+      if (!row.bookId || seen.has(row.id)) continue;
+      seen.add(row.id);
+      const book = lots.get(row.bookId) ?? [];
+      book.push(row);
+      lots.set(row.bookId, book);
+    }
+  }
+  const accounts: BookImpactAccount[] = [];
+  const combined: EnrichedPosition[] = [];
+  for (const account of first.books) {
+    // Legacy manually entered lots in linked books remain on Positions so they
+    // can be moved, but don't count as broker holdings.
+    const positions = (lots.get(account.id) ?? []).filter(
+      (row) => account.source !== "snaptrade" || row.source === "snaptrade",
+    );
+    combined.push(...positions);
+    const summary = summarizePositions(positions, first.asOf, account.accountValue);
+    const impact = compactBookImpact({ ...first, positions, summary }, moves);
+    const usd = positions.every((row) => row.currency === "USD");
+    accounts.push({
+      id: account.id,
+      title: account.title,
+      brokerageName: account.brokerageName ?? null,
+      openCount: impact.openCount,
+      dayPnl: usd ? impact.dayPnl : null,
+      dayPercent: usd ? impact.dayPercent : null,
+      contributors: usd ? impact.contributors : impact.contributors.map((row) => ({ ...row, dayPnl: null })),
+      openPositions: usd
+        ? impact.openPositions
+        : impact.openPositions?.map((row) => ({ ...row, dayPnl: null })).sort(byDailyPnl),
+    });
+  }
+
+  // Only use combined account value when every account supplies it. Otherwise
+  // use the existing marked-exposure basis for the combined return and weight.
+  const nav = first.books.every((account) => account.accountValue != null)
+    ? first.books.reduce((sum, account) => sum + account.accountValue!, 0)
+    : null;
+  const positions = applyWeights(combined, nav);
+  const timestamps = snapshots.filter((snapshot) => snapshot.summary.openCount > 0);
+  const asOf = timestamps.map((snapshot) => snapshot.asOf).sort()[0] ?? first.asOf;
+  const summary = summarizePositions(positions, asOf, nav);
+  const impact = compactBookImpact({
+    ...first,
+    positions,
+    summary,
+    asOf,
+    stale: timestamps.some((snapshot) => snapshot.stale),
+    error: snapshots.find((snapshot) => snapshot.error)?.error ?? null,
+  }, moves);
+  if (positions.some((row) => row.currency !== "USD")) {
+    impact.dayPnl = null;
+    impact.dayPercent = null;
+    impact.largestWeight = null;
+    impact.contributors = impact.contributors.map((row) => ({ ...row, dayPnl: null }));
+  }
+  return { ...impact, accounts, openPositions: undefined };
 }

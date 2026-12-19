@@ -7,10 +7,13 @@ import {
 } from "@/lib/api/http";
 import { requirePermission } from "@/lib/auth/authorize";
 import { getEnv } from "@/lib/env";
+import { localLiveEnabled } from "@/lib/dev/live-data";
+import { liveSnapshot } from "@/lib/dev/live-snapshot";
 import {
   PULSE_HISTORY_RANGES,
   PULSE_HISTORY_SYMBOLS,
   pulseHistorySpec,
+  pulseBenchmark,
   reconstructPulseHistory,
   type PulseHistoryBar,
   type PulseHistoryRange,
@@ -41,10 +44,16 @@ export async function GET(request: Request) {
     });
     if (!parsed.success) return jsonError("Invalid range", 400);
     const range = parsed.data.range;
-    const hit = cache.get(range);
+    const spec = pulseHistorySpec(range);
+    const key = [
+      range,
+      spec.fromDate,
+      fixturesEnabled(),
+      localLiveEnabled(),
+    ].join(":");
+    const hit = cache.get(key);
     if (hit && hit.expiresAt > Date.now()) return jsonOk(hit.payload);
 
-    const spec = pulseHistorySpec(range);
     const series: Record<string, PulseHistoryBar[]> = {};
 
     if (fixturesEnabled()) {
@@ -60,6 +69,27 @@ export async function GET(request: Request) {
             barStart: bar.barStart,
             close: bar.close,
           }));
+        }),
+      );
+    } else if (localLiveEnabled()) {
+      await Promise.all(
+        PULSE_HISTORY_SYMBOLS.map(async (symbol) => {
+          try {
+            const batch = await liveSnapshot<{ bars: PulseHistoryBar[] }>(
+              "/api/market/bars",
+              {
+                symbol,
+                interval: spec.interval,
+                limit: String(spec.limit),
+                start: spec.start,
+                surface: "derived_charts",
+              },
+              request.signal,
+            );
+            series[symbol] = batch.bars;
+          } catch {
+            series[symbol] = [];
+          }
         }),
       );
     } else {
@@ -93,13 +123,23 @@ export async function GET(request: Request) {
       interval: spec.interval,
       mode: spec.mode,
       points,
+      benchmarks:
+        range === "1D"
+          ? undefined
+          : {
+              SPY: pulseBenchmark(series.SPY ?? [], spec),
+              QQQ: pulseBenchmark(series.QQQ ?? [], spec),
+            },
       source: fixturesEnabled() ? "fixtures" : "provider",
       asOf: new Date().toISOString(),
     };
-    cache.set(range, {
-      expiresAt: Date.now() + cacheTtlMs(range),
-      payload,
-    });
+    for (const [name, item] of cache)
+      if (item.expiresAt <= Date.now()) cache.delete(name);
+    if (points.length && !request.signal.aborted)
+      cache.set(key, {
+        expiresAt: Date.now() + cacheTtlMs(range),
+        payload,
+      });
     return jsonOk(payload);
   } catch (error) {
     return handleRouteError(error);

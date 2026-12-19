@@ -1,450 +1,620 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Button } from "@/components/ui/Button";
-import { ChipToggle } from "@/components/ui/ChipToggle";
+import { useEffect, useMemo, useState } from "react";
+import { ArrowUpRight, ChevronDown } from "lucide-react";
 import { Panel } from "@/components/ui/Panel";
-import { Badge } from "@/components/ui/Badge";
-import { DeskAsk } from "@/components/intel/DeskAsk";
-import { EvidenceChips } from "@/components/intel/EvidenceChips";
-import { GenerationMeta } from "@/components/intel/GenerationMeta";
-import { fetchIntelProgressive } from "@/components/intel/fetch";
-import { cn } from "@/lib/utils/cn";
-import { formatSignedPercent, marketToneClass } from "@/lib/utils/format";
+import type { DashboardBookImpact } from "@/lib/dashboard/book-impact";
+import { pollWhileVisible } from "@/lib/dashboard/visible-poll";
 import {
-  UNKNOWN_MOVE_COPY,
-  type ClaimNature,
-  type DeskIntelEnvelope,
-  type SessionBrief,
-} from "@/lib/desk-intel/types";
+  IMPACT_BAR_MINUTES,
+  IMPACT_LOOKBACK_MS,
+  type ImpactPriceHistory,
+} from "@/lib/intelligence/holdings-impact";
+import {
+  holdingsNewsTickers,
+  selectHoldingsHeadlines,
+} from "@/lib/intelligence/holdings-news";
+import type { IntelligenceEvent } from "@/lib/intelligence/types";
+import type { NormalizedBar, NormalizedQuote } from "@/lib/providers/types";
+import { cn } from "@/lib/utils/cn";
+import {
+  formatMarketDateTime,
+  formatMarketTime,
+  formatSignedNumber,
+  formatSignedPercent,
+  marketToneClass,
+} from "@/lib/utils/format";
+import {
+  agreesWithMove,
+  bookSymbols,
+  stockMoves,
+  type Rating,
+} from "@/lib/desk-intel/research";
+import { researchSession } from "@/lib/desk-intel/research-window";
+import {
+  holdingStories,
+  filterStories,
+  type CatalystFilter,
+  marketContext,
+  sourceName,
+  type HoldingArticle,
+  type HoldingGroup,
+} from "@/lib/desk-intel/briefing";
+import { quoteChangePercent } from "@/lib/domain/market-math";
+import { useDeskResearch } from "./DeskResearch";
 
-const CLAIM_NATURE_COPY: Record<
-  ClaimNature,
-  { label: string; title: string; tone: "positive" | "info" | "neutral" }
-> = {
-  fact: {
-    label: "Primary",
-    title: "Primary source: filing, press release, or exchange wire",
-    tone: "positive",
-  },
-  inference: {
-    label: "Secondary",
-    title: "Secondary source: clustered headline, not a company filing",
-    tone: "info",
-  },
-  unknown: {
-    label: "Unknown",
-    title: "No verified source in this evidence window",
-    tone: "neutral",
-  },
-};
+const NEWS_POLL_MS = 5 * 60_000;
+const PRICE_TICKER_LIMIT = 5;
+const EMPTY_TAPE: NormalizedQuote[] = [];
+const PREVIEW_COUNT = 3;
+type SelectSymbol = (ticker: string) => void;
 
-function tapeMembership(note: string): "book" | "coverage" | null {
-  const lower = note.toLowerCase();
-  if (lower.includes("in book")) return "book";
-  if (lower.includes("coverage")) return "coverage";
-  return null;
-}
-
-function bookAside(ticker: string, note: string): string | null {
-  const next = note
-    .replace(new RegExp(`\\b${ticker}\\b`, "gi"), "")
-    .replace(/is in the book and [^.]*\.?/gi, "")
-    .replace(UNKNOWN_MOVE_COPY, "")
-    .replace(/with no verified catalyst in window\.?/gi, "")
-    .replace(/^\s*·\s*/, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  return next || null;
-}
-
-function looksLikeTicker(value: string) {
-  return /^[A-Z]{1,5}$/.test(value.trim());
-}
-
-function SectionLabel({
-  title,
-  hint,
-  count,
-}: {
-  title: string;
-  hint?: string;
-  count?: number;
-}) {
+function Publication({ value }: { value: string }) {
   return (
-    <h3 className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 font-mono text-[9px] uppercase tracking-[0.12em] text-[var(--ib-text-muted)]">
-      <span>{title}</span>
-      {count != null ? (
-        <span className="tabular-nums text-[var(--ib-text-secondary)]">{count}</span>
+    <time dateTime={value}>
+      {value.length === 10 ? value : formatMarketDateTime(value)}
+    </time>
+  );
+}
+
+function SentimentScore({
+  ticker,
+  rating,
+}: {
+  ticker: string;
+  rating: Rating;
+}) {
+  const { sentiment, confidence } = rating;
+  const signed =
+    (sentiment > 0 ? "+" : sentiment < 0 ? "−" : "") + Math.abs(sentiment);
+  return (
+    <strong
+      title={`AI sentiment for ${ticker} · ${confidence} confidence`}
+      aria-label={`${ticker} AI sentiment ${signed} out of 10`}
+      className={cn(
+        "inline-flex min-w-[3.6rem] shrink-0 items-center justify-center whitespace-nowrap rounded border border-[color-mix(in_oklab,currentColor_20%,transparent)] bg-[color-mix(in_oklab,currentColor_7%,transparent)] px-1.5 py-0.5 font-mono text-xs leading-4 tabular-nums",
+        marketToneClass(sentiment),
+      )}
+    >
+      {signed}/10
+    </strong>
+  );
+}
+
+function reactionHint({ reaction }: HoldingArticle) {
+  if (!reaction) return undefined;
+  return [
+    `${formatSignedPercent(reaction.percent)} after publication`,
+    reaction.excess != null &&
+      `${formatSignedNumber(reaction.excess)} pp vs SPY`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function CatalystArticle({
+  article,
+  onSelect,
+}: {
+  article: HoldingArticle;
+  onSelect: SelectSymbol;
+}) {
+  const { rating, ticker, percent, driver, summary, title } = article;
+  const counter =
+    rating &&
+    rating.sentiment !== 0 &&
+    percent != null &&
+    percent !== 0 &&
+    !agreesWithMove(rating, percent);
+  return (
+    <article className="min-w-0 space-y-1 py-2.5 [overflow-wrap:anywhere]">
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex min-h-[22px] min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] leading-4 text-[var(--ib-text-muted)]">
+          <span className="text-[11px] font-medium text-[var(--ib-text-secondary)]">
+            {driver === ticker ? (
+              "Direct"
+            ) : (
+              <>
+                Sympathy via{" "}
+                <button
+                  type="button"
+                  className="font-mono font-semibold text-[var(--ib-text-primary)] hover:underline"
+                  data-chart-symbol={driver}
+                  onClick={() => onSelect(driver)}
+                >
+                  {driver}
+                </button>
+              </>
+            )}
+          </span>
+          <span className="border-l border-[var(--ib-border-control)] pl-1.5 leading-3">
+            {article.publisher}
+          </span>
+          <span className="tabular-nums">
+            <Publication value={article.publishedAt} />
+          </span>
+        </div>
+        {rating ? (
+          <SentimentScore ticker={ticker} rating={rating} />
+        ) : (
+          <span className="shrink-0 text-[10px] leading-5 text-[var(--ib-text-muted)]">
+            Feed only
+          </span>
+        )}
+      </div>
+      <h5 className="text-[13px] font-semibold leading-[1.15rem]">
+        <a
+          href={article.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={reactionHint(article)}
+          className="hover:underline"
+        >
+          {title} <ArrowUpRight aria-hidden className="inline size-3" />
+        </a>
+      </h5>
+      {rating ? (
+        <p className="text-xs leading-[1.1rem] text-[var(--ib-text-secondary)]">
+          {counter && (
+            <span className="mr-1 text-[11px] text-[var(--state-warning)]">
+              Against today’s move ·
+            </span>
+          )}
+          {rating.reason}
+        </p>
+      ) : summary && summary !== title ? (
+        <p className="line-clamp-3 text-xs leading-[1.1rem] text-[var(--ib-text-secondary)]">
+          {summary}
+        </p>
       ) : null}
-      {hint ? (
-        <span className="font-sans normal-case tracking-normal text-[10px] text-[var(--ib-text-muted)]">
-          {hint}
+    </article>
+  );
+}
+
+function HoldingCatalysts({
+  group,
+  onSelect,
+}: {
+  group: HoldingGroup;
+  onSelect: SelectSymbol;
+}) {
+  const { ticker, percent, articles } = group;
+  return (
+    <li className="min-w-0">
+      <div className="flex items-center justify-between gap-2 border-y border-[var(--ib-border-subtle)] bg-[var(--ib-surface-2)] px-3.5 py-1">
+        <h4>
+          <button
+            type="button"
+            data-chart-symbol={ticker}
+            onClick={() => onSelect(ticker)}
+            title={reactionHint(articles[0])}
+            className="inline-flex min-h-6 items-baseline gap-2 font-mono text-sm font-semibold tabular-nums hover:underline"
+          >
+            {ticker}
+            {percent != null && (
+              <span className={cn("text-xs", marketToneClass(percent))}>
+                {formatSignedPercent(percent)}
+              </span>
+            )}
+          </button>
+        </h4>
+        <span className="text-[11px] text-[var(--ib-text-muted)]">
+          {articles.length} {articles.length === 1 ? "article" : "articles"}
         </span>
-      ) : null}
-    </h3>
+      </div>
+      <div className="divide-y divide-[var(--ib-border-subtle)] px-3.5">
+        {articles.map((article) => (
+          <CatalystArticle
+            key={article.url}
+            article={article}
+            onSelect={onSelect}
+          />
+        ))}
+      </div>
+    </li>
   );
 }
 
 export function SessionIntelligence({
+  book,
+  events,
+  live,
+  researchAccess,
   onSelectSymbol,
-  compact = false,
+  tape = EMPTY_TAPE,
+  asOf,
+  stale = false,
 }: {
-  onSelectSymbol?: (ticker: string) => void;
-  compact?: boolean;
+  book: DashboardBookImpact;
+  events?: IntelligenceEvent[];
+  live: boolean;
+  researchAccess?: "admin" | "read";
+  onSelectSymbol: SelectSymbol;
+  tape?: NormalizedQuote[];
+  asOf?: string;
+  stale?: boolean;
 }) {
-  const [envelope, setEnvelope] = useState<DeskIntelEnvelope<SessionBrief> | null>(
-    null,
+  const holdings = useMemo(() => bookSymbols(book), [book]);
+  const tickerQuery = useMemo(
+    () => holdingsNewsTickers(holdings).join(","),
+    [holdings],
   );
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [refining, setRefining] = useState(false);
-  const [expanded, setExpanded] = useState(!compact);
-
-  async function load(refresh = false) {
-    setBusy(true);
-    setError(null);
-    if (!refresh) setRefining(false);
-    let painted = false;
-    const result = await fetchIntelProgressive<DeskIntelEnvelope<SessionBrief>>({
-      url: refresh ? "/api/intel/session?refresh=1" : "/api/intel/session",
-      refresh,
-      onUpdate: (data, phase) => {
-        painted = true;
-        setEnvelope(data);
-        setRefining(phase === "rules");
-        if (phase === "rules") setBusy(false);
-      },
-    });
-    if (!result.ok && !painted) setError(result.error);
-    setRefining(false);
-    setBusy(false);
-  }
+  const [news, setNews] = useState<{
+    query: string;
+    events: IntelligenceEvent[];
+    failed: boolean;
+  } | null>(null);
+  const current = news?.query === tickerQuery ? news : null;
+  const [priceHistory, setPriceHistory] = useState<ImpactPriceHistory>({});
 
   useEffect(() => {
-    void load(false);
-  }, []);
+    if (!live || !tickerQuery) return;
+    return pollWhileVisible(async (signal) => {
+      try {
+        const params = new URLSearchParams({
+          ticker: tickerQuery,
+          freshness: "cached",
+          limit: "100",
+        });
+        const response = await fetch(`/api/news?${params}`, {
+          cache: "no-store",
+          signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
+        });
+        if (!response.ok) throw new Error("News request failed");
+        const payload = (await response.json()) as {
+          events: IntelligenceEvent[];
+          stale?: boolean;
+        };
+        if (!Array.isArray(payload.events))
+          throw new Error("Missing headlines");
+        if (!signal.aborted) {
+          setNews({
+            query: tickerQuery,
+            events: payload.events,
+            failed: payload.stale === true,
+          });
+        }
+      } catch {
+        if (!signal.aborted) {
+          setNews((previous) => ({
+            query: tickerQuery,
+            events: previous?.query === tickerQuery ? previous.events : [],
+            failed: true,
+          }));
+        }
+      }
+    }, NEWS_POLL_MS);
+  }, [live, tickerQuery]);
 
-  const data = envelope?.data;
+  const combinedEvents = useMemo(
+    () => [...(events ?? []), ...(current?.events ?? [])],
+    [current, events],
+  );
+  const priceTickers = useMemo(() => {
+    if (!live) return "";
+    const asOf = Date.parse(book.asOf ?? "");
+    const recent = Number.isFinite(asOf)
+      ? asOf - IMPACT_LOOKBACK_MS
+      : -Infinity;
+    const candidates = selectHoldingsHeadlines(combinedEvents, holdings).filter(
+      ({ article }) => Date.parse(article.publishedAt) >= recent,
+    );
+    // Check direct stories first and keep background market-data usage bounded.
+    const impacts = candidates
+      .slice(0, PRICE_TICKER_LIMIT * 2)
+      .flatMap((headline) => headline.impacts);
+    const tickers = [
+      ...new Set([
+        ...impacts
+          .filter((impact) => !impact.reason)
+          .map((impact) => impact.ticker),
+        ...impacts
+          .filter((impact) => impact.reason)
+          .map((impact) => impact.ticker),
+      ]),
+    ].slice(0, PRICE_TICKER_LIMIT);
+    return tickers.length
+      ? [...new Set([...tickers, "SPY"])].sort().join(",")
+      : "";
+  }, [book.asOf, combinedEvents, holdings, live]);
+
+  useEffect(() => {
+    if (!priceTickers) return;
+    return pollWhileVisible(async (signal) => {
+      const start = new Date(
+        Date.now() - IMPACT_LOOKBACK_MS - 60 * 60_000,
+      ).toISOString();
+      const history = await Promise.all(
+        priceTickers.split(",").map(async (ticker) => {
+          const params = new URLSearchParams({
+            symbol: ticker,
+            interval: `${IMPACT_BAR_MINUTES}m`,
+            start,
+            limit: "300",
+            surface: "derived_charts",
+          });
+          try {
+            const response = await fetch(`/api/market/bars?${params}`, {
+              cache: "no-store",
+              signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+            });
+            if (!response.ok) return null;
+            const data = (await response.json()) as {
+              source?: string;
+              bars?: NormalizedBar[];
+            };
+            return data.source === "provider" && Array.isArray(data.bars)
+              ? ([ticker, data.bars] as const)
+              : null;
+          } catch {
+            return null;
+          }
+        }),
+      );
+      if (!signal.aborted) {
+        setPriceHistory(
+          Object.fromEntries(history.filter((entry) => entry !== null)),
+        );
+      }
+    }, NEWS_POLL_MS);
+  }, [priceTickers]);
+
+  const [openedAt] = useState(() => Date.now());
+  const snapshotTime = Date.parse(asOf ?? book.asOf) || openedAt;
+  const session = useMemo(
+    () => researchSession(new Date(snapshotTime)),
+    [snapshotTime],
+  );
+  const stories = useMemo(
+    () =>
+      selectHoldingsHeadlines(
+        combinedEvents,
+        holdings,
+        priceHistory,
+        snapshotTime,
+      ).filter(
+        ({ article }) =>
+          Date.parse(article.publishedAt) >= Date.parse(session.since) &&
+          Date.parse(article.publishedAt) <= snapshotTime,
+      ),
+    [combinedEvents, holdings, priceHistory, snapshotTime, session.since],
+  );
+  const access =
+    live &&
+    !book.usingFixtures &&
+    !book.ownerLocked &&
+    book.persistence !== "unavailable"
+      ? researchAccess
+      : undefined;
+  const movers = useMemo(() => stockMoves(book), [book]);
+  const researchOrder = useMemo(() => {
+    const changes = new Map(tape.map((q) => [q.ticker, quoteChangePercent(q)]));
+    for (const move of movers) changes.set(move.ticker, move.percent);
+    return [...holdings].sort(
+      (a, b) => Math.abs(changes.get(b) ?? 0) - Math.abs(changes.get(a) ?? 0),
+    );
+  }, [holdings, tape, movers]);
+  const { button, status, data, busy } = useDeskResearch(
+    access,
+    researchOrder,
+    stories,
+    session.date,
+  );
+  const spy = tape.find((quote) => quote.ticker === "SPY");
+  const change = quoteChangePercent(spy);
+  const market = data?.moves.find((row) => row.ticker === "SPY");
+  const context =
+    market?.direct && agreesWithMove(market.direct, change)
+      ? market.direct
+      : null;
+  const groups = holdingStories(book, holdings, tape, stories, data);
+  const [filter, setFilter] = useState<CatalystFilter>("All");
+  const [expanded, setExpanded] = useState(false);
+  const filters = {
+    All: filterStories(groups, "All"),
+    Direct: filterStories(groups, "Direct"),
+    Sympathy: filterStories(groups, "Sympathy"),
+  };
+  const selected = filters[filter];
+  const covered = new Set(groups.map((group) => group.ticker));
+  const reviewed = new Set(data?.moves.map((row) => row.ticker));
+  const unexplained = movers.filter(
+    (m) =>
+      holdings.includes(m.ticker) &&
+      reviewed.has(m.ticker) &&
+      !covered.has(m.ticker),
+  );
+  const checked =
+    data?.moves.filter((m) => holdings.includes(m.ticker)).length ?? 0;
+  const researchHint =
+    access === "admin" && !checked
+      ? busy
+        ? "Checking company and peer news…"
+        : "Run Research moves to check company and peer news."
+      : null;
+  const emptyMessage =
+    book.persistence === "unavailable" || book.ownerLocked
+      ? "Holdings are unavailable."
+      : !holdings.length
+        ? "No open positions to follow."
+        : live && !current && !checked
+          ? "Checking for news on your holdings…"
+          : (researchHint ??
+            (current?.failed && !checked
+              ? "Holdings news is temporarily unavailable."
+              : filter !== "All" && covered.size
+                ? `No ${filter.toLowerCase()} stories for these holdings.`
+                : "No verified catalyst found for this session."));
+
   return (
     <Panel
       id="desk-intelligence"
+      className="scroll-mt-20"
       title="Desk intelligence"
-      description={
-        compact
-          ? "Material headlines vs coverage and the book."
-          : "Material headlines joined to coverage and the book. Unexplained tape stays unexplained."
-      }
-      actions={
-        <div className="flex flex-wrap items-center justify-end gap-1.5">
-          {compact ? (
-            <ChipToggle
-              pressed={expanded}
-              aria-expanded={expanded}
-              onClick={() => setExpanded((value) => !value)}
-              className="normal-case tracking-[0.08em]"
-            >
-              {expanded ? "Collapse" : "Expand"}
-            </ChipToggle>
-          ) : null}
-          <Button
-            size="sm"
-            variant="secondary"
-            title="Pull live wires and rebuild the session brief"
-            onClick={() => void load(true)}
-            disabled={busy}
-          >
-            {busy ? "Refreshing…" : "Refresh"}
-          </Button>
-        </div>
-      }
+      actions={button}
+      bodyClassName="p-0"
     >
-      {error ? (
-        <p className="text-[12px] text-[var(--ib-text-secondary)]">{error}</p>
-      ) : null}
-      {!envelope && !error ? (
-        <p className="text-[12px] text-[var(--ib-text-muted)]">
-          Compiling the session brief…
+      <div className="space-y-2 bg-[var(--ib-surface-inset)] px-3.5 py-3">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <button
+            type="button"
+            onClick={() => onSelectSymbol("SPY")}
+            data-chart-symbol="SPY"
+            className="inline-flex items-baseline gap-2 font-mono text-sm font-semibold tabular-nums hover:underline"
+          >
+            SPY{" "}
+            <span className={marketToneClass(change)}>
+              {change == null ? "Unavailable" : formatSignedPercent(change)}
+            </span>
+          </button>
+          <span className="text-[11px] text-[var(--ib-text-muted)]">
+            S&amp;P 500
+          </span>
+          <span className="ml-auto text-[10px] tabular-nums text-[var(--ib-text-muted)]">
+            {book.usingFixtures ? "Demo · " : stale ? "Stale · " : ""}
+            {formatMarketTime(spy?.providerTimestamp ?? asOf)}
+          </span>
+          {context && <SentimentScore ticker="SPY" rating={context} />}
+        </div>
+        <p className="text-[13px] leading-5 text-[var(--ib-text-primary)]">
+          {context?.reason ?? marketContext(tape)}
         </p>
-      ) : null}
-      {envelope && data && compact && !expanded ? (
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <GenerationMeta envelope={envelope} refining={refining} />
-            <div className="flex flex-wrap gap-1">
-              <span className="rounded-[3px] border border-[var(--ib-border-subtle)] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[var(--ib-text-muted)]">
-                {data.materialNow.length} material
-              </span>
-              <span
-                className={cn(
-                  "rounded-[3px] border px-1.5 py-0.5 font-mono text-[10px] tabular-nums",
-                  data.unexplainedTape.length
-                    ? "border-[color-mix(in_oklab,var(--state-warning)_38%,var(--ib-border-subtle))] text-[var(--state-warning)]"
-                    : "border-[var(--ib-border-subtle)] text-[var(--ib-text-muted)]",
-                )}
-              >
-                {data.unexplainedTape.length} unexplained
-              </span>
-              <span className="rounded-[3px] border border-[var(--ib-border-subtle)] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[var(--ib-text-muted)]">
-                {data.bookFlags.length} in book
-              </span>
-            </div>
-          </div>
-          <p className="text-[13px] font-medium leading-5 text-[var(--ib-text-primary)]">
-            {data.headline}
-          </p>
-          <p className="text-[11px] leading-4 text-[var(--ib-text-secondary)]">
-            {data.sessionRead}
-          </p>
-          {data.unexplainedTape.length ? (
-            <ul className="flex flex-wrap gap-1.5">
-              {data.unexplainedTape.slice(0, 6).map((row) => (
-                <li key={row.ticker}>
-                  <button
-                    type="button"
-                    className="inline-flex items-center gap-1 rounded-[3px] border border-[var(--ib-border-subtle)] px-1.5 py-0.5"
-                    onClick={() => onSelectSymbol?.(row.ticker)}
-                  >
-                    <span className="font-mono text-[11px] text-[var(--ib-text-primary)]">
-                      {row.ticker}
-                    </span>
-                    <span className={cn("font-mono text-[11px]", marketToneClass(row.changePercent))}>
-                      {formatSignedPercent(row.changePercent)}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </div>
-      ) : null}
-      {envelope && data && (!compact || expanded) ? (
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <GenerationMeta envelope={envelope} refining={refining} />
-            <div className="flex flex-wrap gap-1">
-              <span className="rounded-[3px] border border-[var(--ib-border-subtle)] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[var(--ib-text-muted)]">
-                {data.materialNow.length} material
-              </span>
-              <span
-                className={cn(
-                  "rounded-[3px] border px-1.5 py-0.5 font-mono text-[10px] tabular-nums",
-                  data.unexplainedTape.length
-                    ? "border-[color-mix(in_oklab,var(--state-warning)_38%,var(--ib-border-subtle))] text-[var(--state-warning)]"
-                    : "border-[var(--ib-border-subtle)] text-[var(--ib-text-muted)]",
-                )}
-              >
-                {data.unexplainedTape.length} unexplained
-              </span>
-              <span className="rounded-[3px] border border-[var(--ib-border-subtle)] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[var(--ib-text-muted)]">
-                {data.bookFlags.length} in book
-              </span>
-            </div>
-          </div>
-
-          <div>
-            <p className="text-[13px] font-medium leading-5 text-[var(--ib-text-primary)]">
-              {data.headline}
-            </p>
-            <p className="mt-1 text-[11px] leading-4 text-[var(--ib-text-secondary)]">
-              {data.sessionRead}
-            </p>
-          </div>
-
-          <div className="grid min-w-0 gap-3 lg:grid-cols-12">
-            {data.materialNow.length ? (
-              <section className="min-w-0 lg:col-span-7">
-                <SectionLabel
-                  title="Material now"
-                  count={data.materialNow.length}
-                  hint="Tagged to coverage or the book"
-                />
-                <ul className="mt-1.5 divide-y divide-[var(--ib-border-subtle)] border-y border-[var(--ib-border-subtle)]">
-                  {data.materialNow.map((claim) => {
-                    const nature = CLAIM_NATURE_COPY[claim.nature];
-                    return (
-                      <li
-                        key={claim.id}
-                        className="flex items-center gap-2 py-1.5"
-                      >
-                        <Badge
-                          tone={nature.tone}
-                          title={nature.title}
-                          className="shrink-0"
-                        >
-                          {nature.label}
-                        </Badge>
-                        <div className="flex w-14 shrink-0 flex-wrap gap-x-1">
-                          {claim.tickers.map((ticker) => (
-                            <button
-                              key={ticker}
-                              type="button"
-                              className="font-mono text-[11px] font-semibold text-[var(--ib-maroon-300)] hover:underline"
-                              onClick={() => onSelectSymbol?.(ticker)}
-                            >
-                              {ticker}
-                            </button>
-                          ))}
-                        </div>
-                        <p
-                          className="min-w-0 flex-1 truncate text-[12px] leading-4 text-[var(--ib-text-secondary)]"
-                          title={claim.text}
-                        >
-                          {claim.text}
-                        </p>
-                        <EvidenceChips
-                          compact
-                          sourceIds={claim.sourceIds}
-                          sources={envelope.sources}
-                        />
-                      </li>
-                    );
-                  })}
-                </ul>
-              </section>
-            ) : null}
-
-            <div
-              className={cn(
-                "min-w-0 space-y-3",
-                data.materialNow.length ? "lg:col-span-5" : "lg:col-span-12",
-              )}
+        {context && (
+          <div className="space-y-1 border-l-2 border-[var(--ib-border-control)] pl-2.5">
+            <a
+              href={context.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-xs font-medium leading-4 hover:underline"
             >
-              {data.unexplainedTape.length ? (
-                <section>
-                  <SectionLabel
-                    title="Unexplained tape"
-                    count={data.unexplainedTape.length}
-                    hint="No verified catalyst in window"
-                  />
-                  <ul className="mt-1.5 divide-y divide-[var(--ib-border-subtle)] border-y border-[var(--ib-border-subtle)]">
-                    {data.unexplainedTape.map((row) => {
-                      const membership = tapeMembership(row.note);
-                      return (
-                        <li
-                          key={row.ticker}
-                          className="flex items-center gap-2 py-1.5"
-                          title={row.note}
-                        >
-                          <button
-                            type="button"
-                            className="w-14 shrink-0 text-left font-mono text-[12px] font-semibold text-[var(--ib-text-primary)] hover:text-[var(--ib-maroon-300)]"
-                            onClick={() => onSelectSymbol?.(row.ticker)}
-                          >
-                            {row.ticker}
-                          </button>
-                          <span
-                            className={cn(
-                              "w-16 shrink-0 font-mono text-[12px] tabular-nums",
-                              marketToneClass(row.changePercent),
-                            )}
-                          >
-                            {formatSignedPercent(row.changePercent)}
-                          </span>
-                          {membership ? (
-                            <Badge
-                              tone={membership === "book" ? "warn" : "neutral"}
-                            >
-                              {membership === "book" ? "In book" : "Coverage"}
-                            </Badge>
-                          ) : null}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </section>
-              ) : null}
-
-              {data.bookFlags.length ? (
-                <section>
-                  <SectionLabel
-                    title="In the book"
-                    count={data.bookFlags.length}
-                    hint="Positions moving this session"
-                  />
-                  <ul className="mt-1.5 flex flex-wrap gap-1.5">
-                    {data.bookFlags.map((row) => {
-                      const aside = bookAside(row.ticker, row.note);
-                      return (
-                        <li key={row.ticker}>
-                          <button
-                            type="button"
-                            title={row.note}
-                            className="inline-flex max-w-full items-center gap-1.5 rounded-[3px] border border-[var(--ib-border-subtle)] bg-[var(--ib-surface-2)] px-2 py-1 text-left hover:border-[var(--ib-border-control)]"
-                            onClick={() => onSelectSymbol?.(row.ticker)}
-                          >
-                            <span className="font-mono text-[11px] font-semibold text-[var(--ib-text-primary)]">
-                              {row.ticker}
-                            </span>
-                            {aside ? (
-                              <span className="truncate text-[10px] text-[var(--ib-text-muted)]">
-                                {aside}
-                              </span>
-                            ) : null}
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </section>
-              ) : null}
-
-              {data.watchItems.length ? (
-                <section>
-                  <SectionLabel
-                    title="Watch"
-                    count={data.watchItems.length}
-                    hint="Next calendar prints"
-                  />
-                  <ul className="mt-1.5 flex flex-wrap gap-1">
-                    {data.watchItems.map((item) => {
-                      const ticker = looksLikeTicker(item);
-                      return (
-                        <li key={item}>
-                          {ticker ? (
-                            <button
-                              type="button"
-                              className="rounded-[3px] border border-[var(--ib-border-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--ib-text-primary)] hover:border-[var(--ib-border-control)]"
-                              onClick={() => onSelectSymbol?.(item)}
-                            >
-                              {item}
-                            </button>
-                          ) : (
-                            <span className="inline-block rounded-[3px] border border-[var(--ib-border-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--ib-text-secondary)]">
-                              {item}
-                            </span>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </section>
-              ) : null}
-            </div>
+              {context.title}{" "}
+              <ArrowUpRight aria-hidden className="inline size-3" />
+            </a>
+            {context.summary !== context.reason && (
+              <p className="text-xs leading-[1.1rem] text-[var(--ib-text-secondary)]">
+                {context.summary}
+              </p>
+            )}
+            <p className="flex flex-wrap gap-x-1.5 text-[10px] text-[var(--ib-text-muted)]">
+              <span>{sourceName(context.url)}</span>
+              <Publication value={context.publishedAt} />
+              <span>Reviewed {formatMarketTime(market?.checkedAt)}</span>
+            </p>
           </div>
-
-          {data.unresolvedQuestions.length || data.gaps.length ? (
-            <details className="rounded-[4px] border border-[var(--ib-border-subtle)] bg-[var(--ib-surface-2)] px-2.5 py-1.5">
-              <summary className="cursor-pointer font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--ib-text-muted)]">
-                Open questions and coverage notes
-              </summary>
-              <ul className="mt-1.5 list-disc space-y-1 pl-4 text-[11px] text-[var(--ib-text-muted)]">
-                {data.unresolvedQuestions.map((item) => (
-                  <li key={item}>{item}</li>
-                ))}
-                {data.gaps.map((gap) => (
-                  <li key={gap}>{gap}</li>
-                ))}
-              </ul>
-            </details>
-          ) : null}
-          <div className="border-t border-[var(--ib-border-subtle)] pt-2">
-            <DeskAsk compact />
+        )}
+      </div>
+      {status}
+      <div className="flex flex-wrap items-center justify-between gap-1 border-t border-[var(--ib-border-subtle)] px-3.5 pt-2.5">
+        <h3 className="text-xs font-semibold">Holding catalysts</h3>
+        {!!holdings.length && (
+          <span className="text-[10px] text-[var(--ib-text-muted)]">
+            {checked ? `${checked} of ${holdings.length} checked · ` : ""}
+            {covered.size} with news
+          </span>
+        )}
+      </div>
+      {covered.size > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-1.5 px-3.5 pt-2">
+          <div
+            className="inline-flex gap-0.5 rounded-md border border-[var(--ib-border-subtle)] bg-[var(--ib-surface-inset)] p-0.5"
+            role="group"
+            aria-label="Catalyst type"
+          >
+            {(["All", "Direct", "Sympathy"] as const).map((item) => (
+              <button
+                key={item}
+                type="button"
+                aria-pressed={filter === item}
+                onClick={() => {
+                  setFilter(item);
+                  setExpanded(false);
+                }}
+                className={cn(
+                  "min-h-6 rounded px-2 text-[11px] font-medium",
+                  filter === item
+                    ? "bg-[var(--ib-surface-3)] text-[var(--ib-text-primary)]"
+                    : "text-[var(--ib-text-muted)] hover:bg-[var(--ib-surface-hover)]",
+                )}
+              >
+                {item}{" "}
+                <span className="font-mono text-[10px] tabular-nums">
+                  {filters[item].length}
+                </span>
+              </button>
+            ))}
           </div>
+          {groups.some((group) =>
+            group.articles.some((article) => article.rating),
+          ) && (
+            <span
+              className="text-[10px] text-[var(--ib-text-muted)]"
+              title="Holdings and articles are sorted by absolute AI sentiment. The percentage next to each ticker is its daily return."
+            >
+              AI sentiment · −10 bearish to +10 bullish
+            </span>
+          )}
         </div>
-      ) : error ? (
-        <DeskAsk compact />
-      ) : null}
+      )}
+      {selected.length ? (
+        <ul className="mt-2.5 terminal-scroll xl:max-h-[min(35rem,65dvh)] xl:overflow-y-auto" aria-label="Catalysts by holding">
+          {selected
+            .slice(0, expanded ? undefined : PREVIEW_COUNT)
+            .map((group) => (
+              <HoldingCatalysts
+                key={group.ticker}
+                group={group}
+                onSelect={onSelectSymbol}
+              />
+            ))}
+        </ul>
+      ) : (
+        <p
+          role="status"
+          className="px-3.5 pb-3 pt-2 text-xs text-[var(--ib-text-muted)]"
+        >
+          {emptyMessage}
+        </p>
+      )}
+      {selected.length > PREVIEW_COUNT && (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((v) => !v)}
+          className="flex w-full items-center justify-center gap-1 border-t border-[var(--ib-border-subtle)] py-2 text-[11px] hover:bg-[var(--ib-surface-hover)]"
+        >
+          {expanded
+            ? "Show fewer"
+            : `Show ${selected.length - PREVIEW_COUNT} more ${selected.length - PREVIEW_COUNT === 1 ? "holding" : "holdings"}`}
+          <ChevronDown
+            aria-hidden
+            className={cn("size-3", expanded && "rotate-180")}
+          />
+        </button>
+      )}
+      {unexplained.length > 0 && filter === "All" && (
+        <details className="border-t border-[var(--ib-border-subtle)] px-3.5 py-2 text-[11px] text-[var(--ib-text-muted)]">
+          <summary className="cursor-pointer">
+            No verified link · {unexplained.length}{" "}
+            {unexplained.length === 1 ? "holding" : "holdings"}
+          </summary>
+          <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1">
+            {unexplained.map((move) => (
+              <button
+                key={move.ticker}
+                type="button"
+                data-chart-symbol={move.ticker}
+                onClick={() => onSelectSymbol(move.ticker)}
+                className="font-mono hover:underline"
+              >
+                {move.ticker}{" "}
+                <span className={marketToneClass(move.percent)}>
+                  {formatSignedPercent(move.percent)}
+                </span>
+              </button>
+            ))}
+          </div>
+        </details>
+      )}
     </Panel>
   );
 }

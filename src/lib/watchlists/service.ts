@@ -254,7 +254,6 @@ export async function buildCoverageSnapshot(options: {
     groupAverages(decorated, storedSectors),
     benchmark1d,
   );
-  const relativeByTicker = new Map(withRelative.map((row) => [row.ticker, row]));
   const coverageLinks = coverageLinksFrom(storedLists, storedSectors);
   const quoteContext = withRelative.map((row) => ({
     ticker: row.ticker,
@@ -267,7 +266,7 @@ export async function buildCoverageSnapshot(options: {
     flags: row.flags,
     session: quoted.marketSession,
   }));
-  let newsItems: Array<{ id: string; ticker: string; title: string; at: string; url: string | null }> =
+  const newsItems: Array<{ id: string; ticker: string; title: string; at: string; url: string | null }> =
     [];
   let moveExplanations: MoveExplanation[] = [];
   try {

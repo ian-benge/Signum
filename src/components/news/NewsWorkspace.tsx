@@ -196,7 +196,7 @@ export function NewsWorkspace({
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
     const params = buildParams({
       query,
       tickers,
@@ -213,9 +213,10 @@ export function NewsWorkspace({
       try {
         const response = await fetch(`/api/news?${params.toString()}`, {
           cache: "no-store",
+          signal: controller.signal,
         });
         const body = (await response.json()) as NewsPayload;
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         if (!response.ok) {
           setError(body.error ?? "Headline search failed.");
           setPayload(null);
@@ -229,12 +230,12 @@ export function NewsWorkspace({
           setRecent(readRecent());
         }
       } catch {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setError("Headline search could not reach the intelligence service.");
           setPayload(null);
         }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     }
 
@@ -246,7 +247,7 @@ export function NewsWorkspace({
       query ? 180 : 0,
     );
     return () => {
-      cancelled = true;
+      controller.abort();
       window.clearTimeout(timer);
     };
   }, [
@@ -423,7 +424,7 @@ export function NewsWorkspace({
 
       <Panel
         title="Headline search"
-        description="Pin tickers first, then refine with a question or chips. Ask stays grounded in this session’s evidence."
+        description="Search any ticker or look up a company by name. Use the filters to narrow the results."
         bodyClassName="space-y-3 p-3"
       >
         <div className="flex flex-col gap-2 lg:flex-row">
@@ -843,7 +844,7 @@ export function NewsWorkspace({
                 onClick={() =>
                   router.push(
                     chartTicker
-                      ? `/dashboard?symbol=${encodeURIComponent(chartTicker)}`
+                      ? `/dashboard?symbol=${encodeURIComponent(chartTicker)}&chart=1`
                       : "/dashboard",
                   )
                 }

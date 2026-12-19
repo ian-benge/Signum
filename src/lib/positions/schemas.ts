@@ -27,12 +27,15 @@ export const PositionWriteSchema = z.object({
   notes: z.string().trim().max(2000).nullable().optional(),
   ownerId: z.string().trim().min(1).max(64).optional(),
   bookId: z.string().trim().min(1).max(64).optional(),
-  confirmManualOnBrokerageBook: z.boolean().optional(),
 });
 
 export const PositionPatchSchema = PositionWriteSchema.partial().extend({
   status: z.enum(POSITION_STATUSES).optional(),
 });
+
+export const PositionMoveSchema = z.object({
+  moveToBookId: z.string().trim().min(1).max(64),
+}).strict();
 
 export const PositionCloseSchema = z.object({
   closePrice: z.number().finite().gt(0).max(10_000_000),

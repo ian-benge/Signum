@@ -374,7 +374,7 @@ function cmeTradeDate(date: Date): string {
 }
 
 export async function fetchCmeSettlements(): Promise<FedFundsQuote[]> {
-  let trade = recentBusinessDay();
+  const trade = recentBusinessDay();
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const url = `${CME_SETTLEMENTS_URL}?tradeDate=${encodeURIComponent(cmeTradeDate(trade))}`;
     const raw = await fetchJson(url, { timeoutMs: 5_000 });

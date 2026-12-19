@@ -65,7 +65,7 @@ function sameQuarter(
 function mergeGroup(observations: HistoricalSourceObservation[]): HistoricalQuarter {
   const finnhub = observations.filter((item) => item.provider === "finnhub");
   const alpha = observations.filter((item) => item.provider === "alphaVantage");
-  const preferred = [...finnhub, ...alpha];
+  const preferred = [...observations.filter(item => item.provider === "nasdaq"), ...finnhub, ...alpha];
   const reportDate =
     firstDate(finnhub) ?? firstDate(alpha) ?? firstDate(observations);
   const fiscalPeriod =
@@ -76,7 +76,7 @@ function mergeGroup(observations: HistoricalSourceObservation[]): HistoricalQuar
   const revenueEstimate = firstNumber(preferred, "revenueEstimate");
   const revenueActual = firstNumber(preferred, "revenueActual");
   const sources = (
-    ["finnhub", "alphaVantage"] as EarningsCalendarProvider[]
+    ["finnhub", "alphaVantage", "nasdaq"] as EarningsCalendarProvider[]
   ).filter((provider) => observations.some((item) => item.provider === provider));
 
   return {
@@ -133,7 +133,7 @@ function pickSession(rows: HistoricalSourceObservation[]): EarningsSession {
   if (finnhub) return finnhub.session;
   const alpha = rows.find((row) => row.provider === "alphaVantage" && row.session !== "unknown");
   if (alpha) return alpha.session;
-  return "unknown";
+  return rows.find(row=>row.session!=="unknown")?.session ?? "unknown";
 }
 
 function missingFields(quarter: HistoricalQuarter): string[] {

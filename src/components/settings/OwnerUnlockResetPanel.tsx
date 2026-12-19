@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -26,11 +26,12 @@ export function OwnerUnlockResetPanel({
   const pendingRef = useRef<"self" | "desk" | null>(null);
   const [confirmDesk, setConfirmDesk] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const [previousCount, setPreviousCount] = useState(unlockedGrantCount);
   const [grantCount, setGrantCount] = useState(unlockedGrantCount);
-
-  useEffect(() => {
+  if (previousCount !== unlockedGrantCount) {
+    setPreviousCount(unlockedGrantCount);
     setGrantCount(unlockedGrantCount);
-  }, [unlockedGrantCount]);
+  }
 
   async function reset(scope: "self" | "desk") {
     if (pendingRef.current) return;

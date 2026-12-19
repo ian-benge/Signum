@@ -8,6 +8,12 @@ export type MarketPulseRegime =
   | "Risk-Off"
   | "Insufficient Cross-Asset Data";
 
+export function marketPulseRegimeTone(regime: MarketPulseRegime) {
+  if (regime === "Risk-On" || regime === "Constructive") return "positive";
+  if (regime === "Risk-Off" || regime === "Defensive") return "negative";
+  return "unchanged";
+}
+
 export type MarketPulseDriverId =
   | "equity"
   | "beta"
@@ -246,7 +252,7 @@ function scoreRegime(score: number): Exclude<MarketPulseRegime, "Insufficient Cr
 
 function freshnessFor(input: CalculateMarketPulseInput) {
   const latency = input.latencyClass;
-  if (latency === "delayed_15m" || latency === "eod" || latency === "mock") return "Delayed" as const;
+  if (latency === "delayed" || latency === "delayed_15m" || latency === "eod" || latency === "mock") return "Delayed" as const;
   if (latency === "stale" || latency === "unavailable") return "Stale" as const;
   const ageSeconds = (input.now?.getTime() ?? Date.now()) - Date.parse(input.asOf);
   if (!Number.isFinite(ageSeconds) || ageSeconds > 180_000) return "Stale" as const;
@@ -260,56 +266,42 @@ function qualityLabel(input: CalculateMarketPulseInput, coverage: number) {
   else if (input.latencyClass === "unavailable") label = "Cross-asset data unavailable";
   else if (input.feedCoverage === "iex") label = "IEX indicative · configured proxies";
   else if (input.feedCoverage === "sip" && input.latencyClass === "realtime") label = "SIP real-time · configured proxies";
-  else if (input.latencyClass === "delayed_15m") label = "Delayed · configured proxies";
+  else if (input.latencyClass === "delayed" || input.latencyClass === "delayed_15m") label = "Delayed · configured proxies";
   else if (input.latencyClass === "eod") label = "End-of-day · configured proxies";
   else label = input.coverageLabel ?? "Provider coverage not classified";
   return coverage < 0.75 ? `${label} · partial cross-asset coverage` : label;
 }
 
-const SUPPORT_LANGUAGE: Record<MarketPulseDriverId, string> = {
-  equity: "broad equities",
-  beta: "growth participation",
-  breadth: "configured proxy breadth",
-  volatility: "the volatility signal",
-  rates: "duration",
-  dollar: "the dollar signal",
-  credit: "credit",
-  oil: "the oil signal",
-  semis: "semiconductor leadership",
+const DRIVER_MOVES: Record<MarketPulseDriverId, [string, string]> = {
+  equity: ["an equity rally", "an equity selloff"],
+  beta: ["strength in growth stocks", "weakness in growth stocks"],
+  breadth: ["broad gains across tracked assets", "broad losses across tracked assets"],
+  volatility: ["lower volatility", "higher volatility"],
+  rates: ["a rally in long-term Treasuries", "a selloff in long-term Treasuries"],
+  dollar: ["a weaker dollar", "a stronger dollar"],
+  credit: ["strength in high-yield bonds", "weakness in high-yield bonds"],
+  oil: ["lower oil prices", "higher oil prices"],
+  semis: ["gains in chip stocks", "losses in chip stocks"],
 };
 
-function sentenceCase(text: string): string {
-  if (!text) return text;
-  return text.charAt(0).toUpperCase() + text.slice(1);
-}
-
 function buildExplanation(drivers: MarketPulseDriver[], definitive: boolean) {
-  if (!definitive) {
-    return "Available inputs do not meet the minimum cross-asset coverage required for a definitive regime.";
-  }
+  if (!definitive) return "Too few market signals are available to calculate a reliable score.";
   const ranked = drivers
     .filter((driver) => driver.contribution != null)
     .sort((a, b) => Math.abs(b.contribution ?? 0) - Math.abs(a.contribution ?? 0));
-  const supporting = ranked.filter((driver) => (driver.contribution ?? 0) > 0.25).slice(0, 2);
-  const resisting = ranked.filter((driver) => (driver.contribution ?? 0) < -0.25).slice(0, 2);
-  const supportText = supporting.map((driver) => SUPPORT_LANGUAGE[driver.id]).join(" and ");
-  const resistText = resisting.map((driver) => SUPPORT_LANGUAGE[driver.id]).join(" and ");
-  if (supportText && resistText) {
-    return sentenceCase(
-      `${supportText} support the heuristic, while ${resistText} resist it.`,
-    );
+  const moves = (side: 0 | 1) => ranked
+    .filter((driver) => (driver.contribution ?? 0) * (side ? -1 : 1) > 0.25)
+    .slice(0, 2)
+    .map((driver) => DRIVER_MOVES[driver.id][side])
+    .join(" and ");
+  const positive = moves(0);
+  const negative = moves(1);
+  if (positive && negative) {
+    return `The strongest support comes from ${positive}, offset by ${negative}.`;
   }
-  if (supportText) {
-    return sentenceCase(
-      `${supportText} are the main verified supports; other available inputs are neutral or unavailable.`,
-    );
-  }
-  if (resistText) {
-    return sentenceCase(
-      `${resistText} are the main verified drags; other available inputs are neutral or unavailable.`,
-    );
-  }
-  return "Available verified signals are clustered near neutral, producing a mixed regime read.";
+  if (positive) return `The score is higher mainly because of ${positive}.`;
+  if (negative) return `The score is lower mainly because of ${negative}.`;
+  return "The available market signals are close to neutral.";
 }
 
 export function calculateMarketPulse(input: CalculateMarketPulseInput): MarketPulseResult {

@@ -3,6 +3,8 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { StatePanel } from "@/components/ui/StatePanel";
 import { requirePermission } from "@/lib/auth/authorize";
 import { buildCoverageSnapshot } from "@/lib/watchlists/service";
+import { localLiveEnabled } from "@/lib/dev/live-data";
+import { liveSnapshot } from "@/lib/dev/live-snapshot";
 import type {
   CoverageSelection,
   CoverageSnapshot,
@@ -55,11 +57,16 @@ export default async function WatchlistsPage({
       ? { type: "watchlist", id: params.listId }
       : null;
   let snapshot: CoverageSnapshot | null = null;
+  function loadCoverage(pick: CoverageSelection | null) {
+    return localLiveEnabled()
+      ? liveSnapshot<CoverageSnapshot>("/api/watchlists", {
+          listId: pick?.type === "watchlist" ? pick.id : undefined,
+          sectorId: pick?.type === "sector" ? pick.id : undefined,
+        })
+      : buildCoverageSnapshot({ user, selection: pick });
+  }
   try {
-    snapshot = await buildCoverageSnapshot({
-      user,
-      selection,
-    });
+    snapshot = await loadCoverage(selection);
     if (ticker && !selection) {
       const tickerSelection = selectionContainingTicker(snapshot, ticker);
       if (
@@ -67,10 +74,7 @@ export default async function WatchlistsPage({
         (tickerSelection.type !== snapshot.selection?.type ||
           tickerSelection.id !== snapshot.selection?.id)
       ) {
-        snapshot = await buildCoverageSnapshot({
-          user,
-          selection: tickerSelection,
-        });
+        snapshot = await loadCoverage(tickerSelection);
       }
     }
   } catch {

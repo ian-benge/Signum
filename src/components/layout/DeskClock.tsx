@@ -11,6 +11,7 @@ const clock = new Intl.DateTimeFormat("en-US", {
   day: "numeric",
   hour: "2-digit",
   minute: "2-digit",
+  second: "2-digit",
   hourCycle: "h23",
 });
 
@@ -24,7 +25,7 @@ export function DeskClock() {
       if (document.hidden) return;
       const date = new Date();
       setNow(date);
-      timer = window.setTimeout(tick, 60_000 - (date.getTime() % 60_000));
+      timer = window.setTimeout(tick, 1_000 - (date.getTime() % 1_000));
     }
     tick();
     document.addEventListener("visibilitychange", tick);
@@ -37,7 +38,7 @@ export function DeskClock() {
     <time
       dateTime={now?.toISOString()}
       title="Desk clock · America/Chicago"
-      className="hidden w-[12rem] items-center justify-end gap-2 whitespace-nowrap font-mono text-[11px] text-[var(--ib-text-secondary)] md:flex"
+      className="hidden w-[13rem] items-center justify-end gap-2 whitespace-nowrap font-mono text-[11px] tabular-nums text-[var(--ib-text-secondary)] md:flex"
     >
       <Clock3 aria-hidden className="size-3.5 text-[var(--ib-text-muted)]" />
       {now ? `${clock.format(now)} CT` : "America/Chicago"}

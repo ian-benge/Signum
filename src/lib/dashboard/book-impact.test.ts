@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   attachMovesToBookImpact,
+  combineBookImpact,
   compactBookImpact,
   emptyBookImpact,
 } from "@/lib/dashboard/book-impact";
@@ -85,6 +86,34 @@ function move(ticker: string, attribution: MoveExplanation["attribution"]): Move
 }
 
 describe("compactBookImpact", () => {
+  it("combines book NAV and P&L without counting legacy manual lots as broker holdings", () => {
+    const snapshot: PositionsSnapshot = {
+      ...emptyPositionsSnapshot(null),
+      asOf: NOW,
+      stale: false,
+      persistence: "supabase",
+      books: [
+        { id: "book", ownerId: "user", title: "Manual", openCount: 1, positionCount: 1, accountValue: 1000 },
+        { id: "broker", ownerId: "user", title: "Broker · 1234", openCount: 2, positionCount: 2, accountValue: 3000, source: "snaptrade" },
+      ],
+      positions: [
+        position({ ticker: "AAPL", dayPnl: 10 }),
+        position({ id: "2", bookId: "broker", ticker: "AAPL", dayPnl: -50, source: "snaptrade" }),
+        position({ id: "3", bookId: "broker", ticker: "AMD", dayPnl: 90, source: "manual" }),
+      ],
+    };
+    const result = combineBookImpact([snapshot], [move("AAPL", "unknown")]);
+    expect(result).toMatchObject({
+      openCount: 2,
+      dayPnl: -40,
+      dayPercent: -1,
+      openTickers: ["AAPL"],
+      accounts: [
+        { title: "Manual", openCount: 1, dayPnl: 10, contributors: [{ unexplained: true }] },
+        { title: "Broker · 1234", openCount: 1, dayPnl: -50, contributors: [{ unexplained: true }] },
+      ],
+    });
+  });
   it("ranks open lots by day P&L and flags unexplained tape", () => {
     const snapshot = {
       ...emptyPositionsSnapshot(null),
@@ -160,6 +189,33 @@ describe("compactBookImpact", () => {
     const attached = attachMovesToBookImpact(compact, [move("EEE", "unknown")]);
     expect(attached.unexplainedTickers).toEqual(["EEE"]);
     expect(attached.contributors.some((row) => row.ticker === "EEE")).toBe(false);
+    expect(attached.openPositions).toHaveLength(5);
+    expect(attached.openPositions?.at(-1)).toMatchObject({ ticker: "EEE", unexplained: true });
+  });
+
+  it("sorts each account from largest gain to biggest loss, then unmarked positions", () => {
+    const positions = [
+      position({ id: "p1", ticker: "NVDA", dayPnl: 120 }),
+      position({ id: "p2", ticker: "V", dayPnl: -300 }),
+      position({ id: "p3", ticker: "COST", dayPnl: 40 }),
+      position({ id: "p4", ticker: "AMD", dayPnl: -12 }),
+      position({ id: "flat", ticker: "PEP", dayPnl: 0 }),
+      position({ id: "unmarked", ticker: "AAPL", last: null, dayPnl: null }),
+      position({ id: "closed", status: "closed", ticker: "SPY" }),
+    ];
+    const snapshot: PositionsSnapshot = {
+      ...emptyPositionsSnapshot(null),
+      asOf: NOW,
+      persistence: "supabase",
+      books: [{ id: "book", ownerId: "user", title: "Demo", openCount: 6, positionCount: 7, accountValue: 400000 }],
+      positions,
+    };
+    const result = combineBookImpact([snapshot], []);
+    const account = attachMovesToBookImpact(result, [move("PEP", "unknown")]).accounts?.[0];
+    expect(account?.contributors).toHaveLength(4);
+    expect(account?.openPositions?.map((row) => row.ticker)).toEqual(["NVDA", "COST", "PEP", "AMD", "V", "AAPL"]);
+    expect(account?.openPositions?.find((row) => row.id === "flat")).toMatchObject({ dayPnl: 0, unexplained: true });
+    expect(account?.openPositions?.find((row) => row.id === "unmarked")?.dayPnl).toBeNull();
   });
 
   it("redacts P&L when the owner book is locked", () => {

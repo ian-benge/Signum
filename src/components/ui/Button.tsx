@@ -8,13 +8,13 @@ export type ButtonProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
 
 const variants: Record<NonNullable<ButtonProps["variant"]>, string> = {
   primary:
-    "bg-[var(--ib-maroon-800)] text-white hover:bg-[var(--ib-maroon-650)] border-[var(--ib-maroon-650)]",
+    "border-transparent bg-[var(--accent)] text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]",
   secondary:
     "bg-[var(--ib-surface-2)] text-[var(--ib-text-primary)] border-[var(--ib-border-control)] hover:bg-[var(--ib-surface-hover)] hover:border-[var(--ib-text-muted)]",
   ghost:
     "bg-transparent text-[var(--ib-text-secondary)] border-transparent hover:text-[var(--ib-text-primary)] hover:bg-[var(--ib-surface-hover)]",
   danger:
-    "bg-[var(--danger)] text-white border-[color-mix(in_oklab,var(--danger)_70%,white)] hover:bg-[color-mix(in_oklab,var(--danger)_85%,white)]",
+    "bg-[var(--danger-bg)] text-white border-[var(--ib-border-control)] hover:bg-[color-mix(in_oklab,var(--danger-bg)_85%,white)]",
 };
 
 const sizes: Record<NonNullable<ButtonProps["size"]>, string> = {

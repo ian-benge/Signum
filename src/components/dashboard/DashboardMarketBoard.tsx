@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { MarketPulse } from "@/components/dashboard/MarketPulse";
 import type { MarketPulseResult } from "@/lib/market-data/market-pulse";
-import type { TapeRow } from "@/lib/market-data/overview-analytics";
+import type { DashboardBookImpact } from "@/lib/dashboard/book-impact";
 import type { NormalizedCalendarEvent, NormalizedQuote } from "@/lib/providers/types";
 
 export function DashboardMarketBoard({
@@ -11,8 +11,7 @@ export function DashboardMarketBoard({
   latencyCoverageLabel,
   asOf,
   marketSession,
-  symbol,
-  onSelectSymbol,
+  book,
   feedCoverage,
   latencyClass,
   breadthSupported,
@@ -20,15 +19,13 @@ export function DashboardMarketBoard({
   calendar,
   pulse,
   loading,
-  factors,
   children,
 }: {
   quotes: NormalizedQuote[];
   latencyCoverageLabel?: string | null;
   asOf: string;
   marketSession?: string | null;
-  symbol: string;
-  onSelectSymbol: (ticker: string) => void;
+  book: DashboardBookImpact;
   feedCoverage?: string | null;
   latencyClass?: string | null;
   breadthSupported?: boolean;
@@ -36,7 +33,6 @@ export function DashboardMarketBoard({
   calendar?: NormalizedCalendarEvent[];
   pulse?: MarketPulseResult;
   loading?: boolean;
-  factors?: TapeRow[];
   children?: ReactNode;
 }) {
   return (
@@ -51,11 +47,9 @@ export function DashboardMarketBoard({
         breadthSupported={breadthSupported}
         breadthExplanation={breadthExplanation}
         calendar={calendar}
-        selectedSymbol={symbol}
-        onSelectSymbol={onSelectSymbol}
+        book={book}
         loading={loading}
         pulse={pulse}
-        factors={factors}
         compact
       />
       {children}

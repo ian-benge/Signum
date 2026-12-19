@@ -3,6 +3,8 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { StatePanel } from "@/components/ui/StatePanel";
 import { requirePermission } from "@/lib/auth/authorize";
 import { buildPositionsSnapshot } from "@/lib/positions/service";
+import { localLiveEnabled } from "@/lib/dev/live-data";
+import { livePositionsSnapshot } from "@/lib/dev/live-positions-snapshot";
 
 export const metadata = {
   title: "Positions",
@@ -19,14 +21,13 @@ export default async function PositionsPage({
   const initialTicker =
     candidate && /^[A-Z0-9.-]{1,16}$/.test(candidate) ? candidate : null;
   const user = await requirePermission("viewDashboard");
+  const localLive = localLiveEnabled();
 
   let snapshot: Awaited<ReturnType<typeof buildPositionsSnapshot>>;
   try {
-    snapshot = await buildPositionsSnapshot({
-      user,
-      includeClosed: true,
-      includeHistory: false,
-    });
+    snapshot = localLive
+      ? await livePositionsSnapshot(user)
+      : await buildPositionsSnapshot({ user, includeClosed: true, includeHistory: false });
   } catch {
     return (
       <div className="min-w-0 space-y-4">
@@ -41,6 +42,6 @@ export default async function PositionsPage({
   }
 
   return (
-    <PositionsWorkspace initial={snapshot} initialTicker={initialTicker} />
+    <PositionsWorkspace initial={snapshot} initialTicker={initialTicker} localLive={localLive} />
   );
 }

@@ -1,5 +1,6 @@
 import { listCatalogInstruments } from "@/lib/watchlists/instrument-catalog";
 import type { NormalizedNewsItem } from "@/lib/providers/types";
+import { TICKER_NEWS_PROVIDER_ID } from "./ticker-input";
 import type { ResolvedEntity } from "./types";
 
 const LEGAL_SUFFIX =
@@ -239,7 +240,7 @@ function nameMatches(text: string, catalog: ReturnType<typeof buildCatalog>) {
 }
 
 export function resolveEntities(
-  item: Pick<NormalizedNewsItem, "title" | "summary" | "tickers" | "excerpt">,
+  item: Pick<NormalizedNewsItem, "title" | "summary" | "tickers" | "excerpt"> & Partial<Pick<NormalizedNewsItem, "providerName">>,
 ): ResolvedEntity[] {
   const catalog = buildCatalog();
   const map = new Map<string, ResolvedEntity>();
@@ -251,13 +252,13 @@ export function resolveEntities(
   for (const ticker of providerTickers) {
     const inCatalog = catalog.byTicker.has(ticker);
     const mentioned = tickerMentionedInText(ticker, text, catalog);
-    if (!inCatalog && !mentioned) continue;
+    if (!inCatalog && !mentioned && item.providerName !== TICKER_NEWS_PROVIDER_ID) continue;
     if (providerTickers.length > 3 && !mentioned) continue;
     pushEntity(map, {
       ticker,
       name: catalog.byTicker.get(ticker)?.name ?? null,
       role: "primary",
-      confidence: "high",
+      confidence: inCatalog || mentioned ? "high" : "medium",
       method: "provider",
     });
   }

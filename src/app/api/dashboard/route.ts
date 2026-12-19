@@ -4,6 +4,7 @@ import { loadDashboardBookImpact } from "@/lib/dashboard/book-impact-load";
 import { loadDashboardSnapshot } from "@/lib/dashboard/snapshot";
 
 export async function GET(request?: Request) {
+  const start = performance.now();
   try {
     const user = await requirePermission("viewDashboard");
     const url = request ? new URL(request.url) : null;
@@ -20,7 +21,12 @@ export async function GET(request?: Request) {
       listId,
       sectorId,
     });
-    return jsonOk(payload, { headers: { "Cache-Control": "private, no-store" } });
+    return jsonOk(payload, {
+      headers: {
+        "Cache-Control": "private, no-store",
+        "Server-Timing": `dashboard;dur=${(performance.now() - start).toFixed(1)}`,
+      },
+    });
   } catch (error) {
     return handleRouteError(error);
   }

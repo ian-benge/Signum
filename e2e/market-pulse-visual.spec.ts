@@ -5,8 +5,7 @@ import { demoLogin, expectNoPageHorizontalOverflow } from "./helpers";
 
 const outputDir = path.join(
   process.cwd(),
-  "docs",
-  "ui-screenshots",
+  process.env.PLAYWRIGHT_SCREENSHOT_DIR ?? "docs/ui-screenshots",
   "market-pulse",
 );
 

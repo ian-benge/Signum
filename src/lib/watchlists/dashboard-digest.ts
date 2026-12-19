@@ -3,7 +3,9 @@
  */
 
 import type { SessionUser } from "@/lib/auth/session";
+import { quoteChangePercent } from "@/lib/domain/market-math";
 import type { NormalizedQuote } from "@/lib/providers/types";
+import { lookupWatchlistMap } from "@/lib/market-data/watchlist-assemble";
 import {
   attachRelativeStrength,
   buildSectorBoard,
@@ -50,6 +52,9 @@ export type DashboardCoverageDigest = {
     displayTicker: string | null;
     symbolCount: number;
     quotedCount: number;
+    members?: { ticker: string; name: string | null }[];
+    returnCount?: number;
+    returnBasis?: "members" | "benchmark";
   }>;
   coverageSymbolSet: string[];
   inBookTickers: string[];
@@ -85,14 +90,18 @@ function uniqueSymbols(groups: string[][]): string[] {
 function quoteFromTape(
   ticker: string,
   tapeByTicker: Map<string, NormalizedQuote>,
+  supplemental: Map<string, CoverageQuote>,
 ): CoverageQuote {
+  const quote = lookupWatchlistMap(tapeByTicker, ticker);
+  const change = quoteChangePercent(quote);
+  const extra = lookupWatchlistMap(supplemental, ticker);
+  if (change == null && extra?.change1dPercent != null) return { ...extra, ticker };
   const row = emptyCoverageQuote(ticker);
-  const quote = tapeByTicker.get(ticker);
-  if (!quote) return row;
+  if (!quote) return extra ? { ...extra, ticker } : row;
   return {
     ...row,
     last: quote.last,
-    change1dPercent: quote.changePercent ?? null,
+    change1dPercent: change,
     volume: quote.volume ?? null,
     priorClose: quote.priorClose ?? null,
     missing: quote.last == null ? ["last"] : [],
@@ -119,6 +128,7 @@ export function buildDashboardCoverageDigest(input: {
   tape: NormalizedQuote[];
   lists: CoverageWatchlist[];
   sectors: CoverageSector[];
+  supplementalQuotes?: CoverageQuote[];
   selectedListId?: string | null;
   inBookTickers?: string[];
 }): DashboardCoverageDigest {
@@ -147,6 +157,7 @@ export function buildDashboardCoverageDigest(input: {
   const tapeByTicker = new Map(
     input.tape.map((quote) => [quote.ticker.toUpperCase(), quote]),
   );
+  const supplemental = new Map((input.supplementalQuotes ?? []).map((quote) => [quote.ticker.toUpperCase(), quote]));
   const boardSectors = input.sectors.filter((sector) => !sector.archivedAt);
   const quoteTickers = uniqueSymbols([
     exceptionUniverse,
@@ -158,7 +169,7 @@ export function buildDashboardCoverageDigest(input: {
     ["SPY"],
   ]);
   const rawQuotes = quoteTickers.map((ticker) =>
-    quoteFromTape(ticker, tapeByTicker),
+    quoteFromTape(ticker, tapeByTicker, supplemental),
   );
   const spy1d =
     rawQuotes.find((row) => row.ticker === "SPY")?.change1dPercent ?? null;
@@ -204,10 +215,8 @@ export function buildDashboardCoverageDigest(input: {
         members.find((ticker) => flaggedByTicker.get(ticker)?.last != null) ??
         members[0] ??
         null;
-      const fallback1d = displayTicker
-        ? (flaggedByTicker.get(displayTicker.toUpperCase())?.change1dPercent ??
-          flaggedByTicker.get(displayTicker)?.change1dPercent ??
-          null)
+      const fallback1d = row.benchmarkSymbol
+        ? (lookupWatchlistMap(flaggedByTicker, row.benchmarkSymbol)?.change1dPercent ?? null)
         : null;
       const avg1dPercent = row.avg1dPercent ?? fallback1d;
       return {
@@ -223,8 +232,10 @@ export function buildDashboardCoverageDigest(input: {
         benchmarkSymbol: row.benchmarkSymbol,
         displayTicker,
         symbolCount: row.symbolCount,
-        quotedCount:
-          row.quotedCount || (fallback1d != null && displayTicker ? 1 : 0),
+        quotedCount: row.quotedCount,
+        returnCount: row.returnCount,
+        returnBasis: row.avg1dPercent != null ? "members" as const
+          : fallback1d != null ? "benchmark" as const : undefined,
       };
     });
 

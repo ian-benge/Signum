@@ -1,5 +1,6 @@
 "use client";
 
+import { EarningsReactionValue } from "./EarningsReactionValue";
 import { useMemo, useState } from "react";
 import { StatusIndicator } from "@/components/ui/StatusIndicator";
 import type {
@@ -94,6 +95,33 @@ export function EarningsHistoryPanel({
 
   if (!data) return null;
   const quarterRows = data.quarters;
+  const epsOnly = quarterRows.length > 0 && quarterRows.every(row =>
+    row.revenueActual == null && row.revenueEstimate == null);
+  if (epsOnly) {
+    return (
+      <div className="mt-3 border-t border-[var(--ib-border-subtle)] pt-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className="text-[12px] font-semibold">{companyName ?? ticker} earnings history</h4>
+          {quarterRows.some(row=>row.sources.includes("nasdaq")) && <span className="text-[10px] text-[var(--ib-text-muted)]">Nasdaq</span>}
+        </div>
+        <table className="mt-2 w-full text-left font-mono text-[11px] tabular-nums">
+          <thead className="text-[var(--ib-text-muted)]">
+            <tr><th scope="col">Reported</th><th scope="col">Period</th><th scope="col" className="text-right">EPS actual / est.</th><th scope="col" className="text-right">Stock move</th></tr>
+          </thead>
+          <tbody>
+            {quarterRows.map(row=>(
+              <tr key={row.id} className="border-t border-[var(--ib-border-subtle)]">
+                <td className="py-1.5">{row.reportDate ?? "Pending"}</td>
+                <td>{row.fiscalPeriod ?? "-"}</td>
+                <td className={cn("text-right",toneClass(row.epsSurprise))}>{formatEps(row.epsActual)} / {formatEps(row.epsEstimate)}</td>
+                <td className="text-right">{row.reaction ? <EarningsReactionValue reaction={row.reaction} /> : formatSignedPercent(row.reactionNextPercent,2)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
 
   return (
     <div className="mt-3 space-y-3 border-t border-[var(--ib-border-subtle)] pt-3">
@@ -275,24 +303,13 @@ export function EarningsHistoryPanel({
             </dd>
           </div>
           <div>
-            <dt className="text-[var(--ib-text-muted)]">Rev growth / rxn 1d / 5d</dt>
+            <dt className="text-[var(--ib-text-muted)]">Rev growth / stock move</dt>
             <dd className="mt-0.5 text-[var(--ib-text-primary)]">
               {formatSignedPercent(selected.revenueGrowthPercent, 1)} ·{" "}
-              <span className={toneClass(selected.reactionNextPercent)}>
-                {formatSignedPercent(selected.reactionNextPercent, 1)}
-              </span>{" "}
-              /{" "}
-              <span className={toneClass(selected.reactionFiveDayPercent)}>
-                {formatSignedPercent(selected.reactionFiveDayPercent, 1)}
-              </span>
+              {selected.reaction ? <EarningsReactionValue reaction={selected.reaction} /> : formatSignedPercent(selected.reactionNextPercent,2)}
             </dd>
           </div>
         </dl>
-      ) : null}
-      {selected?.missing.length ? (
-        <p className="font-mono text-[10px] text-[var(--ib-text-muted)]">
-          Missing: {selected.missing.join(", ")}
-        </p>
       ) : null}
 
       {quarterRows.length ? (
@@ -303,13 +320,12 @@ export function EarningsHistoryPanel({
                 <th className="pb-1 font-medium">Qtr</th>
                 <th className="pb-1 font-medium">Date</th>
                 <th className="pb-1 font-medium">Sess</th>
-                <th className="pb-1 font-medium">EPS e/a</th>
+                <th className="pb-1 font-medium">EPS act / est</th>
                 <th className="pb-1 font-medium">EPS surp</th>
                 <th className="pb-1 font-medium">Rev e/a</th>
                 <th className="pb-1 font-medium">Rev surp</th>
                 <th className="pb-1 font-medium">Rev g</th>
-                <th className="pb-1 font-medium">1d</th>
-                <th className="pb-1 font-medium">5d</th>
+                <th className="pb-1 font-medium">Stock move</th>
                 <th className="pb-1 font-medium">Src</th>
               </tr>
             </thead>
@@ -327,7 +343,7 @@ export function EarningsHistoryPanel({
                   <td className="py-1">{row.reportDate ?? "—"}</td>
                   <td className="py-1">{SESSION[row.session]}</td>
                   <td className="py-1">
-                    {formatEps(row.epsEstimate)}/{formatEps(row.epsActual)}
+                    {formatEps(row.epsActual)} / {formatEps(row.epsEstimate)}
                   </td>
                   <td className={cn("py-1", toneClass(row.epsSurprisePercent))}>
                     {formatSignedPercent(row.epsSurprisePercent, 1)}
@@ -343,17 +359,13 @@ export function EarningsHistoryPanel({
                     {formatSignedPercent(row.revenueGrowthPercent, 1)}
                   </td>
                   <td className={cn("py-1", toneClass(row.reactionNextPercent))}>
-                    {formatSignedPercent(row.reactionNextPercent, 1)}
-                  </td>
-                  <td className={cn("py-1", toneClass(row.reactionFiveDayPercent))}>
-                    {formatSignedPercent(row.reactionFiveDayPercent, 1)}
+                    {row.reaction ? <EarningsReactionValue reaction={row.reaction} /> : formatSignedPercent(row.reactionNextPercent,2)}
                   </td>
                   <td className="py-1 uppercase text-[var(--ib-text-muted)]">
-                    {row.sources.map((source) => (source === "finnhub" ? "FH" : "AV")).join("+")}
-                    {row.reactionNextPercent != null || row.reactionFiveDayPercent != null
+                    {row.sources.map((source) => (source === "nasdaq" ? "Nasdaq" : source === "finnhub" ? "FH" : "AV")).join("+")}
+                    {!row.reaction && row.reactionNextPercent != null
                       ? "+YH"
                       : ""}
-                    {row.missing.length ? " · gap" : ""}
                   </td>
                 </tr>
               ))}
@@ -364,7 +376,7 @@ export function EarningsHistoryPanel({
 
       <p className="text-[10px] leading-4 text-[var(--ib-text-muted)]">
         History from Finnhub `/stock/earnings` + `/calendar/earnings` and Alpha Vantage `EARNINGS`.
-        Price reaction is delayed Yahoo daily close-to-close. Missing fields stay —. Not OPRA.
+        Stock move tracks the first regular session after release, from the prior close. Nasdaq or delayed Yahoo prices.
         {data.usingFixtures ? " DEMO fixture history." : ""}
         {data.error ? ` ${data.error}` : ""}
       </p>
@@ -378,7 +390,7 @@ function tooltip(row: HistoricalQuarter) {
     `Date ${row.reportDate ?? "—"} ${SESSION[row.session]}`,
     `EPS ${formatEps(row.epsEstimate)} / ${formatEps(row.epsActual)} (${formatSignedPercent(row.epsSurprisePercent, 1)})`,
     `Rev ${formatCompactCurrency(row.revenueEstimate)} / ${formatCompactCurrency(row.revenueActual)} (${formatSignedPercent(row.revenueSurprisePercent, 1)})`,
-    `Rxn 1d ${formatSignedPercent(row.reactionNextPercent, 1)} · 5d ${formatSignedPercent(row.reactionFiveDayPercent, 1)}`,
+    "Stock move " + formatSignedPercent(row.reactionNextPercent, 2),
     row.missing.length ? `Missing: ${row.missing.join(", ")}` : "Complete print",
   ].join("\n");
 }

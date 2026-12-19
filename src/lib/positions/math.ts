@@ -699,13 +699,15 @@ function lotRealizedNet(position: PositionRecord): number | null {
 
 export function buildPortfolioSeries(
   positions: PositionRecord[],
-  _closesByTicker: Map<string, DailyClose[]> = new Map(),
+  closesByTicker?: Map<string, DailyClose[]>,
   options: {
     quotes?: Map<string, PositionQuote>;
     asOf?: string;
     limit?: number;
   } = {},
 ): PortfolioPoint[] {
+  // Keep the positional argument for callers. This series uses fills and current marks.
+  void closesByTicker;
   const limit = options.limit ?? 252;
   const quotes = options.quotes ?? new Map();
   const asOfDate = options.asOf

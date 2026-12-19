@@ -139,37 +139,12 @@ describe("desk-intel generate", () => {
     expect(envelope.data.attribution).toBe("likely_catalyst");
   });
 
-  it("falls back to the rules compilation when the model invents a price", async () => {
-    const baseline = compileSessionBrief(pack);
-    const orch = new AiOrchestration({
-      useMock: false,
-      env,
-      providers: {
-        gateway: blockedGateway,
-        anthropic: provider(async (request) => ({
-          data: request.schema.parse({
-            ...baseline,
-            headline: `${baseline.headline} SPX 5123`,
-          }),
-          providerName: "anthropic",
-          model: "claude-test",
-          latencyMs: 4,
-        })),
-      },
-      defaultProvider: "anthropic",
-      fallbackOrder: [],
-      maxAttemptsPerProvider: 1,
-    });
-    const envelope = await generateSessionBrief(pack, {
-      env,
-      forceModel: true,
-      orchestration: orch,
-    });
+  it("returns a deterministic session brief without model metadata", async () => {
+    const envelope = await generateSessionBrief(pack);
     expect(envelope.method).toBe("rules");
-    expect(envelope.data.headline).toBe(baseline.headline);
-    expect(envelope.warnings.some((row) => row.code === "grounding_rejected")).toBe(
-      true,
-    );
+    expect(envelope.data).toEqual(compileSessionBrief(pack));
+    expect(envelope.model).toBeNull();
+    expect(envelope.warnings).toEqual([]);
   });
 
   it("accepts a grounded model overlay for a confirmed filing", async () => {
@@ -283,7 +258,7 @@ describe("desk-intel generate", () => {
       fallbackOrder: [],
       maxAttemptsPerProvider: 1,
     });
-    const envelope = await generateSessionBrief(pack, {
+    const envelope = await generateMoveNarrative(pack, "IREN", {
       env: { ...env, ANTHROPIC_API_KEY: "sk-test" },
       forceModel: true,
       rulesOnly: true,
@@ -291,9 +266,7 @@ describe("desk-intel generate", () => {
     });
     expect(called).toBe(false);
     expect(envelope.method).toBe("rules");
-    expect(envelope.data.unexplainedTape.some((row) => row.ticker === "XYZ")).toBe(
-      true,
-    );
+    expect(envelope.data.ticker).toBe("IREN");
   });
 
   it("skips overlay after a total provider failure until cooldown expires", async () => {
@@ -311,7 +284,7 @@ describe("desk-intel generate", () => {
       fallbackOrder: [],
       maxAttemptsPerProvider: 1,
     });
-    const first = await generateSessionBrief(pack, {
+    const first = await generateMoveNarrative(pack, "IREN", {
       env: { ...env, ANTHROPIC_API_KEY: "sk-test" },
       forceModel: true,
       orchestration: orch,
@@ -319,7 +292,7 @@ describe("desk-intel generate", () => {
     expect(first.method).toBe("rules");
     expect(calls).toBe(1);
 
-    const second = await generateSessionBrief(pack, {
+    const second = await generateMoveNarrative(pack, "IREN", {
       env: { ...env, ANTHROPIC_API_KEY: "sk-test" },
       orchestration: orch,
     });

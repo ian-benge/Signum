@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { listCrossAssetTapeItems } from "@/components/dashboard/CrossAssetTape";
 import {
   buildOverviewTickerGroups,
@@ -42,6 +42,7 @@ function PrintChip({
   onSelectSymbol?: (ticker: string) => void;
   onSelectTheme?: (themeId: string) => void;
 }) {
+  const descriptionId = useId();
   const chip = (
     <>
       <span className="font-semibold tracking-wide text-[var(--ib-text-primary)]">
@@ -59,7 +60,7 @@ function PrintChip({
   );
   if (clone) {
     return (
-      <span className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap px-1.5 font-mono text-[12px]">
+      <span data-chart-symbol={item.ticker} className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap px-1.5 font-mono text-[12px]">
         {chip}
       </span>
     );
@@ -69,7 +70,8 @@ function PrintChip({
       type="button"
       aria-pressed={selected}
       aria-label={item.ticker ? `Select ${item.ticker}` : item.label}
-      title={item.title}
+      data-chart-symbol={item.ticker}
+      aria-describedby={descriptionId}
       onClick={() => {
         if (item.themeId) onSelectTheme?.(item.themeId);
         if (item.ticker) onSelectSymbol?.(item.ticker);
@@ -80,6 +82,7 @@ function PrintChip({
       )}
     >
       {chip}
+      <span id={descriptionId} hidden>{item.title}</span>
     </button>
   );
 }

@@ -1,14 +1,12 @@
 @import "tailwindcss";
 
 :root {
-  /* Desk blue signals interaction, never a gain or loss. */
-  --signum-950: #0c1021;
-  --signum-900: #172245;
-  --signum-800: #405ac9;
-  --signum-650: #4c64d4;
-  --signum-500: #8199ff;
-  --signum-300: #a2b5ff;
-  --signum-accent: #b9c8ff;
+  --signum-950: #141414;
+  --signum-900: #222222;
+  --signum-800: #727272;
+  --signum-650: #919191;
+  --signum-500: #bdbdbd;
+  --signum-300: #e4e4e4;
 
   /* Legacy identity aliases — existing components keep --ib-maroon-* names */
   --ib-maroon-950: var(--signum-950);
@@ -18,50 +16,50 @@
   --ib-maroon-500: var(--signum-500);
   --ib-maroon-300: var(--signum-300);
 
-  --ib-canvas: #0c0e11;
-  --ib-surface-1: #14171c;
-  --ib-surface-2: #1b1f26;
-  --ib-surface-3: #222730;
-  --ib-surface-inset: #101317;
-  --ib-surface-hover: #20252e;
-  --ib-surface-selected: #202b46;
+  --ib-canvas: #101010;
+  --ib-surface-1: #181818;
+  --ib-surface-2: #202020;
+  --ib-surface-3: #292929;
+  --ib-surface-inset: #141414;
+  --ib-surface-hover: #252525;
+  --ib-surface-selected: #333333;
 
   /* Boundaries */
-  --ib-border-subtle: #2a2f37;
-  --ib-border-strong: #39414d;
-  --ib-border-control: #505969;
+  --ib-border-subtle: #303030;
+  --ib-border-strong: #424242;
+  --ib-border-control: #686868;
   --ib-focus: var(--signum-300);
 
   /* Text */
-  --ib-text-primary: #f1f3f7;
-  --ib-text-secondary: #c2c9d4;
-  --ib-text-muted: #99a3b2;
-  --ib-text-inverse: #101317;
-  --ib-warm-neutral: #d5d9df;
+  --ib-text-primary: #f7f7f7;
+  --ib-text-secondary: #cccccc;
+  --ib-text-muted: #a5a5a5;
+  --ib-text-inverse: #141414;
+  --ib-warm-neutral: #dddddd;
 
   --market-positive: #53d8ab;
   --market-negative: #ff808b;
-  --market-unchanged: #a9b3c2;
+  --market-unchanged: #b4b4b4;
 
   /* Non-directional state */
   --state-warning: #efbc68;
   --state-info: #81baff;
-  --state-neutral: #a9b3c2;
+  --state-neutral: #aaaaaa;
   --state-mock: #c1b5ef;
 
   /* Chart series */
-  --series-1: var(--signum-300);
+  --series-1: #a2b5ff;
   --series-2: #68a4d8;
   --series-3: #d7a84b;
-  --series-4: #8e83c8;
+  --series-4: #a595df;
   --series-5: #69aaa5;
 
   /* Editorial report */
-  --report-paper: #f5f3ee;
-  --report-paper-inset: #ece9e1;
-  --report-ink: #18191b;
-  --report-ink-secondary: #4d5155;
-  --report-rule: #c9c5bb;
+  --report-paper: #f7f7f7;
+  --report-paper-inset: #eaeaea;
+  --report-ink: #181818;
+  --report-ink-secondary: #515151;
+  --report-rule: #c7c7c7;
 
   /* Typography */
   --font-ui: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
@@ -89,13 +87,14 @@
   --border-subtle: var(--ib-border-subtle);
   --muted: var(--ib-text-muted);
   --fg: var(--ib-text-primary);
-  --accent: var(--ib-maroon-800);
-  --accent-fg: #fff;
-  --accent-hover: var(--ib-maroon-650);
+  --accent: #e7e7e7;
+  --accent-fg: #141414;
+  --accent-hover: #ffffff;
   --up: var(--market-positive);
   --down: var(--market-negative);
   --warn: var(--state-warning);
-  --danger: #b54444;
+  --danger: var(--market-negative);
+  --danger-bg: #973443;
 }
 
 @theme inline {
@@ -118,32 +117,40 @@ html {
 
 html[data-theme="light"] {
   color-scheme: light;
-  --signum-300: #314daf;
-  --signum-500: #4760ca;
-  --ib-canvas: #f3f5f8;
+  --signum-300: #252525;
+  --signum-500: #4f4f4f;
+  --ib-canvas: #f3f3f3;
   --ib-surface-1: #ffffff;
-  --ib-surface-2: #edf0f5;
-  --ib-surface-3: #f6f8fc;
-  --ib-surface-inset: #f8f9fc;
-  --ib-surface-hover: #e9edf4;
-  --ib-surface-selected: #e2eaff;
-  --ib-border-subtle: #dce1e8;
-  --ib-border-strong: #bfcbdb;
-  --ib-border-control: #8893a5;
-  --ib-focus: var(--signum-650);
-  --ib-text-primary: #121723;
-  --ib-text-secondary: #364354;
-  --ib-text-muted: #505d70;
-  --ib-text-inverse: #f4f6fa;
-  --ib-warm-neutral: #475668;
+  --ib-surface-2: #eeeeee;
+  --ib-surface-3: #f7f7f7;
+  --ib-surface-inset: #fafafa;
+  --ib-surface-hover: #e9e9e9;
+  --ib-surface-selected: #e4e4e4;
+  --ib-border-subtle: #dddddd;
+  --ib-border-strong: #c3c3c3;
+  --ib-border-control: #808080;
+  --ib-focus: var(--signum-300);
+  --ib-text-primary: #121212;
+  --ib-text-secondary: #3d3d3d;
+  --ib-text-muted: #5c5c5c;
+  --ib-text-inverse: #f7f7f7;
+  --ib-warm-neutral: #4c4c4c;
   --market-positive: #006446;
   --market-negative: #ab293b;
-  --market-unchanged: #505d70;
+  --market-unchanged: #505050;
   --state-warning: #80540a;
   --state-info: #205898;
-  --state-neutral: #505d70;
+  --state-neutral: #5c5c5c;
   --state-mock: #55448a;
-  --shadow-float: 0 12px 36px rgb(22 18 20 / 14%);
+  --series-1: #394e9e;
+  --series-2: #276797;
+  --series-3: #865c09;
+  --series-4: #655099;
+  --series-5: #246e68;
+  --accent: #202020;
+  --accent-fg: #f7f7f7;
+  --accent-hover: #080808;
+  --shadow-float: 0 12px 36px rgb(0 0 0 / 14%);
 }
 
 body {

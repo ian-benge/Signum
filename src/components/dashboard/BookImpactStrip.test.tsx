@@ -56,8 +56,22 @@ describe("BookImpactStrip", () => {
   it("stays visible when the blotter is empty", () => {
     render(<BookImpactStrip book={emptyBookImpact(null, { persistence: "supabase" })} />);
     expect(screen.getByText("Book impact")).toBeTruthy();
-    expect(screen.getByText("No open lots in the active book.")).toBeTruthy();
+    expect(screen.getByText("No open lots across your books.")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Open Positions" })).toBeTruthy();
+  });
+
+  it("labels account breakdowns separately beneath the combined figures", () => {
+    render(<BookImpactStrip book={{
+      ...book,
+      accounts: [
+        { id: "main", title: "Main", brokerageName: null, openCount: 1, dayPnl: 50, dayPercent: 4.76, contributors: book.contributors.slice(0, 1) },
+        { id: "day", title: "Day Trading · 1234", brokerageName: "Schwab", openCount: 1, dayPnl: -12, dayPercent: -1.1, contributors: book.contributors.slice(1) },
+      ],
+    }} />);
+    expect(screen.getByText("All 2 accounts")).toBeTruthy();
+    expect(screen.getByText("Main")).toBeTruthy();
+    expect(screen.getByText("Day Trading · 1234")).toBeTruthy();
+    expect(screen.getByText("Schwab")).toBeTruthy();
   });
 
   it("surfaces unexplained names outside the contributor cap", () => {

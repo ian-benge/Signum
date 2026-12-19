@@ -257,7 +257,7 @@ export async function inspectRoute(options: {
   const navigationSamplesMs: number[] = [];
   let title = "";
   let finalUrl = "";
-  let overflowByViewport: Record<string, number> = {};
+  const overflowByViewport: Record<string, number> = {};
   let a11y: InspectReport["a11y"] = {
     h1Count: 0,
     hasMain: false,

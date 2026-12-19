@@ -12,7 +12,6 @@ import {
   groundMoveNarrative,
   groundNewsDigest,
   groundQueryInterpret,
-  groundSessionBrief,
 } from "./grounding";
 import {
   compileAskAnswer,
@@ -36,7 +35,6 @@ import {
   MOVE_NARRATIVE_INSTRUCTIONS,
   NEWS_DIGEST_INSTRUCTIONS,
   QUERY_PARSE_INSTRUCTIONS,
-  SESSION_BRIEF_INSTRUCTIONS,
 } from "./prompts";
 import { sanitizeQuestion, wrapEvidenceBlock, looksLikeInjection } from "./sanitize";
 import {
@@ -45,7 +43,6 @@ import {
   MoveNarrativeSchema,
   NewsDigestSchema,
   QueryInterpretSchema,
-  SessionBriefSchema,
 } from "./schemas";
 import type {
   AskAnswer,
@@ -123,10 +120,10 @@ function shouldCallModel(env: Env, options: GenerateOptions): boolean {
   return hasAnyAiCredentials(env);
 }
 
-function promptFor(kind: DeskIntelKind): string {
+type ModelKind = Exclude<DeskIntelKind, "session_brief">;
+
+function promptFor(kind: ModelKind): string {
   switch (kind) {
-    case "session_brief":
-      return SESSION_BRIEF_INSTRUCTIONS;
     case "move_narrative":
       return MOVE_NARRATIVE_INSTRUCTIONS;
     case "book_risk":
@@ -174,7 +171,7 @@ function envelope<T>(input: {
 
 async function runModel<T>(input: {
   env: Env;
-  kind: DeskIntelKind;
+  kind: ModelKind;
   schema: z.ZodType<T>;
   pack: EvidencePack;
   baseline: T;
@@ -240,80 +237,17 @@ async function runModel<T>(input: {
 
 export async function generateSessionBrief(
   pack: EvidencePack,
-  options: GenerateOptions = {},
 ): Promise<DeskIntelEnvelope<SessionBrief>> {
-  const env = options.env ?? getEnv();
-  const rules = compileSessionBrief(pack);
-  const warnings: DeskIntelWarning[] = [];
-  if (!shouldCallModel(env, options)) {
-    return envelope({
-      kind: "session_brief",
-      subject: "session",
-      method: "rules",
-      model: null,
-      providerName: null,
-      promptVersion: DESK_INTEL_PROMPT_VERSIONS.session_brief,
-      pack,
-      warnings,
-      data: rules,
-    });
-  }
-  const modeled = await runModel({
-    env,
-    kind: "session_brief",
-    schema: SessionBriefSchema,
-    pack,
-    baseline: rules,
-    orchestration: options.orchestration,
-  });
-  if (!modeled) {
-    warnings.push({
-      code: "model_unavailable",
-      message: "Model synthesis failed; showing the rules compilation.",
-    });
-    return envelope({
-      kind: "session_brief",
-      subject: "session",
-      method: "rules",
-      model: null,
-      providerName: null,
-      promptVersion: DESK_INTEL_PROMPT_VERSIONS.session_brief,
-      pack,
-      warnings,
-      data: rules,
-    });
-  }
-  const grounded = groundSessionBrief(modeled.data, pack);
-  warnings.push(...grounded.warnings);
-  if (grounded.rejected) {
-    warnings.push({
-      code: "grounding_rejected",
-      message: "Model brief failed grounding; showing the rules compilation.",
-    });
-    return envelope({
-      kind: "session_brief",
-      subject: "session",
-      method: "rules",
-      model: modeled.model,
-      providerName: modeled.providerName,
-      promptVersion: DESK_INTEL_PROMPT_VERSIONS.session_brief,
-      pack,
-      warnings,
-      data: rules,
-      ...modelUsage(modeled),
-    });
-  }
   return envelope({
     kind: "session_brief",
     subject: "session",
-    method: "model",
-    model: modeled.model,
-    providerName: modeled.providerName,
+    method: "rules",
+    model: null,
+    providerName: null,
     promptVersion: DESK_INTEL_PROMPT_VERSIONS.session_brief,
     pack,
-    warnings,
-    data: grounded.data,
-    ...modelUsage(modeled),
+    warnings: [],
+    data: compileSessionBrief(pack),
   });
 }
 

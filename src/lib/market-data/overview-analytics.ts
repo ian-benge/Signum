@@ -3,6 +3,7 @@
  * and Market Overview. Do not fork formulas — reports must keep identical numbers.
  */
 
+import { quoteChangePercent } from "@/lib/domain/market-math";
 import { SECTOR_ETFS } from "@/lib/market-data/universe";
 import {
   TAPE_GROUP_ORDER,
@@ -13,6 +14,7 @@ import {
 export type QuoteLike = {
   ticker: string;
   last?: number | null;
+  priorClose?: number | null;
   changePercent?: number | null;
 };
 
@@ -235,7 +237,7 @@ export function buildSectorHeatmap(quotes: QuoteLike[]): HeatmapCell[] {
     return {
       key: ticker,
       label: meta?.name ?? ticker,
-      changePercent: q?.changePercent ?? null,
+      changePercent: quoteChangePercent(q),
       available: Boolean(q),
     };
   }).filter((cell) => cell.available);

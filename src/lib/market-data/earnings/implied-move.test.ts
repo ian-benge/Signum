@@ -26,14 +26,15 @@ describe("atm straddle implied move", () => {
 
   it("picks the closest listed strike", () => {
     expect(pickAtmStrike(101.4, [95, 100, 105])).toBe(100);
-    expect(contractMid({ strike: 1, bid: 0, ask: 0, last: 2.5, impliedVolatility: null })).toBe(
-      2.5,
-    );
+    expect(contractMid({ strike: 1, bid: 0, ask: 0, last: 2.5, impliedVolatility: null })).toBeNull();
   });
 
   it("selects the first expiry that still covers an AMC print", () => {
     const thursday = Date.parse("2026-08-13T00:00:00.000Z") / 1000;
     const friday = Date.parse("2026-08-14T00:00:00.000Z") / 1000;
+    expect(pickEarningsExpiry([thursday], "2026-08-13", "amc")).toBeNull();
+    expect(pickEarningsExpiry([thursday], "2026-08-13", "unknown")).toBeNull();
+    expect(contractMid({ strike: 100, bid: 5, ask: 4, last: 4.5, impliedVolatility: null })).toBeNull();
     expect(pickEarningsExpiry([thursday, friday], "2026-08-13", "amc")).toBe(friday);
     expect(pickEarningsExpiry([thursday, friday], "2026-08-13", "bmo")).toBe(thursday);
   });

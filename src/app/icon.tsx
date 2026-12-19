@@ -1,4 +1,4 @@
-import { SignumMarkStatic } from "@/components/brand/SignumMark";
+import { SignumMark } from "@/components/brand/SignumMark";
 import { ImageResponse } from "next/og";
 import { BRAND_COLORS } from "@/lib/brand";
 
@@ -15,14 +15,14 @@ export default function Icon() {
       <div
         style={{
           alignItems: "center",
-          background: BRAND_COLORS.canvas,
+          background: BRAND_COLORS.paper,
           display: "flex",
           height: "100%",
           justifyContent: "center",
           width: "100%",
         }}
       >
-        <SignumMarkStatic size={48} />
+        <SignumMark size={48} color={BRAND_COLORS.ink} />
       </div>
     ),
     { ...size },

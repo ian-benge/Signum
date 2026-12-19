@@ -30,7 +30,7 @@ export const EARNINGS_DATE_PROXIMITY_DAYS = 7;
 
 export type EarningsSession = "bmo" | "amc" | "during" | "unknown";
 
-export type EarningsCalendarProvider = "finnhub" | "alphaVantage";
+export type EarningsCalendarProvider = "finnhub" | "alphaVantage" | "nasdaq";
 
 export type EarningsConfidence = "high" | "medium" | "low";
 
@@ -50,10 +50,11 @@ export type EarningsImpliedMove = {
   straddle: number;
   expiry: string;
   spot: number;
-  source: "yahoo_options";
+  source: "yahoo_options" | "nasdaq_options";
 };
 
 export type EarningsCalendarEvent = {
+  reaction?: import("./reaction-window").EarningsReaction;
   id: string;
   ticker: string;
   companyName: string | null;
@@ -145,6 +146,8 @@ export type YahooEquityQuote = {
   avgVolume: number | null;
   quoteType: string | null;
   changePercent?: number | null;
+  regularPrice?: number | null;
+  regularChangePercent?: number | null;
   open?: number | null;
   volume?: number | null;
   previousClose?: number | null;

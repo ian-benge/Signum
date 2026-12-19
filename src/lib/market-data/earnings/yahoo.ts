@@ -109,6 +109,7 @@ async function yahooRequest(
   url: string,
   cookies: string,
   maxBytes = 2_000_000,
+  signal?: AbortSignal,
 ): Promise<Response> {
   return fetchWithSizeLimit(url, {
     headers: {
@@ -116,7 +117,9 @@ async function yahooRequest(
       "user-agent": USER_AGENT,
       ...(cookies ? { cookie: cookies } : {}),
     },
-    signal: AbortSignal.timeout(12_000),
+    signal: signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(12_000)])
+      : AbortSignal.timeout(12_000),
     maxBytes,
   });
 }
@@ -246,6 +249,8 @@ export function quoteFromYahooRow(raw: unknown): YahooEquityQuote | null {
       row.averageDailyVolume10Day ?? row.averageDailyVolume3Month ?? null,
     quoteType: row.quoteType ?? null,
     changePercent: preSession ? (preMarketChangePercent ?? regularChange) : regularChange,
+    regularPrice,
+    regularChangePercent: regularChange,
     open: num(extra.regularMarketOpen),
     volume: num(extra.regularMarketVolume),
     previousClose,
@@ -319,6 +324,7 @@ export function parseYahooOptionChain(raw: unknown): YahooOptionChain | null {
 export async function fetchYahooEquityQuotesDetailed(
   symbols: string[],
   deps: YahooFetchDeps = {},
+  options: { chunkSize?: number; signal?: AbortSignal } = {},
 ): Promise<YahooQuoteFetchResult> {
   const requested = [...new Set(symbols.map((item) => item.trim()).filter(Boolean))];
   const yahooByRequest = new Map<string, string>();
@@ -329,14 +335,18 @@ export async function fetchYahooEquityQuotesDetailed(
   if (!uniqueYahoo.length) {
     return { quotes: new Map(), diagnostics: [], failures: [] };
   }
-  const request = deps.request ?? yahooRequest;
+  const request = deps.request ?? ((url: string, cookies: string) =>
+    yahooRequest(url, cookies, 2_000_000, options.signal));
   const byYahoo = new Map<string, YahooEquityQuote>();
   const { values, failures } = await withSession(async (active) =>
     mapYahooChunks({
-      chunks: chunkList(uniqueYahoo, YAHOO_QUOTE_CHUNK_SIZE),
+      chunks: chunkList(uniqueYahoo, options.chunkSize ?? YAHOO_QUOTE_CHUNK_SIZE),
       concurrency: YAHOO_CHUNK_CONCURRENCY,
       sleep: deps.sleep,
       load: async (chunk) => {
+        if (options.signal?.aborted) {
+          return { ok: false, status: null, message: "Quote scan timed out.", retryable: false };
+        }
         const url = new URL("https://query1.finance.yahoo.com/v7/finance/quote");
         url.searchParams.set("symbols", chunk.join(","));
         url.searchParams.set("crumb", active.crumb);

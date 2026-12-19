@@ -6,6 +6,8 @@ import { EventCard } from "@/components/news/EventCard";
 import { Badge } from "@/components/ui/Badge";
 import { Panel } from "@/components/ui/Panel";
 import { EmptyHint } from "@/components/ui/StatePanel";
+import { classifyHeadline } from "@/lib/intelligence/event-classify";
+import { filterMaterialNewsCategory, MATERIAL_NEWS_CATEGORIES, type MaterialNewsCategory } from "@/lib/intelligence/material-news";
 import { parseTimeWindow } from "@/lib/intelligence/windows";
 import type { IntelligenceEvent } from "@/lib/intelligence/types";
 import type { NormalizedNewsItem } from "@/lib/providers/types";
@@ -42,6 +44,7 @@ export type MaterialNewsSort = (typeof MATERIAL_NEWS_SORTS)[number]["id"];
 
 function headlinesAsEvents(headlines: NormalizedNewsItem[]): IntelligenceEvent[] {
   return headlines.map((item) => {
+    const { eventType, eventTypeLabel } = classifyHeadline(item.title, item.summary);
     const representative = {
       id: item.id,
       title: item.title,
@@ -59,8 +62,8 @@ function headlinesAsEvents(headlines: NormalizedNewsItem[]): IntelligenceEvent[]
       clusterId: item.id,
       title: item.title,
       summary: item.summary,
-      eventType: "other",
-      eventTypeLabel: "Headline",
+      eventType,
+      eventTypeLabel,
       publishedAt: item.publishedAt,
       novelty: "new",
       materialityScore: 40,
@@ -153,6 +156,7 @@ export function HeadlineFeed({
   const [timeFilter, setTimeFilter] = useState<MaterialNewsTimeFilter>("");
   const [impactFilter, setImpactFilter] = useState<MaterialNewsImpactFilter>("all");
   const [sort, setSort] = useState<MaterialNewsSort>("newest");
+  const [category, setCategory] = useState<MaterialNewsCategory>("news");
   const coverage = useMemo(
     () => new Set((coverageTickers ?? []).map((ticker) => ticker.toUpperCase())),
     [coverageTickers],
@@ -162,17 +166,18 @@ export function HeadlineFeed({
     [events, headlines],
   );
   const preferred = useMemo(
-    () => filterAndSortMaterialNews(clustered, coverage, timeFilter, impactFilter, sort),
-    [clustered, coverage, impactFilter, sort, timeFilter],
+    () => filterAndSortMaterialNews(
+      filterMaterialNewsCategory(clustered, category), coverage, timeFilter, impactFilter, sort,
+    ),
+    [category, clustered, coverage, impactFilter, sort, timeFilter],
   );
   const filteredOut = clustered.length > 0 && preferred.length === 0;
 
   return (
     <Panel
+      id="material-news"
       title="Material news"
-      description={`Clustered events · ${
-        sort === "oldest" ? "oldest first" : sort === "impact" ? "high impact first" : "newest first"
-      } · click a ticker to select it`}
+      className="scroll-mt-[11.5rem]"
       bodyClassName="p-0"
       actions={
         <Link
@@ -184,10 +189,20 @@ export function HeadlineFeed({
       }
     >
       {clustered.length ? (
-        <div className="flex flex-wrap items-center gap-1 border-b border-[var(--ib-border-subtle)] px-3 py-1.5">
+        <div className="grid grid-cols-2 gap-1.5 border-b border-[var(--ib-border-subtle)] px-3 py-1.5 sm:grid-cols-4 xl:grid-cols-2">
+          <select
+            aria-label="Filter by category"
+            className="field-control h-8 min-w-0 py-0 text-xs"
+            value={category}
+            onChange={(event) => setCategory(event.target.value as MaterialNewsCategory)}
+          >
+            {MATERIAL_NEWS_CATEGORIES.map((row) => (
+              <option key={row.id} value={row.id}>{row.label}</option>
+            ))}
+          </select>
           <select
             aria-label="Sort headlines"
-            className="field-control h-7 min-w-[7.5rem] flex-1 py-0 text-[10px]"
+            className="field-control h-8 min-w-0 py-0 text-xs"
             value={sort}
             onChange={(event) => setSort(event.target.value as MaterialNewsSort)}
           >
@@ -199,7 +214,7 @@ export function HeadlineFeed({
           </select>
           <select
             aria-label="Filter by time"
-            className="field-control h-7 min-w-[6.75rem] flex-1 py-0 text-[10px]"
+            className="field-control h-8 min-w-0 py-0 text-xs"
             value={timeFilter}
             onChange={(event) =>
               setTimeFilter(event.target.value as MaterialNewsTimeFilter)
@@ -213,7 +228,7 @@ export function HeadlineFeed({
           </select>
           <select
             aria-label="Filter by impact"
-            className="field-control h-7 min-w-[7.25rem] flex-1 py-0 text-[10px]"
+            className="field-control h-8 min-w-0 py-0 text-xs"
             value={impactFilter}
             onChange={(event) =>
               setImpactFilter(event.target.value as MaterialNewsImpactFilter)
@@ -237,7 +252,7 @@ export function HeadlineFeed({
         </div>
       ) : null}
       {preferred.length ? (
-        <div className="xl:max-h-[min(36rem,calc(100dvh-14rem))] xl:overflow-y-auto terminal-scroll">
+        <div className="max-h-[min(36rem,70dvh)] overflow-y-auto terminal-scroll xl:max-h-[min(32rem,65dvh)]">
           {preferred.slice(0, 16).map((event) => (
             <EventCard
               key={event.id}
@@ -251,7 +266,7 @@ export function HeadlineFeed({
         <EmptyHint>
           {filteredOut ? (
             <>
-              No headlines match this time or impact filter.{" "}
+              No headlines match these filters.{" "}
               <button
                 type="button"
                 className="text-[var(--ib-maroon-300)] hover:underline"
@@ -259,6 +274,7 @@ export function HeadlineFeed({
                   setTimeFilter("");
                   setImpactFilter("all");
                   setSort("newest");
+                  setCategory("all");
                 }}
               >
                 Clear filters

@@ -61,7 +61,7 @@ function sessionFromPack(user: BriefOwner, pack: EvidencePack, options: Generate
     pack,
     schema: SessionBriefSchema,
     options,
-    generate: () => generateSessionBrief(pack, options),
+    generate: () => generateSessionBrief(pack),
   });
 }
 

@@ -1,9 +1,14 @@
 import { fixturesEnabled } from "@/lib/api/http";
+import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
+import { CHICAGO_TZ, chicagoDateString } from "@/lib/scheduling/chicago-schedule";
+import { sundayOfChicagoDate } from "@/lib/market-data/catalyst-calendar";
+import { addCalendarDays } from "@/lib/market-data/earnings/window";
 import type { SessionUser } from "@/lib/auth/session";
 import { getDashboardResearch } from "@/lib/dashboard/research-context";
 import { getEnv } from "@/lib/env";
 import {
   fixtureDashboard,
+  stampFixtureHeadlines,
   type DashboardSnapshot,
 } from "@/lib/fixtures/dashboard";
 import {
@@ -209,6 +214,34 @@ function providerList(
   }
 }
 
+// Keep the synthetic calendar's weekdays and Chicago release times intact
+// while aligning the sample tape and events with the demo news feed.
+export function demoSessionAt(asOf: string) {
+  const clock = new Date(asOf);
+  const week = sundayOfChicagoDate(chicagoDateString(clock));
+  const origin = sundayOfChicagoDate(chicagoDateString(new Date(fixtureDashboard.asOf)));
+  const days = (Date.parse(week) - Date.parse(origin)) / 86_400_000;
+  return {
+    asOf,
+    dataCutoff: asOf,
+    tape: fixtureDashboard.tape.map((quote) => ({
+      ...quote, providerTimestamp: asOf, retrievalTimestamp: asOf,
+    })),
+    headlines: stampFixtureHeadlines(fixtureDashboard.headlines, clock),
+    calendar: fixtureDashboard.calendar.map((event) => {
+      const original = new Date(event.scheduledAt);
+      const date = addCalendarDays(chicagoDateString(original), days);
+      const time = formatInTimeZone(original, CHICAGO_TZ, "HH:mm:ss");
+      return {
+        ...event,
+        scheduledAt: fromZonedTime(date + "T" + time, CHICAGO_TZ).toISOString(),
+        providerTimestamp: asOf,
+        retrievalTimestamp: asOf,
+      };
+    }),
+  };
+}
+
 async function fixtureCoverage(
   user: SessionUser,
   listId?: string | null,
@@ -227,7 +260,7 @@ async function fixtureCoverage(
     fixtureWatchlistSnapshot(selectedId, { lists: sources }),
     listSources.map((list) => list.id),
   );
-  const inBookTickers = await loadOpenPositionTickers(user.firmId).catch(
+  const inBookTickers = await loadOpenPositionTickers(user.firmId, user.id).catch(
     () => [] as string[],
   );
   const coverage = buildDashboardCoverageDigest({
@@ -267,6 +300,7 @@ export async function loadDashboardSnapshot(options: {
     });
     return {
       ...fixtureDashboard,
+      ...demoSessionAt(intelligence.fetchedAt),
       watchlist,
       coverage,
       intelligence: compactIntelligence(intelligence),
@@ -301,7 +335,7 @@ export async function loadDashboardSnapshot(options: {
       persistence: "unavailable" as const,
     })),
     listStoredSectors(options.user).catch(() => ({ sectors: [] })),
-    loadOpenPositionTickers(options.user.firmId).catch(() => [] as string[]),
+    loadOpenPositionTickers(options.user.firmId, options.user.id).catch(() => [] as string[]),
   ]);
   cached = cache.getDashboardSnapshot();
   const providers = providerList(env);
@@ -337,7 +371,7 @@ export async function loadDashboardSnapshot(options: {
     cached ? latestLiveReport(options.user.firmId) : null,
   ]);
   if (!cached) {
-    const research = await getDashboardResearch(env);
+    const research = await getDashboardResearch(env, { priorityTickers: inBookTickers });
     return unavailableDashboard(licenseWarning, {
       headlines: research.headlines,
       calendar: research.calendar,
@@ -364,6 +398,7 @@ export async function loadDashboardSnapshot(options: {
     inBookTickers,
   });
   const research = await getDashboardResearch(env, {
+    priorityTickers: inBookTickers,
     coverageTickers: coverage.coverageSymbolSet,
     coverage: coverageFromCollections(storedLists.lists, storedSectors.sectors),
     quotes: quotesFromWatchlist(watchlist.rows, cached.marketSession),

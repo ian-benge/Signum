@@ -18,7 +18,7 @@ function toHeadline(item: NormalizedNewsItem): IntelligenceHeadline {
   return {
     id: item.id,
     title: item.title,
-    summary: item.summary,
+    summary: item.summary?.trim() || item.excerpt?.trim(),
     url: item.url,
     canonicalUrl: item.canonicalUrl,
     publisher: item.publisher,

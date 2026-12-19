@@ -11,6 +11,8 @@ import type {
   NewsSearchFilters,
   ParsedNewsQuery,
   QuoteContext,
+  CoverageGap,
+  SourceStatus,
 } from "./types";
 
 export function focusTickersFrom(
@@ -156,20 +158,25 @@ export async function hydrateFocusEvidence(
     coverage?: CoverageLink[];
     coverageTickers?: string[];
     ingest?: boolean;
+    marketSearch?: boolean;
   },
   deps: FocusHydrateDeps = {},
-): Promise<{ events: IntelligenceEvent[]; quotes: QuoteContext[] }> {
+): Promise<{ events: IntelligenceEvent[]; quotes: QuoteContext[]; sources: SourceStatus[]; gaps: CoverageGap[] }> {
   const focus = [...new Set(tickers.map((ticker) => ticker.toUpperCase()).filter(Boolean))];
   let events = input.events;
   let quotes = input.quotes;
+  let sources: SourceStatus[] = [];
+  let gaps: CoverageGap[] = [];
 
   if (input.ingest !== false && focus.length) {
     const ingest = deps.ingestCompanyNews ?? ingestCompanyNews;
     const storedSearch = deps.searchStoredNews ?? searchStoredNews;
     const [company, stored] = await Promise.all([
-      ingest(env, focus),
+      ingest(env, focus, { marketSearch: input.marketSearch }),
       storedSearch(focus.join(" "), 80),
     ]);
+    sources = company.sources;
+    gaps = company.gaps;
     const items = [...company.items, ...stored];
     if (items.length) {
       const extra = assembleEvents({
@@ -206,5 +213,5 @@ export async function hydrateFocusEvidence(
     }
   }
 
-  return { events, quotes };
+  return { events, quotes, sources, gaps };
 }

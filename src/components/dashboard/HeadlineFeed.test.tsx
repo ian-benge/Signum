@@ -187,6 +187,65 @@ describe("HeadlineFeed", () => {
     expect(screen.getByText("High-impact filing")).toBeTruthy();
     expect(screen.queryByText("Low-impact wrap")).toBeNull();
   });
+
+  it("hides SEC filings by default and keeps coverage from the same event", () => {
+    const filing = {
+      ...event({ id: "filing", title: "ACME Corp – Form 10-Q" }).representative,
+      providerName: "edgar",
+      sourceClass: "primary" as const,
+      url: "https://www.sec.gov/Archives/edgar/data/1/acme.htm",
+    };
+    const coverage = event({ id: "coverage", title: "Acme reports quarterly results" }).representative;
+    const secNews = event({
+      id: "press-release", title: "SEC announces a new proposal", eventType: "regulatory",
+    });
+    secNews.representative.url = "https://www.sec.gov/newsroom/press-releases/1";
+    render(
+      <HeadlineFeed
+        headlines={[]}
+        events={[
+          event({ id: "cluster", title: filing.title, eventType: "filing", representative: filing, sources: [filing, coverage], memberCount: 2 }),
+          event({ id: "rates", title: "Treasury yields ease", eventType: "rates" }),
+          secNews,
+        ]}
+      />,
+    );
+    const category = screen.getByRole("combobox", { name: "Filter by category" });
+    expect(screen.queryByRole("link", { name: filing.title })).toBeNull();
+    expect(screen.getByRole("link", { name: coverage.title }).getAttribute("href")).toBe(coverage.url);
+    expect(screen.getByRole("link", { name: secNews.title })).toBeTruthy();
+
+    fireEvent.change(category, { target: { value: "earnings" } });
+    expect(screen.getAllByRole("article")).toHaveLength(1);
+    expect(screen.getByRole("link", { name: coverage.title })).toBeTruthy();
+
+    fireEvent.change(category, { target: { value: "sec" } });
+    expect(screen.getAllByRole("article")).toHaveLength(1);
+    expect(screen.getByRole("link", { name: filing.title })).toBeTruthy();
+
+    fireEvent.change(category, { target: { value: "all" } });
+    expect(screen.getAllByRole("article")).toHaveLength(3);
+  });
+
+  it("recognizes SEC archive links and news topics in the fallback feed", () => {
+    const base = {
+      publishedAt: "2026-08-16T14:00:00.000Z",
+      retrievedAt: "2026-08-16T14:01:00.000Z",
+      tickers: [],
+      providerName: "wire",
+      sourceClass: "wire" as const,
+      sourceQuality: "secondary" as const,
+    };
+    render(<HeadlineFeed headlines={[
+      { ...base, id: "filing", title: "Form 4 for Acme", url: "https://www.sec.gov/Archives/edgar/data/1/form4.htm" },
+      { ...base, id: "deals", title: "Acme to buy a rival", url: "https://example.com/deal" },
+    ]} />);
+    expect(screen.queryByRole("link", { name: "Form 4 for Acme" })).toBeNull();
+    fireEvent.change(screen.getByRole("combobox", { name: "Filter by category" }), {
+      target: { value: "deals" },
+    });
+    expect(screen.getByRole("link", { name: "Acme to buy a rival" })).toBeTruthy();
+  });
 });
 
 describe("filterAndSortMaterialNews", () => {

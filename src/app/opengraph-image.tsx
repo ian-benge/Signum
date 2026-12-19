@@ -1,4 +1,4 @@
-import { SignumMarkStatic } from "@/components/brand/SignumMark";
+import { SignumMark } from "@/components/brand/SignumMark";
 import { ImageResponse } from "next/og";
 import { BRAND, BRAND_COLORS } from "@/lib/brand";
 
@@ -11,33 +11,21 @@ export default function OpenGraphImage() {
     (
       <div
         style={{
-          background: BRAND_COLORS.canvas,
+          background: BRAND_COLORS.paper,
           display: "flex",
           flexDirection: "column",
           height: "100%",
-          justifyContent: "space-between",
+          justifyContent: "center",
+          gap: 56,
           padding: "72px 80px",
           width: "100%",
         }}
       >
-        <div style={{ alignItems: "center", display: "flex", gap: 28 }}>
-          <SignumMarkStatic size={72} />
-          <div
-            style={{
-              color: BRAND_COLORS.ink,
-              display: "flex",
-              fontSize: 56,
-              fontWeight: 600,
-              letterSpacing: "-0.04em",
-            }}
-          >
-            {BRAND.name}
-          </div>
-        </div>
+        <SignumMark size={360} wordmark color={BRAND_COLORS.ink} />
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <div
             style={{
-              color: BRAND_COLORS.markAccent,
+              color: BRAND_COLORS.ink,
               fontSize: 32,
               letterSpacing: "-0.02em",
             }}

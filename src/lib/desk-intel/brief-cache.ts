@@ -60,6 +60,7 @@ export async function cachedOrGenerate<T>(
   const firmId = firmIdFor(user.firmId);
   const promptVersion = DESK_INTEL_PROMPT_VERSIONS[kind];
   const modelEnabled =
+    kind !== "session_brief" &&
     deskIntelEnabled(env) && (options.forceModel || hasAnyAiCredentials(env));
   const hash = evidenceHash({
     evidence: pack.identity,

@@ -25,6 +25,7 @@ export type HistoricalSourceObservation = {
 };
 
 export type HistoricalQuarter = {
+  reaction?: import("./reaction-window").EarningsReaction;
   id: string;
   fiscalPeriod: string | null;
   reportDate: string | null;

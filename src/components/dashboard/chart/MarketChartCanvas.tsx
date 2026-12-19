@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import {
   AreaSeries,
   BarSeries,
@@ -55,21 +55,26 @@ function cssVar(name: string, fallback: string) {
 
 function chartPalette() {
   return {
-    up: cssVar("--market-positive", "#42b883"),
-    down: cssVar("--market-negative", "#e06666"),
-    text: cssVar("--ib-text-muted", "#7e8790"),
-    grid: cssVar("--ib-border-subtle", "#23292f"),
-    bg: cssVar("--ib-surface-inset", "#090c0f"),
-    surface: cssVar("--ib-surface-3", "#181d22"),
-    crosshair: cssVar("--ib-text-secondary", "#b5bbc1"),
+    up: cssVar("--market-positive", "#53d8ab"),
+    down: cssVar("--market-negative", "#ff808b"),
+    text: cssVar("--ib-text-muted", "#a5a5a5"),
+    grid: cssVar("--ib-border-subtle", "#303030"),
+    bg: cssVar("--ib-surface-inset", "#141414"),
+    surface: cssVar("--ib-surface-3", "#292929"),
+    crosshair: cssVar("--ib-text-secondary", "#cccccc"),
     series: [
-      cssVar("--series-1", "#d7a6af"),
+      cssVar("--series-1", "#a2b5ff"),
       cssVar("--series-2", "#68a4d8"),
       cssVar("--series-3", "#d7a84b"),
-      cssVar("--series-4", "#8e83c8"),
+      cssVar("--series-4", "#a595df"),
       cssVar("--series-5", "#69aaa5"),
     ],
   };
+}
+
+function withOpacity(hex: string, opacity: number) {
+  const rgb = hex.match(/^#(..)(..)(..)$/)?.slice(1);
+  return rgb ? `rgba(${rgb.map((part) => Number.parseInt(part, 16)).join(", ")}, ${opacity})` : hex;
 }
 
 function asTime(index: number): UTCTimestamp {
@@ -141,11 +146,13 @@ export function MarketChartCanvas({
   const onCrosshairRef = useRef(onCrosshair);
   const onAddPriceLineRef = useRef(onAddPriceLine);
   const onReadyFitRef = useRef(onReadyFit);
-  barsRef.current = bars;
-  toolRef.current = tool;
-  onCrosshairRef.current = onCrosshair;
-  onAddPriceLineRef.current = onAddPriceLine;
-  onReadyFitRef.current = onReadyFit;
+  useLayoutEffect(() => {
+    barsRef.current = bars;
+    toolRef.current = tool;
+    onCrosshairRef.current = onCrosshair;
+    onAddPriceLineRef.current = onAddPriceLine;
+    onReadyFitRef.current = onReadyFit;
+  }, [bars, tool, onCrosshair, onAddPriceLine, onReadyFit]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -305,8 +312,8 @@ export function MarketChartCanvas({
     } else if (style === "area") {
       main = chart.addSeries(AreaSeries, {
         lineColor: SERIES[1],
-        topColor: "rgba(104, 164, 216, 0.28)",
-        bottomColor: "rgba(104, 164, 216, 0.02)",
+        topColor: withOpacity(SERIES[1], 0.28),
+        bottomColor: withOpacity(SERIES[1], 0.02),
         lineWidth: 2,
         lastValueVisible: true,
         priceLineVisible: true,
@@ -369,10 +376,7 @@ export function MarketChartCanvas({
                     {
                       time: asTime(index),
                       value,
-                      color:
-                        value >= 0
-                          ? "rgba(66, 184, 131, 0.55)"
-                          : "rgba(224, 102, 102, 0.55)",
+                      color: withOpacity(value >= 0 ? UP : DOWN, 0.55),
                     },
                   ],
             ),
@@ -396,14 +400,14 @@ export function MarketChartCanvas({
         if (instance.kind === "rsi" && plot.tone === "primary") {
           series.createPriceLine({
             price: 70,
-            color: "rgba(224, 102, 102, 0.45)",
+            color: withOpacity(DOWN, 0.45),
             lineWidth: 1,
             lineStyle: LineStyle.Dotted,
             axisLabelVisible: false,
           });
           series.createPriceLine({
             price: 30,
-            color: "rgba(66, 184, 131, 0.45)",
+            color: withOpacity(UP, 0.45),
             lineWidth: 1,
             lineStyle: LineStyle.Dotted,
             axisLabelVisible: false,
@@ -428,8 +432,7 @@ export function MarketChartCanvas({
         bars.map((bar, index) => ({
           time: asTime(index),
           value: bar.volume,
-          color:
-            bar.close >= bar.open ? "rgba(66, 184, 131, 0.35)" : "rgba(224, 102, 102, 0.35)",
+          color: withOpacity(bar.close >= bar.open ? UP : DOWN, 0.35),
         })),
       );
       seriesRef.current.push(volume);

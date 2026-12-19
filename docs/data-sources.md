@@ -70,6 +70,12 @@ Mock limitations: fixed seed tape; not suitable for trading decisions.
 | **Quotas**    | FF limits weekly-export downloads (~2 / 5 minutes). Do not poll this feed on the live 15s dashboard loop                                                          |
 | **Honesty**   | Forecast/actual strings are passed through as published. Empty prints stay empty — values are never invented                                                      |
 
+## Nasdaq economic calendar
+
+The [Nasdaq economic calendar](https://www.nasdaq.com/market-activity/economic-calendar) supplements Catalyst Radar with actuals and consensus estimates. The public daily feed requires no API key. Its availability and update times can vary. The dashboard refreshes the visible current week once per minute, with longer server caching for other days.
+
+The radar matches releases by market, time and series. Where Nasdaq omits the period, a matching forecast or prior value can distinguish simultaneous releases. Unresolved comparisons stay blank. For missing same-day actuals, the radar checks the University of Michigan survey and The Conference Board US Leading Economic Index directly after their scheduled releases. Future events show only the estimate.
+
 ## FRED (Federal Reserve Economic Data)
 
 |               |                                                                                                                    |
@@ -84,17 +90,27 @@ Mock limitations: handful of hardcoded series (`DGS10`, `CPIAUCSL`, …) and dem
 
 ## Earnings calendar
 
+The default view loads the selected trading week from the [Nasdaq earnings calendar](https://www.nasdaq.com/market-activity/earnings) alongside the existing feeds. Search resolves issuer names through the SEC directory. Nasdaq company reports supply recent EPS results and forecasts even when the next announcement date is pending. EPS may differ across providers because of accounting adjustments. The default $10B threshold uses available market capitalization, which may reflect current size even on historical dates.
+
+Ticker research matches Nasdaq quarterly income statements to reports by fiscal end month. It checks the five latest earnings-related Form 8-K filings (Item 2.02) in SEC EDGAR for explicit quarterly revenue outlooks. The view links to the source release and distinguishes the prior outlook for the selected quarter from new guidance issued with its results. Guidance can be unavailable when an issuer omits it or uses an unsupported format. Analyst estimates are displayed separately.
+
+Reported Nasdaq EPS, consensus and available revenue are saved by symbol and report date as weeks and companies are viewed. Local development without service credentials uses ignored monthly files under `.signum/earnings/`. Hosted persistence uses the service role and migration `20261218000000_earnings_report_archive.sql`. The archive builds on demand and does not predict missing dates or values.
+
 |                  |                                                                                                                                                                                                                                                                |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Uses**         | Interactive dashboard calendar above the watchlist, styled after a day-by-day earnings slate (before open / after close)                                                                                                                                       |
 | **Universe**     | Union of Finnhub + Alpha Vantage for America/Chicago yesterday through +6 months. Server returns the full merged slate. Optional client dropdowns filter by market cap / ADV; defaults are Any                                                                 |
 | **Estimates**    | EPS / revenue from Finnhub when present; Alpha Vantage contributes EPS estimate and company name. Empty prints stay empty                                                                                                                                      |
-| **Implied move** | ATM call+put mid ÷ spot from delayed Yahoo options for the most active near-term names (budgeted per refresh). Shown as expected move % / $. Missing chains stay "—" — never invented. Missing Yahoo data never drops the row                                  |
+| **Implied move** | Sum of the ATM call and put bid/ask midpoints divided by spot, through the first eligible expiry. Nasdaq supplies selected tickers and up to eight large upcoming names per week alongside delayed Yahoo chains. After-close or unknown times require a later expiry. The straddle includes time value through expiry. |
 | **Freshness**    | Source caches are separate: Finnhub calendar ~60 min, Alpha Vantage 3-month CSV ~12 h, Yahoo quotes 5 min, Yahoo options 15 min. Assembled `/api/market/earnings` response 5 min. Not on the 15s tape loop                                                     |
 | **Diagnostics**  | Response `meta` reports per-source counts, merge union / only / conflicted, quote+options enrichment, and fixture usage. Keys are never returned                                                                                                               |
 | **History**      | Selecting a name loads the last eight reported quarters: Finnhub `/stock/earnings` + `/calendar/earnings?symbol=`, Alpha Vantage `EARNINGS`, Yahoo daily closes for 1-session / 5-session reaction. Cached ~12h per symbol, separate from the calendar refresh |
 | **Honesty**      | Delayed options, not OPRA. Not affiliated with Earnings Whispers. Verify estimates against company IR. History never invents missing EPS, revenue, or reactions                                                                                                |
 | **Memory**       | Last-known-good snapshots live in process memory and reset on serverless cold start. No paid cache was added                                                                                                                                                   |
+
+### Earnings stock move
+
+The dashboard compares the last regular close before the announcement with the first regular session that can react. After-close reports use the next trading session. Before-open reports use that day's session. The calendar and [OptionSlam](https://www.optionslam.com/) provide timing. Unverified timing stays blank. During regular trading the visible panel checks Nasdaq last-sale data every 15 seconds and labels delayed quotes. Only an exact pair of daily closes from Nasdaq is archived. The first visit after closing can backfill that result. A move measures the stock's price change over the window and cannot isolate the effect of the announcement.
 
 ## Alpha Vantage (earnings calendar only)
 
@@ -125,13 +141,17 @@ Official product page: [CME FedWatch Tool](https://www.cmegroup.com/markets/inte
 |                 |                                                                                                                                                                                                          |
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Uses**        | Secondary headlines merged into Material News / dashboard intelligence with Finnhub, Massive news (if entitled), and EDGAR                                                                               |
-| **Env**         | `NEWS_RSS_FEEDS` — comma-separated **https** feed URLs (allowlist only). When unset, official defaults: Fed, BLS, SEC press, CNBC, EIA Today in Energy, Treasury press                                   |
+| **Env**         | `NEWS_RSS_FEEDS` — comma-separated **https** feed URLs. A setting replaces the general RSS list. Direct issuer coverage for ticker queries uses the app's verified issuer feed list.                 |
 | **Guards**      | http(s) only; block private/link-local/metadata IPs; response size cap (SSRF defenses)                                                                                                                   |
 | **Freshness**   | Depends on publisher TTL. Intelligence ingest caches ~5 minutes; cron `tick` forces a refresh                                                                                                            |
 | **Entity tags** | RSS items usually arrive untagged. Tickers are resolved from provider tags, `$TICKER` / `(TICKER)` tokens, catalog names, and aliases. Untagged wires are labeled as a coverage gap when tagging is weak |
 | **Upgrade**     | Paid news API with entity tagging                                                                                                                                                                        |
 
 Mock limitations: static demo headlines on `demo.news.local`.
+
+The [default feed list](../src/lib/providers/rss/default-feeds.ts) includes the [Federal Reserve's speeches and testimony](https://www.federalreserve.gov/feeds/feeds.htm), [GlobeNewswire's earnings and M&A feeds](https://www.globenewswire.com/rss/list), and releases from [Apple](https://www.apple.com/ca/rss/), [AMD](https://ir.amd.com/news-events/press-releases), and [NVIDIA](https://nvidianews.nvidia.com/rss). Direct issuer feeds supply the ticker explicitly, so company search and Why Moving can use those releases without a Finnhub key. These additions ingest links and brief excerpts for the private research workspace.
+
+Material News can search outside saved coverage. Company suggestions use the [SEC issuer directory](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data). An explicit ticker search also fetches the public Yahoo Finance headline feed for that symbol, with no key required. Results depend on what each source has published and currently exposes.
 
 ## Headline intelligence (Material News)
 

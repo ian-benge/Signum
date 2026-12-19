@@ -410,11 +410,6 @@ export function consumedRuntimeFromMachine(machine: MachineState): number {
     machine.phases.PRECHECK.startedAt ??
     machine.phases.WORKTREE.startedAt ??
     machine.updatedAt;
-  const end =
-    machine.phases.DUAL_REVIEW.endedAt ??
-    machine.stopReason
-      ? machine.updatedAt
-      : machine.updatedAt;
   const from = Date.parse(start);
   const endedAt =
     machine.phases.DUAL_REVIEW.endedAt ??

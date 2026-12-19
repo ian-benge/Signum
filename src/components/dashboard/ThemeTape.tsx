@@ -30,7 +30,7 @@ export function ThemeTape({
       className="rounded-[6px] border border-[var(--ib-border-subtle)] bg-[var(--ib-surface-1)] px-3 py-2"
     >
       <p className="font-mono text-[9px] uppercase tracking-[0.12em] text-[var(--ib-text-muted)]">
-        Themes vs SPY
+        Themes vs <span data-chart-symbol="SPY">SPY</span>
       </p>
       <ul className="mt-1.5 flex flex-wrap gap-1.5">
         {themes.map((theme) => {
@@ -51,6 +51,7 @@ export function ThemeTape({
                     : "border-[var(--ib-border-subtle)] bg-[var(--ib-surface-2)] hover:border-[var(--ib-border-control)]",
                 )}
                 aria-label={`Select theme ${theme.name}`}
+                data-chart-symbol={ticker}
               >
                 <span className="text-[11px] text-[var(--ib-text-primary)]">{theme.name}</span>
                 <span className={cn("font-mono text-[11px]", marketToneClass(theme.vsSpy1dPercent))}>

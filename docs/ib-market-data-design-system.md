@@ -17,7 +17,7 @@ The authenticated product is dark-first, with an optional light theme and system
 1. **Truth before polish.** Freshness, coverage, provider, latency, session, entitlement, and mock state are never hidden to make a surface appear live.
 2. **Dense, not crowded.** The first viewport prioritizes market state and what changed. Containers exist only where they define a real task or analytical boundary.
 3. **Capability creates the high-tech feel.** Search, keyboard access, stable tables, precise charts, and visible system state matter more than decorative effects.
-4. **Identity is distinct from financial meaning.** Oxblood maroon communicates Signum identity, selection, and primary action. Green and coral-red communicate positive and negative financial movement; they are not general brand accents.
+4. **Use color to explain the data.** Keep workspace backgrounds and branding monochrome. Use green and red for signed market movement, amber for warnings, and distinct colors for chart series.
 5. **State never depends on color alone.** Signs, arrows, icons, labels, shape, or position accompany every semantic color.
 6. **Refreshes preserve context.** Current values, chart range, sort order, filters, selection, expansion, and scroll position remain stable during background updates.
 7. **One system across every route.** Authentication, market surfaces, reports, watchlists, proposals, administration, and edge states share the same tokens and primitives.
@@ -28,8 +28,8 @@ The authenticated product is dark-first, with an optional light theme and system
 
 - Display name: **Signum**.
 - Tagline: **See the signal.**
-- The primary mark is an original geometric aperture: a rounded square containing a circle (detection field) with a single vertical indication (the isolated signal). A thin leading tick on the left edge is part of the mark, not a separate decoration.
-- The wordmark **Signum** must appear beside the mark in the expanded desktop navigation and in authentication contexts. A collapsed rail may show only the mark when an accessible label and tooltip preserve the name.
+- The Signum mark consists of three ascending horizontal strokes paired with a custom uppercase wordmark.
+- Use the full Signum logo in navigation, authentication, report covers, and social previews. Use the symbol alone in favicons, home-screen icons, and the narrowest header layout.
 - Do not use the letters `IB`, Interactive Brokers, Texas A&M, or any other institution’s marks, type, or layout.
 - Existing route paths, API names, environment variables, database identifiers, package names, and persisted domain values are not renamed for branding. CSS identity tokens use `--signum-*`; `--ib-maroon-*` remains as a compatibility alias.
 
@@ -52,107 +52,12 @@ Use concise working language: `Open research`, `Download PDF`, `Edit shared watc
 
 ## Color tokens
 
-All component color must resolve through semantic custom properties. Raw color values belong in the token layer, charts that require canvas-compatible values, and generated-document styles only.
+The [theme stylesheet](../src/app/globals.css) defines neutral surfaces and semantic colors for dark and light themes. Brand artwork uses the current foreground over the workspace canvas. Generated brand artwork uses the fixed grayscale values in [the brand module](../src/lib/brand.ts).
 
-```css
-:root {
-  /* Brand identity */
-  --signum-950: #16050a;
-  --signum-900: #2c0a14;
-  --signum-800: #6b1c32;
-  --signum-650: #8e2d45;
-  --signum-500: #b8546c;
-  --signum-300: #e0b0ba;
-  --signum-accent: #e0b0ba;
-
-  /* Compatibility aliases */
-  --ib-maroon-950: var(--signum-950);
-  --ib-maroon-900: var(--signum-900);
-  --ib-maroon-800: var(--signum-800);
-  --ib-maroon-650: var(--signum-650);
-  --ib-maroon-500: var(--signum-500);
-  --ib-maroon-300: var(--signum-300);
-
-  /* Dark workspace */
-  --ib-canvas: #0b0a0c;
-  --ib-surface-1: #121014;
-  --ib-surface-2: #18151a;
-  --ib-surface-3: #1f1b21;
-  --ib-surface-inset: #0e0c10;
-  --ib-surface-hover: #1c181e;
-  --ib-surface-selected: #26151c;
-
-  /* Boundaries */
-  --ib-border-subtle: #2c272c;
-  --ib-border-strong: #403a40;
-  --ib-border-control: #625a62;
-  --ib-focus: var(--signum-300);
-
-  /* Text */
-  --ib-text-primary: #f4f2f3;
-  --ib-text-secondary: #b7b1b4;
-  --ib-text-muted: #827c81;
-  --ib-text-inverse: #120e10;
-  --ib-warm-neutral: #d6d3c4;
-
-  /* Financial meaning */
-  --market-positive: #3db87a;
-  --market-negative: #e07058;
-  --market-unchanged: #9aa3ab;
-
-  /* Non-directional information */
-  --state-warning: #d7a84b;
-  --state-info: #68a4d8;
-  --state-neutral: #9aa3ab;
-  --state-mock: #b7addb;
-
-  /* Comparison series */
-  --series-1: var(--signum-300);
-  --series-2: #68a4d8;
-  --series-3: #d7a84b;
-  --series-4: #8e83c8;
-  --series-5: #69aaa5;
-
-  /* Light report canvas */
-  --report-paper: #f5f3ee;
-  --report-paper-inset: #ece9e1;
-  --report-ink: #18191b;
-  --report-ink-secondary: #4d5155;
-  --report-rule: #c9c5bb;
-}
-```
-
-Temporary compatibility aliases may map the old token names to the new system while components migrate:
-
-```css
-:root {
-  --background: var(--ib-canvas);
-  --foreground: var(--ib-text-primary);
-  --surface: var(--ib-surface-1);
-  --surface-2: var(--ib-surface-2);
-  --border: var(--ib-border-strong);
-  --border-subtle: var(--ib-border-subtle);
-  --muted: var(--ib-text-muted);
-  --fg: var(--ib-text-primary);
-  --accent: var(--ib-maroon-800);
-  --accent-fg: var(--ib-text-primary);
-  --accent-hover: var(--ib-maroon-650);
-  --up: var(--market-positive);
-  --down: var(--market-negative);
-  --warn: var(--state-warning);
-}
-```
-
-### Color usage rules
-
-- `--signum-800` (aliased as `--ib-maroon-800`) is for the brand mark, primary actions, selected navigation, and controlled emphasis.
-- Small active text, focus rings, and thin active indicators use the lighter `--signum-300` or `--signum-500` because deep maroon is not visible enough on dark surfaces.
-- The mark’s luminous edge uses `--signum-accent`, which stays dusty rose in both themes. Light theme darkens `--signum-300` so links stay readable on paper.
-- Green and coral-red are reserved for signed market movement. A confirmed system failure may use the negative red only when an explicit failure label and icon are also present; routine workflow success should use a neutral check or informational treatment rather than an `up` color.
-- Warning amber does not mean negative performance. It denotes stale, delayed, partial, degraded, or attention-required state.
-- Mock data uses its own violet-neutral token, never brand maroon and never the real-time information treatment.
-- Input boundaries use `--ib-border-control`; subtle panel dividers are not strong enough to identify controls.
-- The large blue radial gradient from the previous interface is removed. The canvas may use an extremely faint grid or noise treatment only on otherwise empty shell backgrounds.
+- Use the accent background and foreground pair for primary actions and the focus token for keyboard focus.
+- Preserve plus and minus signs on financial values. Use distinct colors and line styles to distinguish chart series.
+- Use semantic status tokens with explicit labels or icons for delayed, stale, partial, and mock data.
+- Use the control border token for input boundaries and the subtle border token for panel dividers.
 
 ## Typography and numerical precision
 
@@ -196,7 +101,7 @@ Numerical rules:
 - Show explicit `+`, Unicode minus `−`, and `0.00%` or an explicit unchanged label.
 - Format precision by instrument type; do not force every instrument to two decimals.
 - Always include the relevant currency, percent, basis-point, yield, volume, or time-zone unit.
-- `null`, unavailable, or unsupported values render as `—`, never `0` and never positive green.
+- `null`, unavailable, or unsupported values render as `—`, never `0` and never with an up indicator.
 - Market timestamps default to `America/Chicago` and include `CT` in visible working context.
 
 ## Spacing, sizing, radii, and elevation
@@ -360,7 +265,7 @@ Use one focused, locally rendered chart library capable of performant financial 
 - Persist symbol, range, interval, comparison series, and zoom state through polling. URL parameters are preferred for shareable analytical state.
 - Update or append observations instead of recreating the chart instance on every refresh.
 - No smoothed curves that imply unobserved values. Area fill remains at or below 10% opacity.
-- Comparison series use `--series-1` through `--series-5`; brand maroon is not used where it could be mistaken for loss.
+- Comparison series use `--series-1` through `--series-5`, with distinct line styles where tones are close.
 - Every important chart has a concise accessible summary and a table alternative or data-view action.
 
 ### Chart states
@@ -410,14 +315,14 @@ When several states apply, present the highest-impact state first:
 | State        | Required visible language                                          | Visual treatment                                | Behavior                                                  |
 | ------------ | ------------------------------------------------------------------ | ----------------------------------------------- | --------------------------------------------------------- |
 | Real-time    | `Real-time · IEX`, `Real-time · SIP`, or the exact supported label | Information icon/label; no vague `Live`         | Show exact as-of time nearby                              |
-| Delayed      | `15-minute delayed` or trusted delay class                         | Amber clock plus text                           | Keep last value; never imply real-time                    |
-| Stale        | `Stale · last update 11:24:08 a.m. CT`                             | Amber persistent border/label                   | Preserve last valid value and expose retry/impact         |
-| Partial      | `Partial coverage · 28 of 34 symbols` when counts exist            | Amber split/coverage icon plus text             | Explain what is missing                                   |
-| Indicative   | `Indicative`                                                       | Blue information treatment                      | Explain non-executable or estimated nature where relevant |
+| Delayed      | `15-minute delayed` or trusted delay class                         | Clock icon and label                           | Keep last value; never imply real-time                    |
+| Stale        | `Stale · last update 11:24:08 a.m. CT`                             | Persistent border and label                   | Preserve last valid value and expose retry/impact         |
+| Partial      | `Partial coverage · 28 of 34 symbols` when counts exist            | Coverage icon and label             | Explain what is missing                                   |
+| Indicative   | `Indicative`                                                       | Information icon and label                      | Explain non-executable or estimated nature where relevant |
 | End of day   | `End of day`                                                       | Neutral calendar/close icon                     | Show observation date and prevent live interpretation     |
 | Unavailable  | `Unavailable`                                                      | Strong neutral/error boundary and explicit icon | No numeric zero; state impact and safe retry              |
-| Rate limited | `Rate limited · retry after …` when known                          | Amber timer                                     | Preserve last good data and respect provider backoff      |
-| Mock         | `Mock data`                                                        | Violet-neutral persistent label                 | Never share real-time visual treatment                    |
+| Rate limited | `Rate limited · retry after …` when known                          | Timer icon and label                                     | Preserve last good data and respect provider backoff      |
+| Mock         | `Mock data`                                                        | Persistent mock label                 | Never share real-time visual treatment                    |
 | Refreshing   | `Refreshing` or compact progress cue                               | Subtle informational cue                        | Retain current data and user state                        |
 
 Only display entitlement labels supported by the provider contract. A current timestamp alone does not prove SIP, OPRA, consolidated coverage, or redistribution rights.

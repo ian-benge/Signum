@@ -62,8 +62,8 @@ describe("scoped Desk Intel generation", () => {
 
   it("reuses validated scheduled results after a cold start and expires them", async () => {
     const first = await getScheduledDeskIntel(user.firmId, pack, env);
-    expect(generate).toHaveBeenCalledTimes(2);
-    expect(first.map((row) => row.method)).toEqual(["model", "model"]);
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(first.map((row) => row.method)).toEqual(["rules", "model"]);
     expect(recordUsage).toHaveBeenCalledWith(
       expect.objectContaining({
         inputTokens: 123,
@@ -76,14 +76,14 @@ describe("scoped Desk Intel generation", () => {
     resetDeskIntelMemory();
     vi.advanceTimersByTime(15 * 60_000);
     const next = await getScheduledDeskIntel(user.firmId, pack, env);
-    expect(next.every((row) => row.cached)).toBe(true);
-    expect(generate).toHaveBeenCalledTimes(2);
-    expect(saveBrief).toHaveBeenCalledTimes(2);
-    expect(recordUsage).toHaveBeenCalledTimes(2);
+    expect(next.map((row) => row.cached)).toEqual([false, true]);
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(saveBrief).toHaveBeenCalledTimes(3);
+    expect(recordUsage).toHaveBeenCalledTimes(1);
 
     vi.advanceTimersByTime(45 * 60_000);
     await getScheduledDeskIntel(user.firmId, pack, env);
-    expect(generate).toHaveBeenCalledTimes(4);
+    expect(generate).toHaveBeenCalledTimes(2);
   });
 
   it("coalesces concurrent requests without delaying rules or suppressing refresh", async () => {
@@ -97,9 +97,10 @@ describe("scoped Desk Intel generation", () => {
     });
     expect(baseline.method).toBe("rules");
     expect(loadBrief).toHaveBeenCalledTimes(1);
-    expect(generate).toHaveBeenCalledTimes(1);
-    await getSessionBrief(user, { pack, env, forceRefresh: true });
-    expect(generate).toHaveBeenCalledTimes(2);
+    expect(saveBrief).toHaveBeenCalledTimes(1);
+    await getSessionBrief(user, { pack, env, forceRefresh: true, forceModel: true });
+    expect(generate).not.toHaveBeenCalled();
+    expect(saveBrief).toHaveBeenCalledTimes(2);
     expect(loadBrief).toHaveBeenCalledTimes(1);
   });
 
@@ -140,7 +141,7 @@ describe("scoped Desk Intel generation", () => {
       loadBrief.mockResolvedValueOnce({ ...original, ...change });
       expect((await getSessionBrief(user, { pack, env })).cached).toBe(false);
     }
-    expect(generate).toHaveBeenCalledTimes(4);
+    expect(saveBrief).toHaveBeenCalledTimes(4);
   });
 
   it("does not generate an empty-book overlay, and scopes book results to the viewer", async () => {

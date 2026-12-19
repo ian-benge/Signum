@@ -28,6 +28,84 @@ Open [http://localhost:3000](http://localhost:3000), then use **Enter as admin**
 
 Mocks are **forbidden in production** (`mocksAllowed` fail-closed). Fixture dashboard/archive data is served when demo auth is active.
 
+### Local UI with hosted market data
+
+For an existing Signum member, set `SIGNUM_LOCAL_LIVE=1`, `DEMO_MODE=false`,
+`ALLOW_MOCK_PROVIDERS=false`, and `NEXT_PUBLIC_APP_URL=http://localhost:3001` in
+the ignored `.env.development.local`. Add only the hosted project's public
+`NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`. Do not copy
+service-role or provider secrets. Start `npm run dev -- --hostname localhost --port 3001`
+and sign in on [localhost](http://localhost:3001/login).
+
+The UI and hot reload run locally. Selected market, news, scanner, position and
+watchlist reads use the signed-in member's permissions on the hosted Signum API.
+Manual book creation, deletion, and manual lot changes use the signed-in member's usual
+permissions. Linking, disconnecting, and syncing a brokerage use the hosted
+Signum API with the same user session. No SnapTrade keys are needed locally.
+Admins can also run heatmap discovery and approve its suggestions.
+Other workspace writes remain blocked in this mode. Dashboard round trips include the local-to-Vercel
+hop; server processing measures the hosted dashboard handler. Market timestamps
+still reflect the provider, not the request time. To return to the fixture setup
+above, remove the live overrides and restart development.
+
+### Heatmap company search
+
+Only admins in a live workspace can run company and theme searches or save
+their suggestions.
+
+Set `OPENAI_HEATMAP_API_KEY` in the ignored `.env.development.local` and restart
+the dev server. On Vercel, configure the same server-only variable for the
+target environment. Use a separate OpenAI key for each feature to keep usage
+attributable. This feature has no shared-key fallback. The optional
+`OPENAI_HEATMAP_MODEL` defaults to `gpt-6-luna` for company scans.
+`OPENAI_HEATMAP_THEME_MODEL` defaults to `gpt-6.3-astra` for theme research.
+
+**Find new companies** starts a billable web search in batches of four groups.
+Company searches send group names, types and tickers. **New themes** sends the existing
+group names and optional topic with the research instructions and date. Review the source and
+market cap for each candidate, then choose **Add selected** to append it to
+shared coverage. Suggestions expire after one hour. Existing members stay in place.
+Closing the discovery dialog keeps the current results and selections while
+the dashboard stays open. Start another search to replace the results.
+
+### Desk intelligence research
+
+Set a dedicated server-only `OPENAI_DESK_INTEL_API_KEY` in
+`.env.development.local` or the target Vercel environment.
+`OPENAI_DESK_INTEL_MODEL` defaults to `gpt-6-luna`. Only an admin in a live
+workspace can start a billable **Research moves** run. Opening or refreshing
+the dashboard reads saved results.
+
+The desk covers SPY and every distinct underlying in the open books, starting
+with the largest absolute stock moves. Each batch covers four underlyings, plus
+SPY in the first batch. It can make one request to review up to two public
+excerpts per holding and one web request with up to eight search steps. Public
+stock returns and industry context guide the search. Account details, position
+sizes, option premiums and P&L stay out of model requests.
+
+The model searches separately for issuer news and for events at peers,
+suppliers, customers or competitors since the previous trading close. It
+decides which links are meaningful and assigns each affected stock its own
+sentiment from −10 (bearish) to +10 (bullish). The desk groups distinct
+articles under each holding and ranks both holdings and articles by the
+strongest visible absolute sentiment. Filters count holdings. An article
+can affect several holdings differently. An opposing view
+is labeled separately from the stock's actual return. Web stories require a
+cited source and a publication date in the session window. A connection
+suggests a possible explanation and does not establish causation.
+
+Workspace members share article reviews by normalized URL. Repeated runs
+within a market phase reuse web results, including empty checks. On an
+explicit admin run after the open, noon Central or close, the desk can
+refresh SPY and search for missing direct or sympathy stories. It retains
+confirmed stories for the trading session.
+Production uses the existing Supabase `desk_intelligence_briefs` table and
+requires the service role. Filter `ai_usage_events` by `desk_article_review`
+or `desk_move_search` to audit requests, tokens and search steps.
+Development without service credentials uses `.next/cache/desk-research/`
+and a per-workspace `usage.ndjson`. Clearing that cache also removes local
+usage history and allows future admin runs to repeat work.
+
 ### Commands
 
 | Command | Purpose |

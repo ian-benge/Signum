@@ -3,6 +3,7 @@
 import type { TapeRow } from "@/lib/market-data/overview-analytics";
 import { cn } from "@/lib/utils/cn";
 import { formatSignedPercent, marketToneClass } from "@/lib/utils/format";
+import { TapeSymbols } from "./TapeSymbols";
 
 const FACTOR_FOCUS: Record<string, string> = {
   "factor-growth": "QQQ",
@@ -28,7 +29,7 @@ export function FactorTape({
           inline && "px-3 py-2",
         )}
       >
-        Factor ETF spreads unavailable — QQQ, IWM, HYG, or LQD missing from this tape
+        Factor ETF spreads unavailable — <TapeSymbols text="QQQ, IWM, HYG, or LQD" /> missing from this tape
         snapshot. Spreads are ETF proxies, not a cash curve or OAS.
       </p>
     );
@@ -53,12 +54,13 @@ export function FactorTape({
               <li key={tile.key} className="min-w-[7.5rem] flex-1">
                 <button
                   type="button"
+                  data-chart-symbol={ticker}
                   disabled={!ticker || !onSelectSymbol}
                   onClick={() => ticker && onSelectSymbol?.(ticker)}
                   className="flex h-full w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left hover:bg-[var(--ib-surface-hover)] disabled:cursor-default"
                 >
                   <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--ib-text-muted)]">
-                    {tile.label}
+                    <TapeSymbols text={tile.label} />
                   </span>
                   <span className={cn("font-mono text-[12px] tabular-nums", marketToneClass(tile.changePercent))}>
                     {formatSignedPercent(tile.changePercent)}
@@ -80,12 +82,13 @@ export function FactorTape({
           <button
             key={tile.key}
             type="button"
+            data-chart-symbol={ticker}
             disabled={!ticker || !onSelectSymbol}
             onClick={() => ticker && onSelectSymbol?.(ticker)}
             className="rounded-[4px] border border-[var(--ib-border-subtle)] bg-[var(--ib-surface-1)] px-2.5 py-1.5 text-left hover:border-[var(--ib-border-control)] disabled:cursor-default"
           >
             <span className="block font-mono text-[9px] uppercase tracking-[0.1em] text-[var(--ib-text-muted)]">
-              {tile.label}
+              <TapeSymbols text={tile.label} />
             </span>
             <span className={cn("mt-0.5 block font-mono text-[13px]", marketToneClass(tile.changePercent))}>
               {formatSignedPercent(tile.changePercent)}

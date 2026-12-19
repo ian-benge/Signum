@@ -47,11 +47,11 @@ export function PositionPriceChart({
     if (!node) return;
 
     const palette = {
-      up: cssVar("--market-positive", "#42b883"),
-      down: cssVar("--market-negative", "#e06666"),
-      text: cssVar("--ib-text-muted", "#7e8790"),
-      grid: cssVar("--ib-border-subtle", "#23292f"),
-      bg: cssVar("--ib-surface-inset", "#090c0f"),
+      up: cssVar("--market-positive", "#53d8ab"),
+      down: cssVar("--market-negative", "#ff808b"),
+      text: cssVar("--ib-text-muted", "#a5a5a5"),
+      grid: cssVar("--ib-border-subtle", "#303030"),
+      bg: cssVar("--ib-surface-inset", "#141414"),
     };
 
     const chart = createChart(node, {

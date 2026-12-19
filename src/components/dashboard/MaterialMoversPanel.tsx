@@ -1,190 +1,315 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import Link from "next/link";
-import { Badge } from "@/components/ui/Badge";
+import { useEffect, useState } from "react";
+import { ChevronDown, ChevronUp, TrendingDown, TrendingUp } from "lucide-react";
+import { Button } from "@/components/ui/Button";
 import { Panel } from "@/components/ui/Panel";
-import { EmptyHint } from "@/components/ui/StatePanel";
-import { LatestReportLine, type LatestReport } from "@/components/dashboard/LatestReportCard";
-import type { JoinedMover } from "@/lib/market-data/overview-movers";
+import type { HeatmapMovers } from "@/lib/dashboard/heatmap-movers";
+import type { NasdaqMovers } from "@/lib/dashboard/nasdaq-movers";
+import { pollWhileVisible } from "@/lib/dashboard/visible-poll";
 import { cn } from "@/lib/utils/cn";
 import {
   formatPrice,
-  formatRelativeVolume,
   formatSignedPercent,
-  formatVolume,
   marketToneClass,
 } from "@/lib/utils/format";
 
-type SortKey = "change" | "rvol" | "volume" | "symbol";
-
-const CAUSAL_LABEL: Record<JoinedMover["causalStatus"], string> = {
-  confirmed: "Confirmed",
-  reported: "Reported",
-  inferred: "Inferred",
-  unclear: "Unclear",
-};
-
-function causalTone(status: JoinedMover["causalStatus"]): "positive" | "info" | "warn" | "neutral" {
-  if (status === "confirmed") return "positive";
-  if (status === "reported") return "info";
-  if (status === "inferred") return "warn";
-  return "neutral";
-}
+const INITIAL_PER_SIDE = 6;
+const EXPANSION_SIZE = 10;
 
 export function MaterialMoversPanel({
-  movers,
+  movers: heatmapMovers,
+  unavailable: heatmapUnavailable,
   selectedSymbol,
   onSelectSymbol,
-  latestReport,
 }: {
-  movers: JoinedMover[];
+  movers?: HeatmapMovers;
+  unavailable?: boolean;
   selectedSymbol?: string;
-  onSelectSymbol?: (ticker: string) => void;
-  latestReport?: LatestReport | null;
+  onSelectSymbol: (ticker: string) => void;
 }) {
-  const [sortKey, setSortKey] = useState<SortKey>("change");
-  const [descending, setDescending] = useState(true);
-  const sorted = useMemo(() => {
-    const next = [...movers];
-    next.sort((a, b) => {
-      let result = 0;
-      if (sortKey === "symbol") result = a.ticker.localeCompare(b.ticker);
-      if (sortKey === "change") result = Math.abs(a.changePercent) - Math.abs(b.changePercent);
-      if (sortKey === "rvol") result = (a.relativeVolume ?? -1) - (b.relativeVolume ?? -1);
-      if (sortKey === "volume") result = (a.volume ?? -1) - (b.volume ?? -1);
-      return descending ? -result : result;
-    });
-    return next;
-  }, [descending, movers, sortKey]);
-  const notes = movers.find((row) => row.coverageNotes)?.coverageNotes ?? null;
+  const [extraRows, setExtraRows] = useState(0);
+  const [scope, setScope] = useState<"Heatmap" | "Nasdaq">("Heatmap");
+  const [nasdaq, setNasdaq] = useState<NasdaqMovers>();
+  const [nasdaqUnavailable, setNasdaqUnavailable] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const [query, setQuery] = useState("");
+  const useNasdaq = scope === "Nasdaq";
+  const filter = useNasdaq ? query.trim().toUpperCase() : "";
 
-  function toggle(next: SortKey) {
-    if (sortKey === next) setDescending((value) => !value);
-    else {
-      setSortKey(next);
-      setDescending(next !== "symbol");
-    }
+  useEffect(() => {
+    if (!useNasdaq) return;
+    return pollWhileVisible(async (signal) => {
+      try {
+        const response = await fetch("/api/dashboard/movers", {
+          cache: "no-store",
+          signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
+        });
+        if (!response.ok) throw new Error("Nasdaq prices unavailable");
+        const result: NasdaqMovers = await response.json();
+        if (!signal.aborted) {
+          setNasdaq(result);
+          setNasdaqUnavailable(false);
+        }
+      } catch {
+        if (!signal.aborted) setNasdaqUnavailable(true);
+      }
+    }, 120_000);
+  }, [useNasdaq, retry]);
+
+  function matches(row: { ticker: string; groups: string[] }) {
+    return (
+      row.ticker.toUpperCase().includes(filter) ||
+      row.groups.some((group) => group.toUpperCase().includes(filter))
+    );
   }
+
+  const movers = useNasdaq ? nasdaq : heatmapMovers;
+  const unavailable = useNasdaq ? nasdaqUnavailable : heatmapUnavailable;
+  const gainers = filter
+    ? (movers?.gainers.filter(matches) ?? [])
+    : (movers?.gainers ?? []);
+  const losers = filter
+    ? (movers?.losers.filter(matches) ?? [])
+    : (movers?.losers ?? []);
+  const other = filter ? (nasdaq?.other.filter(matches) ?? []) : [];
+  const rankings = { gainers, losers };
+  const gainersRemaining = Math.max(0, gainers.length - INITIAL_PER_SIDE);
+  const losersRemaining = Math.max(0, losers.length - INITIAL_PER_SIDE);
+  // Split each expansion between the two rankings. Use spare slots on the
+  // other side when one ranking runs out.
+  const extraGainers = Math.min(
+    gainersRemaining,
+    Math.max(extraRows / 2, extraRows - losersRemaining),
+  );
+  const extraLosers = Math.min(losersRemaining, extraRows - extraGainers);
+  const visible = {
+    gainers: INITIAL_PER_SIDE + extraGainers,
+    losers: INITIAL_PER_SIDE + extraLosers,
+  };
+  const nextRows = Math.min(
+    EXPANSION_SIZE,
+    gainersRemaining + losersRemaining - extraGainers - extraLosers,
+  );
 
   return (
     <Panel
-      title="Material movers"
-      description="Tracked-universe names that clear materiality — not a raw % sort of the tape"
+      id="daily-movers"
+      className="scroll-mt-20"
+      title="Daily gainers and losers"
+      description={
+        useNasdaq
+          ? "Nasdaq-listed stocks · Regular session change from previous close"
+          : "Stocks and ETFs in the sector heatmap · Change from previous close"
+      }
+      actions={
+        <>
+          {movers && (
+            <span className="font-mono text-[10px] text-[var(--ib-text-muted)]">
+              {movers.priced.toLocaleString("en-US")}/
+              {movers.total.toLocaleString("en-US")} priced
+            </span>
+          )}
+          <div
+            role="group"
+            aria-label="Mover universe"
+            className="flex gap-1 rounded border border-[var(--ib-border-subtle)] p-0.5"
+          >
+            {(["Heatmap", "Nasdaq"] as const).map((option) => (
+              <Button
+                key={option}
+                size="sm"
+                variant={scope === option ? "secondary" : "ghost"}
+                aria-pressed={scope === option}
+                onClick={() => {
+                  if (option === scope) return;
+                  setScope(option);
+                  setExtraRows(0);
+                }}
+              >
+                {option}
+              </Button>
+            ))}
+          </div>
+        </>
+      }
       bodyClassName="p-0"
     >
-      {sorted.length ? (
-        <div
-          className="max-h-[18rem] overflow-auto terminal-scroll"
-          role="region"
-          aria-label="Material movers"
-        >
-          <table className="w-full min-w-[28rem] border-collapse text-left text-[12px]">
-            <caption className="sr-only">
-              Material movers with last price, session change, relative volume, and catalyst status.
-            </caption>
-            <thead>
-              <tr className="border-b border-[var(--ib-border-strong)] bg-[var(--ib-surface-2)] font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--ib-text-muted)]">
-                {(
-                  [
-                    ["symbol", "Symbol", "left"],
-                    ["change", "1d %", "right"],
-                    ["rvol", "Rvol", "right"],
-                    ["volume", "Volume", "right"],
-                  ] as const
-                ).map(([key, label, align]) => (
-                  <th
-                    key={key}
-                    scope="col"
-                    className={cn("sticky top-0 z-10 h-8 bg-[var(--ib-surface-2)] px-2.5 font-medium", align === "right" && "text-right")}
+      <div role="region" aria-label="Daily gainers and losers">
+        {unavailable && (
+          <p
+            role="status"
+            className="px-3 py-2 text-xs text-[var(--state-warning)]"
+          >
+            {movers
+              ? "Showing the last successful refresh."
+              : useNasdaq
+                ? "Nasdaq prices are unavailable."
+                : "Heatmap prices are unavailable."}
+            {useNasdaq && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="ml-2"
+                onClick={() => {
+                  setNasdaqUnavailable(false);
+                  setRetry((value) => value + 1);
+                }}
+              >
+                Retry
+              </Button>
+            )}
+          </p>
+        )}
+        {!movers && !unavailable && (
+          <p role="status" className="p-4 text-xs text-[var(--ib-text-muted)]">
+            {useNasdaq
+              ? "Scanning Nasdaq listings and prices…"
+              : "Loading heatmap prices…"}
+          </p>
+        )}
+        {movers && (
+          <>
+            {useNasdaq && (
+              <div className="space-y-1.5 border-b border-[var(--ib-border-subtle)] px-3 py-2">
+                <input
+                  type="search"
+                  aria-label="Filter Nasdaq by ticker or company"
+                  placeholder="Filter Nasdaq by ticker or company"
+                  value={query}
+                  onChange={(event) => {
+                    setQuery(event.target.value);
+                    setExtraRows(0);
+                  }}
+                  className="w-full rounded border border-[var(--ib-border-control)] bg-[var(--ib-surface-2)] px-2 py-1.5 text-xs"
+                />
+                {nasdaq?.incomplete && (
+                  <p
+                    role="status"
+                    className="text-xs text-[var(--state-warning)]"
                   >
-                    <button
-                      type="button"
-                      aria-pressed={sortKey === key}
-                      aria-label={`Sort movers by ${label}`}
-                      onClick={() => toggle(key)}
-                      className="inline-flex items-center gap-1 uppercase tracking-[0.08em]"
-                    >
-                      {label}
-                    </button>
-                  </th>
-                ))}
-                <th className="sticky top-0 z-10 h-8 bg-[var(--ib-surface-2)] px-2.5 font-medium">
-                  Catalyst
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {sorted.map((row) => {
-                const selected = selectedSymbol?.toUpperCase() === row.ticker;
+                    Some quotes did not load. Rankings use the prices available.
+                  </p>
+                )}
+              </div>
+            )}
+            <div className="grid divide-y divide-[var(--ib-border-subtle)] sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+              {(["gainers", "losers"] as const).map((side) => {
+                const up = side === "gainers";
+                const Icon = up ? TrendingUp : TrendingDown;
                 return (
-                  <tr
-                    key={row.ticker}
-                    className={cn(
-                      "border-b border-[var(--ib-border-subtle)] last:border-0 hover:bg-[var(--ib-surface-hover)]",
-                      onSelectSymbol && "cursor-pointer",
-                      selected && "bg-[var(--ib-surface-selected)]",
+                  <section key={side} className="min-w-0">
+                    <h3
+                      className={cn(
+                        "flex items-center gap-1.5 bg-[var(--ib-surface-2)] px-3 py-2 font-mono text-[10px] font-semibold uppercase tracking-wider",
+                        marketToneClass(up ? 1 : -1),
+                      )}
+                    >
+                      <Icon size={14} aria-hidden="true" />
+                      {up ? "Gainers" : "Losers"}
+                    </h3>
+                    <ol className="divide-y divide-[var(--ib-border-subtle)]">
+                      {rankings[side].slice(0, visible[side]).map((row) => (
+                        <li key={row.ticker}>
+                          <button
+                            type="button"
+                            aria-label={"Select " + row.ticker}
+                            aria-pressed={row.ticker === selectedSymbol}
+                            data-chart-symbol={row.ticker}
+                            title={row.groups.join(" · ")}
+                            onClick={() => onSelectSymbol(row.ticker)}
+                            className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 px-3 py-1.5 text-left hover:bg-[var(--ib-surface-hover)] aria-pressed:bg-[var(--ib-surface-selected)]"
+                          >
+                            <span className="flex flex-wrap items-baseline gap-x-2 font-mono text-[12px] font-semibold">
+                              {row.ticker}
+                              <span className="text-[10px] font-normal text-[var(--ib-text-muted)]">
+                                {formatPrice(row.last, row.ticker)}
+                              </span>
+                            </span>
+                            <span
+                              className={cn(
+                                "row-span-2 font-mono text-[13px] font-semibold tabular-nums",
+                                marketToneClass(row.changePercent),
+                              )}
+                            >
+                              {formatSignedPercent(row.changePercent)}
+                            </span>
+                            <span className="truncate text-[10px] text-[var(--ib-text-muted)]">
+                              {row.groups.join(" · ")}
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ol>
+                    {!rankings[side].length && (
+                      <p className="p-3 text-xs text-[var(--ib-text-muted)]">
+                        {filter
+                          ? `No matching ${side}.`
+                          : `No ${side} among priced symbols.`}
+                      </p>
                     )}
-                    onClick={() => onSelectSymbol?.(row.ticker)}
-                  >
-                    <td className="h-9 px-2.5">
-                      <button
-                        type="button"
-                        aria-label={`Select ${row.ticker}`}
-                        aria-current={selected ? "true" : undefined}
-                        className="font-mono font-medium text-[var(--ib-text-primary)] hover:text-[var(--ib-maroon-300)]"
-                        onClick={() => onSelectSymbol?.(row.ticker)}
-                      >
-                        {row.ticker}
-                      </button>
-                      <span className="ml-2 font-mono text-[10px] text-[var(--ib-text-muted)]">
-                        {formatPrice(row.last, row.ticker)}
-                      </span>
-                    </td>
-                    <td className={cn("px-2.5 text-right font-mono", marketToneClass(row.changePercent))}>
-                      {formatSignedPercent(row.changePercent)}
-                    </td>
-                    <td className="px-2.5 text-right font-mono text-[var(--ib-text-secondary)]">
-                      {formatRelativeVolume(row.relativeVolume)}
-                    </td>
-                    <td className="px-2.5 text-right font-mono text-[var(--ib-text-secondary)]">
-                      {formatVolume(row.volume)}
-                    </td>
-                    <td className="max-w-[12rem] px-2.5">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <Badge tone={causalTone(row.causalStatus)}>
-                          {CAUSAL_LABEL[row.causalStatus]}
-                        </Badge>
-                        {row.headlineTitle ? (
-                          <span className="min-w-0 truncate text-[11px] text-[var(--ib-text-secondary)]" title={row.headlineTitle}>
-                            {row.headlineTitle}
-                          </span>
-                        ) : (
-                          <span className="text-[11px] text-[var(--ib-text-muted)]">No matching headline</span>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
+                  </section>
                 );
               })}
-            </tbody>
-          </table>
-        </div>
-      ) : (
-        <div role="region" aria-label="Material movers">
-          <EmptyHint className="py-8">
-            No names currently clear material-mover thresholds for this universe.
-          </EmptyHint>
-        </div>
-      )}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ib-border-subtle)] px-3 py-2">
-        <p className="text-[10px] leading-4 text-[var(--ib-text-muted)]">
-          {notes ?? "Materiality uses the same thresholds as research reports."}{" "}
-          <Link href="/news" className="text-[var(--ib-maroon-300)] hover:underline">
-            Open Material News
-          </Link>
-        </p>
-        <LatestReportLine report={latestReport ?? null} />
+            </div>
+            {other.length > 0 && (
+              <section
+                aria-label="Other matching Nasdaq stocks"
+                className="border-t border-[var(--ib-border-subtle)]"
+              >
+                <h3 className="px-3 py-2 text-xs font-semibold">
+                  Unchanged or unpriced
+                </h3>
+                <ul className="max-h-64 divide-y divide-[var(--ib-border-subtle)] overflow-y-auto">
+                  {other.map((row) => (
+                    <li key={row.ticker}>
+                      <button
+                        type="button"
+                        data-chart-symbol={row.ticker}
+                        aria-pressed={row.ticker === selectedSymbol}
+                        onClick={() => onSelectSymbol(row.ticker)}
+                        className="flex w-full items-baseline gap-2 px-3 py-2 text-left text-xs hover:bg-[var(--ib-surface-hover)]"
+                      >
+                        <strong className="font-mono">{row.ticker}</strong>
+                        <span className="min-w-0 flex-1 truncate text-[var(--ib-text-muted)]">
+                          {row.groups[0]}
+                        </span>
+                        <span className="shrink-0 font-mono">
+                          {row.changePercent === 0 ? "0.00%" : "No daily quote"}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            {(nextRows > 0 || extraRows > 0) && (
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--ib-border-subtle)] px-3 py-2">
+                {extraRows > 0 && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setExtraRows(0)}
+                  >
+                    <ChevronUp size={14} aria-hidden="true" />
+                    Minimize
+                  </Button>
+                )}
+                {nextRows > 0 && (
+                  <Button
+                    size="sm"
+                    onClick={() =>
+                      setExtraRows((rows) => rows + EXPANSION_SIZE)
+                    }
+                  >
+                    <ChevronDown size={14} aria-hidden="true" />
+                    Expand by {nextRows}
+                  </Button>
+                )}
+              </div>
+            )}
+          </>
+        )}
       </div>
     </Panel>
   );

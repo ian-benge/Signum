@@ -140,6 +140,11 @@ describe("chicago-schedule", () => {
     expect(canPublish(chicagoLocal("2026-08-10", 16, 0), publish)).toBe(true);
   });
 
+  it("keeps premarket next until 7:30 Chicago time", () => {
+    expect(nextEditionLabel(chicagoLocal("2026-08-10", 7, 29))).toContain("Premarket");
+    expect(nextEditionLabel(chicagoLocal("2026-08-10", 7, 30))).toContain("Midday");
+  });
+
   it("nextEditionLabel uses 4:00 p.m. close/postmarket", () => {
     expect(nextEditionLabel(chicagoLocal("2026-08-10", 12, 0))).toContain(
       "Close / Postmarket",

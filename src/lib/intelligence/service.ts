@@ -389,6 +389,7 @@ export async function searchIntelligence(
     session?: string | null;
     ingest?: boolean;
     parsed?: ParsedNewsQuery;
+    startingBundle?: IntelligenceBundle | null;
   },
 ): Promise<{
   parsed: ParsedNewsQuery;
@@ -400,7 +401,7 @@ export async function searchIntelligence(
     context?.parsed ??
     parseNewsQuery(filters.query ?? rawQuery, new Date(), context?.session);
   const focusTickers = focusTickersFrom(parsed, filters);
-  const bundle = await getIntelligenceBundle(env, {
+  const bundle = context?.startingBundle ?? await getIntelligenceBundle(env, {
     coverage: context?.coverage,
     coverageTickers: context?.coverageTickers,
     quotes: context?.quotes,
@@ -432,6 +433,7 @@ export async function searchIntelligence(
     coverage: context?.coverage,
     coverageTickers: context?.coverageTickers,
     ingest: context?.ingest,
+    marketSearch: !fixturesEnabled(),
   });
   pool = hydrated.events;
   const { results } = searchEvents(
@@ -440,6 +442,7 @@ export async function searchIntelligence(
     filters,
     new Date(),
     context?.session,
+    parsed,
   );
   let moves = bundle.moves;
   const focusTicker =
@@ -485,7 +488,11 @@ export async function searchIntelligence(
     },
     events: results,
     moves,
-    bundle,
+    bundle: {
+      ...bundle,
+      sources: [...new Map([...bundle.sources, ...hydrated.sources].map((row) => [row.id, row])).values()],
+      gaps: [...new Map([...bundle.gaps, ...hydrated.gaps].map((row) => [row.code, row])).values()],
+    },
   };
 }
 

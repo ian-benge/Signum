@@ -73,7 +73,7 @@ describe("/api/scanner", () => {
   });
 
   it("does not accept POST snapshots from the browser", async () => {
-    const response = await POST(new Request("http://localhost/api/scanner", { method: "POST" }));
+    const response = await POST();
     expect(response.status).toBe(405);
   });
 });

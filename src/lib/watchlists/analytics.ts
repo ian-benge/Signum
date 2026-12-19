@@ -274,7 +274,7 @@ export function buildSectorBoard(
           })
         : sector.symbols;
       const rows = members
-        .map((ticker) => quotes.get(ticker))
+        .map((ticker) => quotes.get(ticker.trim().toUpperCase()))
         .filter((row): row is CoverageQuote => row != null);
       const avg1d = equalWeight(rows, "change1dPercent");
       const ranked = [...rows]
@@ -294,6 +294,7 @@ export function buildSectorBoard(
         parentId: sector.parentId,
         symbolCount: members.length,
         quotedCount: rows.filter((row) => row.last != null).length,
+        returnCount: ranked.length,
         avg1dPercent: avg1d,
         avg1wPercent: equalWeight(rows, "change1wPercent"),
         avg1mPercent: equalWeight(rows, "change1mPercent"),

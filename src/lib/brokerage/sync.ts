@@ -24,10 +24,10 @@ import { normalizeSnapTradePositions } from "./normalize";
 import { planSyncedBookChanges } from "./diff";
 import {
   deleteStoredConnection,
-  insertImportedClosedLot,
-  listImportedHistoryIds,
+  saveImportedClosedLots,
   listManualOpenKeys,
   listOpenSyncedPositions,
+  listRemovedBrokerageAccountIds,
   listStoredAccounts,
   listStoredConnections,
   loadSnapTradeCreds,
@@ -55,6 +55,8 @@ import { chicagoDateString } from "@/lib/scheduling/chicago-schedule";
 
 export type SyncResult = {
   pending: boolean;
+  holdingsPending: boolean;
+  historyPending: boolean;
   imported: number;
   updated: number;
   closed: number;
@@ -66,6 +68,7 @@ export type SyncResult = {
 
 export type HistoryImportResult = {
   pending: boolean;
+  incomplete: boolean;
   imported: number;
   skipped: number;
   unmatched: number;
@@ -81,6 +84,8 @@ export type HistoryImportResult = {
 function emptySyncResult(warnings: string[] = []): SyncResult {
   return {
     pending: false,
+    holdingsPending: false,
+    historyPending: false,
     imported: 0,
     updated: 0,
     closed: 0,
@@ -97,6 +102,7 @@ function emptyHistoryResult(
 ): HistoryImportResult {
   return {
     pending: false,
+    incomplete: warnings.length > 0,
     imported: 0,
     skipped: 0,
     unmatched: 0,
@@ -176,6 +182,7 @@ function sleep(ms: number) {
 async function collectRemoteAccounts(
   creds: Awaited<ReturnType<typeof ensureCreds>>,
   connections: { id: string }[],
+  removedIds: ReadonlySet<string>,
 ): Promise<SnapTradeAccount[]> {
   const byId = new Map<string, SnapTradeAccount>();
   try {
@@ -198,6 +205,7 @@ async function collectRemoteAccounts(
   const accounts = [...byId.values()];
   await Promise.all(
     accounts.map(async (account, index) => {
+      if (removedIds.has(account.id)) return;
       try {
         accounts[index] = await getSnapTradeAccountDetails(
           creds,
@@ -212,10 +220,14 @@ async function collectRemoteAccounts(
   return accounts;
 }
 
-function accountsStillImporting(accounts: SnapTradeAccount[]): boolean {
+function accountsStillImporting(
+  accounts: SnapTradeAccount[],
+  removedIds: ReadonlySet<string>,
+): boolean {
   if (!accounts.length) return true;
   return accounts.some(
-    (account) => !account.holdingsUnavailable && !account.holdingsReady,
+    (account) =>
+      !removedIds.has(account.id) && !account.holdingsUnavailable && !account.holdingsReady,
   );
 }
 
@@ -226,7 +238,7 @@ async function syncAccountHoldings(
   account: StoredBrokerageAccount,
   remote: SnapTradeAccount,
   notify: boolean,
-): Promise<Omit<SyncResult, "pending" | "historyImported" | "historyUpdated">> {
+): Promise<Pick<SyncResult, "imported" | "updated" | "closed" | "skipped" | "warnings">> {
   const warnings: string[] = [];
   if (!account.bookId) {
     return { imported: 0, updated: 0, closed: 0, skipped: 0, warnings: ["Account has no book."] };
@@ -352,12 +364,15 @@ export async function syncBrokerageHoldings(
 
   const live = Boolean(options?.live);
   const refresh = Boolean(options?.refresh);
-  const remoteConnections = await listSnapTradeConnections(creds);
-  let remoteAccounts = await collectRemoteAccounts(creds, remoteConnections);
+  const [remoteConnections, removedIds] = await Promise.all([
+    listSnapTradeConnections(creds),
+    listRemovedBrokerageAccountIds(user),
+  ]);
+  let remoteAccounts = await collectRemoteAccounts(creds, remoteConnections, removedIds);
   if (!live) {
-    for (let attempt = 0; attempt < 3 && accountsStillImporting(remoteAccounts); attempt += 1) {
+    for (let attempt = 0; attempt < 3 && accountsStillImporting(remoteAccounts, removedIds); attempt += 1) {
       await sleep(2_000);
-      remoteAccounts = await collectRemoteAccounts(creds, remoteConnections);
+      remoteAccounts = await collectRemoteAccounts(creds, remoteConnections, removedIds);
     }
   }
   const warnings: string[] = [];
@@ -395,19 +410,19 @@ export async function syncBrokerageHoldings(
     let accounts = remoteAccounts.filter((account) => account.connectionId === remote.id);
     try {
       if (
-        refresh ||
-        (!live && (accountsStillImporting(accounts) || accounts.length === 0))
+        (refresh && (!accounts.length || accounts.some((account) => !removedIds.has(account.id)))) ||
+        (!live && accountsStillImporting(accounts, removedIds))
       ) {
         await refreshSnapTradeHoldings(creds, remote.id);
         if (!live) {
           await sleep(2_500);
-          remoteAccounts = await collectRemoteAccounts(creds, remoteConnections);
+          remoteAccounts = await collectRemoteAccounts(creds, remoteConnections, removedIds);
           accounts = remoteAccounts.filter((account) => account.connectionId === remote.id);
         }
       }
       let connectionPending = accounts.length === 0;
       for (const remoteAccount of accounts) {
-        if (!remoteAccount.holdingsReady) pending = true;
+        if (removedIds.has(remoteAccount.id)) continue;
         if (remoteAccount.totalValue == null) {
           const cash = await getSnapTradeAccountBalanceTotal(
             creds,
@@ -431,6 +446,8 @@ export async function syncBrokerageHoldings(
           accountType: remoteAccount.accountType,
           totalValue: remoteAccount.totalValue,
         });
+        if (!storedAccount) continue;
+        if (!remoteAccount.holdingsReady) pending = true;
         const result = await syncAccountHoldings(
           user,
           creds,
@@ -493,6 +510,7 @@ export async function syncBrokerageHoldings(
         : "1w";
   let historyImported = 0;
   let historyUpdated = 0;
+  let historyPending = false;
   if (historyLookback) {
     try {
       const history = await importBrokerageHistory(user, historyLookback, {
@@ -500,7 +518,7 @@ export async function syncBrokerageHoldings(
       });
       historyImported = history.imported;
       historyUpdated = history.updated;
-      pending = pending || history.pending;
+      historyPending = history.pending;
       warnings.push(...history.warnings);
     } catch (error) {
       const message =
@@ -510,7 +528,9 @@ export async function syncBrokerageHoldings(
   }
 
   return {
-    pending,
+    pending: pending || historyPending,
+    holdingsPending: pending,
+    historyPending,
     imported,
     updated,
     closed,
@@ -554,6 +574,7 @@ export async function importBrokerageHistory(
   ]);
   const warnings: string[] = [];
   let pending = false;
+  let incomplete = false;
   let imported = 0;
   let skipped = 0;
   let unmatched = 0;
@@ -565,6 +586,7 @@ export async function importBrokerageHistory(
 
   for (const connection of connections) {
     if (connection.status !== "connected") {
+      incomplete = true;
       warnings.push(
         `${connection.brokerageName} needs to be reconnected before importing history.`,
       );
@@ -573,6 +595,7 @@ export async function importBrokerageHistory(
     const owned = accounts.filter((account) => account.connectionId === connection.id);
     for (const account of owned) {
       if (!account.bookId) {
+        incomplete = true;
         warnings.push(`${account.name} has no book.`);
         continue;
       }
@@ -600,8 +623,9 @@ export async function importBrokerageHistory(
           { startDate },
         );
         if (activityPage.truncated) {
+          incomplete = true;
           warnings.push(
-            `${account.name}: reached the 100,000-fill import cap. Re-run if older fills are still missing.`,
+            `${account.name}: reached the 100,000-activity limit; older trades may not have been imported.`,
           );
         }
         const raw = activityPage.rows;
@@ -619,7 +643,7 @@ export async function importBrokerageHistory(
           );
         }
         if (windowedFills.length === 0) {
-          if (lookback === "all") {
+          if (lookback === "all" && transactionsReady && !activityPage.truncated) {
             await updateBookImportedFees(
               user,
               account.bookId,
@@ -645,31 +669,16 @@ export async function importBrokerageHistory(
 
         const matched = matchClosedLots(windowedFills);
         unmatched += matched.unmatched;
-        const existing = await listImportedHistoryIds(user, account.id);
-        for (const lot of matched.lots) {
-          const existingId = existing.get(lot.externalId);
-          const inserted = await insertImportedClosedLot(
-            user,
-            account,
-            connection,
-            lot,
-            existingId,
-          );
-          if (inserted) {
-            imported += 1;
-            existing.set(lot.externalId, lot.externalId);
-          } else if (existingId) {
-            updated += 1;
-          } else {
-            skipped += 1;
-          }
-        }
+        const saved = await saveImportedClosedLots(user, account, connection, matched.lots);
+        imported += saved.imported;
+        updated += saved.updated;
+        skipped += saved.skipped;
         if (matched.lots.length > 0) {
           await deleteHoldingsSourcedClosedLots(user, account.id, {
             tickers: [...new Set(matched.lots.map((lot) => lot.ticker))],
           });
         }
-        if (lookback === "all") {
+        if (lookback === "all" && !activityPage.truncated) {
           await updateBookImportedFees(
             user,
             account.bookId,
@@ -684,6 +693,7 @@ export async function importBrokerageHistory(
           );
         }
       } catch (error) {
+        incomplete = true;
         const message =
           error instanceof Error ? error.message : "Past-trade import failed.";
         warnings.push(`${account.name}: ${message}`);
@@ -693,6 +703,7 @@ export async function importBrokerageHistory(
 
   return {
     pending,
+    incomplete,
     imported,
     skipped,
     unmatched,

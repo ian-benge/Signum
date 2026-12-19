@@ -138,8 +138,9 @@ export function searchEvents(
   filters: NewsSearchFilters = {},
   now = new Date(),
   session?: string | null,
+  interpreted?: ParsedNewsQuery,
 ): { parsed: ParsedNewsQuery; results: IntelligenceEvent[] } {
-  const parsed = parseNewsQuery(filters.query ?? rawQuery, now, session);
+  const parsed = interpreted ?? parseNewsQuery(filters.query ?? rawQuery, now, session);
   const matched = events.filter((event) => eventMatchesQuery(event, parsed, filters));
   matched.sort((a, b) => {
     const delta = rankScore(b, parsed) - rankScore(a, parsed);

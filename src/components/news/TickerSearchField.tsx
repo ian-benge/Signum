@@ -3,6 +3,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Search, X } from "lucide-react";
 import { suggestTickers, type TickerSuggestion } from "@/lib/intelligence/ticker-suggest";
+import { normalizeNewsTicker } from "@/lib/intelligence/ticker-input";
+import type { ListedIssuer } from "@/lib/providers/edgar/issuer-directory";
 import { cn } from "@/lib/utils/cn";
 
 export function TickerSearchField({
@@ -20,10 +22,48 @@ export function TickerSearchField({
   const [draft, setDraft] = useState("");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
-  const suggestions = useMemo(
-    () => suggestTickers(draft, 8).filter((row) => !selected.includes(row.ticker)),
-    [draft, selected],
-  );
+  const [listed, setListed] = useState<{ query: string; issuers: ListedIssuer[] }>();
+  const query = draft.trim();
+  const suggestions = useMemo(() => {
+    const ticker = normalizeNewsTicker(query);
+    const local = suggestTickers(query, 8);
+    const market: TickerSuggestion[] = (listed?.query === query ? listed.issuers : []).map((row) => ({
+      ...row, reason: row.ticker === ticker ? "ticker" : "name",
+    }));
+    const exact = [...market, ...local].find((row) => row.ticker === ticker || row.reason === "alias");
+    const typed: TickerSuggestion | undefined = ticker && !exact
+      ? { ticker, name: "Search this ticker", reason: "ticker" }
+      : undefined;
+    const preferred = market.length ? [...market, ...local] : local;
+    const ordered = exact ? [exact, ...preferred]
+      : typed && !market.length ? [typed, ...preferred]
+        : typed ? [...preferred, typed] : preferred;
+    const seen = new Set(selected);
+    return ordered.filter((row) => {
+      if (seen.has(row.ticker)) return false;
+      seen.add(row.ticker);
+      return true;
+    }).slice(0, 8);
+  }, [listed, query, selected]);
+
+  useEffect(() => {
+    if (!open || query.length < 2) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await fetch(`/api/news/tickers?${new URLSearchParams({ q: query })}`, { signal: controller.signal });
+        if (!response.ok) return;
+        const { issuers } = (await response.json()) as { issuers: ListedIssuer[] };
+        if (!controller.signal.aborted) setListed({ query, issuers });
+      } catch {
+        // Local suggestions and explicit ticker entry remain available.
+      }
+    }, 220);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [open, query]);
 
   useEffect(() => {
     function onPointer(event: MouseEvent) {

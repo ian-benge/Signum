@@ -1,7 +1,7 @@
 import { EDITORIAL_MANDATE } from "@/lib/ai/prompt-versions";
 
 export const DESK_INTEL_PROMPT_VERSIONS = {
-  session_brief: "session_brief@v3",
+  session_brief: "session_brief@v4",
   move_narrative: "move_narrative@v3",
   book_risk: "book_risk@v3",
   news_digest: "news_digest@v3",
@@ -22,12 +22,6 @@ Rules:
 - Distinguish fact vs inference in the schema fields, not with marketing language.
 - Do not recommend option structures or trades unless the evidence explicitly includes that structure.
 - Return JSON only.`;
-
-export const SESSION_BRIEF_INSTRUCTIONS = `Refine the deterministic baseline into a tighter PM session brief.
-Connect tape, headlines, coverage, book, themes, and calendar. Do not restate titles without a decision implication.
-You may improve wording and grouping. You may not add events, tickers, or numbers.
-Keep unexplainedTape for every name the baseline marked unknown.
-Prefer coverage and in-book names. Flag sector-wide moves already present in the baseline.`;
 
 export const MOVE_NARRATIVE_INSTRUCTIONS = `Write a 2-4 sentence why-it's-moving note for the requested ticker.
 Start from the deterministic baseline. Do not upgrade attribution.

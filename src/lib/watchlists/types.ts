@@ -206,6 +206,7 @@ export type SectorBoardRow = {
   parentId: string | null;
   symbolCount: number;
   quotedCount: number;
+  returnCount?: number;
   avg1dPercent: number | null;
   avg1wPercent: number | null;
   avg1mPercent: number | null;

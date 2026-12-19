@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "postbuild": "node --import tsx scripts/verify-live-deployment.ts",
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc -p tsconfig.check.json --noEmit",

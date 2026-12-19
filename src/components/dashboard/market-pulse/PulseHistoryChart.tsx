@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { ChevronDown } from "lucide-react";
+import { useEffect, useId, useMemo, useState } from "react";
+import { pollWhileVisible } from "@/lib/dashboard/visible-poll";
 import {
   pulseAreaPath,
   pulseLinePath,
@@ -11,6 +11,7 @@ import {
   PULSE_HISTORY_RANGES,
   regularSessionStamps,
   tradingDateKey,
+  type PulseBenchmark,
   type PulseHistoryPoint,
   type PulseHistoryRange,
 } from "@/lib/market-data/pulse-history";
@@ -21,15 +22,17 @@ const RANGE_COPY: Record<PulseHistoryRange, string> = {
   "1D": "Intraday",
   WTD: "Week to date",
   MTD: "Month to date",
-  "5D": "5 sessions",
-  "15D": "15 sessions",
-  "30D": "30 sessions",
+  "3M": "Three months",
+  "6M": "Six months",
+  "1Y": "One year",
 };
 
-const UP = "#42b883";
-const DOWN = "#e06666";
+const UP = "var(--market-positive)";
+const DOWN = "var(--market-negative)";
 
 type HistoryResponse = {
+  benchmarks?: Record<"SPY" | "QQQ", PulseBenchmark>;
+  source?: string;
   points?: PulseHistoryPoint[];
 };
 
@@ -58,73 +61,77 @@ function pulseDomain(scores: number[]) {
   if (!scores.length) return { min: 40, max: 60 };
   const low = Math.min(...scores);
   const high = Math.max(...scores);
-  return { min: low - 10, max: high + 10 };
+  return { min: Math.max(0, low - 10), max: Math.min(100, high + 10) };
+}
+
+const EMPTY_POINTS: PulseHistoryPoint[] = [];
+
+export function usePulseHistory(range: PulseHistoryRange) {
+  const [response, setResponse] = useState<{
+    range: PulseHistoryRange;
+    payload: HistoryResponse;
+    failed?: boolean;
+  }>();
+  useEffect(() => {
+    return pollWhileVisible(
+      async (signal) => {
+        try {
+          const response = await fetch(
+            `/api/market/pulse-history?range=${range}`,
+            {
+              cache: "no-store",
+              signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+            },
+          );
+          if (!response.ok) throw new Error("history unavailable");
+          const payload = (await response.json()) as HistoryResponse;
+          if (signal.aborted) return;
+          setResponse({ range, payload });
+        } catch {
+          if (!signal.aborted)
+            setResponse((previous) => ({
+              range,
+              payload: previous?.range === range ? previous.payload : {},
+              failed: true,
+            }));
+        }
+      },
+      range === "1D" || range === "WTD" ? 45_000 : 180_000,
+    );
+  }, [range]);
+
+  const current = response?.range === range ? response : undefined;
+  return {
+    points: current?.payload.points ?? EMPTY_POINTS,
+    benchmarks: current?.payload.benchmarks,
+    mock: current?.payload.source === "fixtures",
+    failed: !!current?.failed,
+    loading: !current,
+  };
 }
 
 export function PulseHistoryChart({
   liveScore,
   liveAt,
+  range,
+  setRange,
+  history,
 }: {
   liveScore: number | null;
   liveAt: string;
+  range: PulseHistoryRange;
+  setRange: (range: PulseHistoryRange) => void;
+  history: ReturnType<typeof usePulseHistory>;
 }) {
-  const [range, setRange] = useState<PulseHistoryRange>("1D");
-  const [points, setPoints] = useState<PulseHistoryPoint[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { points, failed, loading } = history;
   const [hover, setHover] = useState<number | null>(null);
-  const [rangeOpen, setRangeOpen] = useState(false);
-  const rangeRef = useRef<HTMLDivElement>(null);
   const gradientId = useId().replaceAll(":", "");
-
-  useEffect(() => {
-    if (!rangeOpen) return;
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") setRangeOpen(false);
-    }
-    function onPointer(event: MouseEvent) {
-      if (!rangeRef.current?.contains(event.target as Node)) setRangeOpen(false);
-    }
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("mousedown", onPointer);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("mousedown", onPointer);
-    };
-  }, [rangeOpen]);
-
-  useEffect(() => {
-    let cancelled = false;
-    async function pull(initial: boolean) {
-      if (initial) setLoading(true);
-      try {
-        const response = await fetch(`/api/market/pulse-history?range=${range}`, {
-          cache: "no-store",
-        });
-        if (!response.ok) throw new Error("history unavailable");
-        const payload = (await response.json()) as HistoryResponse;
-        if (!cancelled) setPoints(payload.points ?? []);
-      } catch {
-        if (!cancelled && initial) setPoints([]);
-      } finally {
-        if (!cancelled && initial) setLoading(false);
-      }
-    }
-    void pull(true);
-    const interval = window.setInterval(
-      () => void pull(false),
-      range === "1D" ? 45_000 : 180_000,
-    );
-    return () => {
-      cancelled = true;
-      window.clearInterval(interval);
-    };
-  }, [range]);
-
   const series = useMemo(() => {
     const next = [...points];
     const last = next.at(-1);
     if (
       liveScore != null &&
+      next.length > 0 &&
       shouldOverlayLivePulse({
         range,
         liveAt,
@@ -146,12 +153,17 @@ export function PulseHistoryChart({
       const sameBucket =
         last &&
         lastDate === liveDate &&
-        Math.abs(Date.parse(liveAt) - Date.parse(last.at)) < 5 * 60_000;
+        (["3M", "6M", "1Y"].includes(range) ||
+          Math.abs(Date.parse(liveAt) - Date.parse(last.at)) < 5 * 60_000);
       if (sameBucket && last) next[next.length - 1] = { ...last, ...livePoint };
-      else if (!last || Date.parse(liveAt) > Date.parse(last.at)) next.push(livePoint);
+      else if (!last || Date.parse(liveAt) > Date.parse(last.at))
+        next.push(livePoint);
     }
     return next
-      .filter((point): point is PulseHistoryPoint & { score: number } => point.score != null)
+      .filter(
+        (point): point is PulseHistoryPoint & { score: number } =>
+          point.score != null,
+      )
       .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   }, [liveAt, liveScore, points, range]);
 
@@ -164,7 +176,8 @@ export function PulseHistoryChart({
   );
   const midY = pointY(50, height, domain.min, domain.max);
   const fiftyVisible = 50 >= domain.min && 50 <= domain.max;
-  const axisDay = range === "1D" && series[0] ? tradingDateKey(series[0].at) : null;
+  const axisDay =
+    range === "1D" && series[0] ? tradingDateKey(series[0].at) : null;
   const xs = useMemo(
     () =>
       series.map((point, index) =>
@@ -175,7 +188,10 @@ export function PulseHistoryChart({
     [axisDay, range, series],
   );
   const ys = useMemo(
-    () => series.map((point) => pointY(point.score, height, domain.min, domain.max)),
+    () =>
+      series.map((point) =>
+        pointY(point.score, height, domain.min, domain.max),
+      ),
     [domain.max, domain.min, series],
   );
   const path = useMemo(() => pulseLinePath(xs, ys), [xs, ys]);
@@ -185,74 +201,51 @@ export function PulseHistoryChart({
     : "50%";
 
   return (
-    <div className="mb-4 flex min-h-0 flex-1 flex-col">
+    <div className="mb-2 flex min-h-0 flex-1 flex-col">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <p className="font-mono text-[9px] uppercase tracking-[0.12em] text-[var(--ib-text-muted)]">
             Pulse history
+            {failed ? (
+              <span className="text-[var(--state-warning)]">
+                {" "}
+                · Refresh failed
+              </span>
+            ) : null}
           </p>
           <p className="mt-0.5 font-mono text-[10px] text-[var(--ib-text-secondary)]">
             {active?.score != null
               ? `${active.score} · ${range === "1D" ? formatMarketTime(active.at) : formatMarketDateTime(active.at, { date: true })}`
               : loading
-                ? "Reconstructing verified proxy path…"
-                : "No reconstructed path for this window"}
+                ? "Loading history…"
+                : "No history for this period"}
           </p>
         </div>
-        <div ref={rangeRef} className="relative">
-          <button
-            type="button"
-            aria-expanded={rangeOpen}
-            aria-controls="pulse-path-range"
-            aria-haspopup="listbox"
-            onClick={() => setRangeOpen((open) => !open)}
-            className={cn(
-              "inline-flex min-h-8 items-center gap-1.5 rounded-[3px] border px-2 font-mono text-[10px]",
-              rangeOpen
-                ? "border-[var(--ib-border-control)] bg-[var(--ib-surface-3)] text-[var(--ib-text-primary)]"
-                : "border-[var(--ib-border-subtle)] bg-transparent text-[var(--ib-text-muted)] hover:text-[var(--ib-text-primary)]",
-            )}
-          >
-            {range}
-            <span className="hidden text-[var(--ib-text-secondary)] sm:inline">
-              {RANGE_COPY[range]}
-            </span>
-            <ChevronDown
-              aria-hidden="true"
-              className={cn("size-3 transition-transform", rangeOpen && "rotate-180")}
-            />
-          </button>
-          {rangeOpen ? (
-            <ul
-              id="pulse-path-range"
-              role="listbox"
-              aria-label="Pulse path range"
-              className="absolute right-0 z-20 mt-1 min-w-[168px] overflow-hidden rounded-[5px] border border-[var(--ib-border-strong)] bg-[var(--ib-surface-3)] py-1 shadow-[var(--shadow-float)]"
+        <div
+          role="group"
+          aria-label="Market Pulse and ETF time frame"
+          className="inline-flex gap-0.5 rounded-md border border-[var(--ib-border-subtle)] bg-[var(--ib-surface-1)] p-0.5 max-sm:w-full"
+        >
+          {PULSE_HISTORY_RANGES.map((item) => (
+            <button
+              type="button"
+              key={item}
+              aria-pressed={range === item}
+              title={RANGE_COPY[item]}
+              onClick={() => {
+                setHover(null);
+                setRange(item);
+              }}
+              className={cn(
+                "min-h-7 flex-1 rounded px-2 font-mono text-[11px] font-medium sm:px-3",
+                range === item
+                  ? "bg-[var(--ib-surface-3)] text-[var(--ib-text-primary)] shadow-sm"
+                  : "text-[var(--ib-text-muted)] hover:bg-[var(--ib-surface-hover)] hover:text-[var(--ib-text-primary)]",
+              )}
             >
-              {PULSE_HISTORY_RANGES.map((item) => (
-                <li key={item}>
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={range === item}
-                    onClick={() => {
-                      setRange(item);
-                      setRangeOpen(false);
-                    }}
-                    className={cn(
-                      "flex w-full items-center justify-between gap-3 px-2.5 py-1.5 text-left font-mono text-[10px]",
-                      range === item
-                        ? "bg-[var(--ib-surface-selected)] text-[var(--ib-text-primary)]"
-                        : "text-[var(--ib-text-secondary)] hover:bg-[var(--ib-surface-hover)] hover:text-[var(--ib-text-primary)]",
-                    )}
-                  >
-                    <span>{item}</span>
-                    <span className="text-[var(--ib-text-muted)]">{RANGE_COPY[item]}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : null}
+              {item}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -262,6 +255,7 @@ export function PulseHistoryChart({
       >
         {series.length ? (
           <svg
+            role="img"
             viewBox={`0 0 ${width} ${height}`}
             preserveAspectRatio="none"
             className="absolute inset-0 h-full w-full"
@@ -285,13 +279,22 @@ export function PulseHistoryChart({
               setHover(
                 Math.min(
                   series.length - 1,
-                  Math.max(0, Math.round(ratio * Math.max(series.length - 1, 1))),
+                  Math.max(
+                    0,
+                    Math.round(ratio * Math.max(series.length - 1, 1)),
+                  ),
                 ),
               );
             }}
           >
             <defs>
-              <linearGradient id={`${gradientId}-stroke`} x1="0" y1="0" x2="0" y2="1">
+              <linearGradient
+                id={`${gradientId}-stroke`}
+                x1="0"
+                y1="0"
+                x2="0"
+                y2="1"
+              >
                 <stop offset="0%" stopColor={UP} />
                 <stop offset={midOffset} stopColor={UP} />
                 <stop offset={midOffset} stopColor={DOWN} />
@@ -301,19 +304,24 @@ export function PulseHistoryChart({
                 <rect x="0" y="0" width={width} height={Math.max(midY, 0)} />
               </clipPath>
               <clipPath id={`${gradientId}-below`}>
-                <rect x="0" y={Math.min(Math.max(midY, 0), height)} width={width} height={Math.max(height - midY, 0)} />
+                <rect
+                  x="0"
+                  y={Math.min(Math.max(midY, 0), height)}
+                  width={width}
+                  height={Math.max(height - midY, 0)}
+                />
               </clipPath>
             </defs>
             {area ? (
               <>
                 <path
                   d={area}
-                  fill="color-mix(in oklab, #42b883 18%, transparent)"
+                  fill={`color-mix(in oklab, ${UP} 18%, transparent)`}
                   clipPath={`url(#${gradientId}-above)`}
                 />
                 <path
                   d={area}
-                  fill="color-mix(in oklab, #e06666 18%, transparent)"
+                  fill={`color-mix(in oklab, ${DOWN} 18%, transparent)`}
                   clipPath={`url(#${gradientId}-below)`}
                 />
               </>
@@ -341,15 +349,13 @@ export function PulseHistoryChart({
                 vectorEffect="non-scaling-stroke"
               />
             ) : null}
-            {series.map((point, index) => (
-              <circle
-                key={`${point.at}-${index}`}
-                cx={xs[index]}
-                cy={ys[index]}
-                r={series.length === 1 || index === series.length - 1 ? 0.9 : 0}
-                fill={point.score >= 50 ? UP : DOWN}
-              />
-            ))}
+            <path
+              d={`M${xs.at(-1)} ${ys.at(-1)}h0.001`}
+              stroke={series.at(-1)!.score >= 50 ? UP : DOWN}
+              strokeLinecap="round"
+              strokeWidth="7"
+              vectorEffect="non-scaling-stroke"
+            />
             {active && hover != null && series.length > 1 ? (
               <line
                 x1={xs[hover]}
@@ -363,24 +369,28 @@ export function PulseHistoryChart({
             ) : null}
           </svg>
         ) : (
-          <div className="grid h-full place-items-center px-4 text-center text-[10px] text-[var(--ib-text-muted)]">
+          <div className="absolute inset-0 grid place-items-center px-4 text-center text-[10px] text-[var(--ib-text-muted)]">
             {loading
-              ? "Loading reconstructed pulse path…"
-              : "No pulse path could be rebuilt from the configured proxies."}
+              ? "Loading pulse history…"
+              : "Pulse history unavailable for this period."}
           </div>
         )}
-        <div className="pointer-events-none absolute inset-y-2 left-2 font-mono text-[8px] text-[var(--ib-text-muted)]">
-          <span className="absolute top-0">{Math.round(domain.max)}</span>
-          {fiftyVisible ? (
-            <span
-              className="absolute -translate-y-1/2"
-              style={{ top: `${((domain.max - 50) / Math.max(domain.max - domain.min, 1)) * 100}%` }}
-            >
-              50
-            </span>
-          ) : null}
-          <span className="absolute bottom-0">{Math.round(domain.min)}</span>
-        </div>
+        {series.length > 0 && (
+          <div className="pointer-events-none absolute inset-y-2 left-2 font-mono text-[8px] text-[var(--ib-text-muted)]">
+            <span className="absolute top-0">{Math.round(domain.max)}</span>
+            {fiftyVisible ? (
+              <span
+                className="absolute -translate-y-1/2"
+                style={{
+                  top: `${((domain.max - 50) / Math.max(domain.max - domain.min, 1)) * 100}%`,
+                }}
+              >
+                50
+              </span>
+            ) : null}
+            <span className="absolute bottom-0">{Math.round(domain.min)}</span>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -2,6 +2,7 @@ import { cn } from "@/lib/utils/cn";
 
 export function PageHeader({
   title,
+  titleAside,
   description,
   actions,
   className,
@@ -9,12 +10,19 @@ export function PageHeader({
   compact = false,
 }: {
   title: string;
+  titleAside?: React.ReactNode;
   description?: string;
   actions?: React.ReactNode;
   className?: string;
   eyebrow?: string;
   compact?: boolean;
 }) {
+  const heading = (
+    <h1 className="text-xl leading-7 font-semibold tracking-[-0.03em] text-[var(--ib-text-primary)] sm:text-[22px]">
+      {title}
+    </h1>
+  );
+
   return (
     <div
       className={cn(
@@ -29,9 +37,12 @@ export function PageHeader({
             {eyebrow}
           </p>
         ) : null}
-        <h1 className="text-xl leading-7 font-semibold tracking-[-0.03em] text-[var(--ib-text-primary)] sm:text-[22px]">
-          {title}
-        </h1>
+        {titleAside ? (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            {heading}
+            {titleAside}
+          </div>
+        ) : heading}
         {description ? (
           <p
             className={cn(

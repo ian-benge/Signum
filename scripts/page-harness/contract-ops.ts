@@ -1,6 +1,5 @@
 import {
   gatesNormativelyEqual,
-  normativeContractHash,
   sortById,
   stringSetsEqual,
 } from "./canonical";

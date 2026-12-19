@@ -1,10 +1,9 @@
 import { SignumMark } from "@/components/brand/SignumMark";
-import { BRAND } from "@/lib/brand";
 import { cn } from "@/lib/utils/cn";
 
-const MARK_PX = {
-  sm: 27,
-  lg: 34,
+const LOGO_WIDTH = {
+  sm: { full: 120, compact: 28 },
+  lg: { full: 154, compact: 36 },
 } as const;
 
 export function BrandMark({
@@ -14,26 +13,18 @@ export function BrandMark({
   className,
 }: {
   compact?: boolean;
-  size?: keyof typeof MARK_PX;
+  size?: keyof typeof LOGO_WIDTH;
   subtitle?: string;
   className?: string;
 }) {
   return (
     <span
-      className={cn("inline-flex min-w-0 items-center gap-2.5", className)}
-      aria-label={BRAND.name}
+      className={cn("inline-flex min-w-0 flex-col items-start gap-1.5 text-[var(--ib-text-primary)]", className)}
     >
-      <SignumMark size={MARK_PX[size]} decorative />
-      {!compact ? (
-        <span className="min-w-0 leading-tight">
-          <span className="block truncate text-[19px] font-semibold tracking-[-0.04em] text-[var(--ib-text-primary)]">
-            {BRAND.name}
-          </span>
-          {subtitle && (
-            <span className="block truncate text-[12px] text-[var(--ib-text-muted)]">
-              {subtitle}
-            </span>
-          )}
+      <SignumMark size={LOGO_WIDTH[size][compact ? "compact" : "full"]} wordmark={!compact} />
+      {!compact && subtitle ? (
+        <span className="text-xs leading-tight text-[var(--ib-text-muted)]">
+          {subtitle}
         </span>
       ) : null}
     </span>

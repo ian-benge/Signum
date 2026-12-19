@@ -7,11 +7,13 @@ import {
 import { requirePermission } from "@/lib/auth/authorize";
 import {
   PositionPatchSchema,
+  PositionMoveSchema,
   resolveMultiplier,
 } from "@/lib/positions/schemas";
-import { buildPositionsSnapshot } from "@/lib/positions/service";
+import { positionMutationSnapshot } from "@/lib/positions/mutation-snapshot";
 import {
   resolvePersistenceMode,
+  moveManualPositionToBook,
   updateStoredPosition,
 } from "@/lib/positions/store";
 
@@ -32,9 +34,16 @@ export async function PATCH(
       );
     }
 
-    const parsed = PositionPatchSchema.safeParse(
-      await request.json().catch(() => null),
-    );
+    const body: unknown = await request.json().catch(() => null);
+    if (body && typeof body === "object" && "moveToBookId" in body) {
+      const move = PositionMoveSchema.safeParse(body);
+      if (!move.success) return jsonError("Choose a valid destination book.", 400);
+      if (persistence !== "supabase") return jsonError("No linked book to move from.", 409);
+      const position = await moveManualPositionToBook(user, id, move.data.moveToBookId);
+      const snapshot = await positionMutationSnapshot(user, position);
+      return jsonOk({ position, snapshot, demo: false });
+    }
+    const parsed = PositionPatchSchema.safeParse(body);
     if (!parsed.success) {
       return jsonError("Invalid position update", 400, {
         issues: parsed.error.issues.slice(0, 5),
@@ -82,12 +91,7 @@ export async function PATCH(
       strategy: patch.strategy,
       notes: patch.notes,
     });
-    const snapshot = await buildPositionsSnapshot({
-      user,
-      includeClosed: true,
-      ownerId: position.createdBy,
-      bookId: position.bookId,
-    });
+    const snapshot = await positionMutationSnapshot(user, position);
     return jsonOk({ position, snapshot, demo: false });
   } catch (error) {
     return handleRouteError(error);

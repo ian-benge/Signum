@@ -185,7 +185,7 @@ export function MarketChartToolbar({
 
         <div className="mx-1 hidden h-5 w-px bg-[var(--ib-border-subtle)] sm:block" />
 
-        <div aria-label="Chart range" className="flex gap-1">
+        <div aria-label="Chart range" className="flex flex-wrap gap-1">
           {(Object.keys(CHART_RANGES) as ChartRange[]).map((item) => (
             <button
               key={item}

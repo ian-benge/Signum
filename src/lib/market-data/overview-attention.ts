@@ -1,5 +1,4 @@
 import type { MarketPulseDriver } from "@/lib/market-data/market-pulse";
-import type { HeatmapCell } from "@/lib/market-data/overview-analytics";
 import type { JoinedMover } from "@/lib/market-data/overview-movers";
 import type { DashboardWatchlistRow } from "@/lib/market-data/watchlist-types";
 import { selectNextHighImpactRisk } from "@/lib/market-data/next-risk";
@@ -11,7 +10,7 @@ import type { DashboardBookImpact } from "@/lib/dashboard/book-impact";
 
 export type AttentionItem = {
   id: string;
-  kind: "driver" | "mover" | "sector" | "rvol" | "event" | "coverage" | "book";
+  kind: "driver" | "mover" | "event" | "coverage" | "book";
   kicker: string;
   print: string;
   ticker?: string;
@@ -27,8 +26,6 @@ function countdown(target: string, asOf: string): string | null {
   const mins = minutes % 60;
   return days ? `${days}d ${hours}h` : hours ? `${hours}h ${mins}m` : `${mins}m`;
 }
-
-const MAX_ITEMS = 5;
 
 function unusualFromWatchlist(
   rows: DashboardWatchlistRow[] | null | undefined,
@@ -63,8 +60,6 @@ function unusualFromWatchlist(
 export function buildAttentionItems(input: {
   drivers: MarketPulseDriver[];
   movers: JoinedMover[];
-  sectors: HeatmapCell[];
-  spyChange: number | null;
   watchlist: DashboardWatchlistRow[] | null | undefined;
   calendar: NormalizedCalendarEvent[];
   asOf: string;
@@ -169,41 +164,14 @@ export function buildAttentionItems(input: {
   }
 
   const driver = [...input.drivers]
-    .filter((item) => item.contribution != null && item.id !== "breadth")
+    .filter((item) =>
+      item.contribution != null && item.id !== "breadth" &&
+      item.rawValue != null && item.quote && !usedTickers.has(item.quote.ticker)
+    )
     .sort(
       (a, b) => Math.abs(b.contribution ?? 0) - Math.abs(a.contribution ?? 0),
     )[0];
-  const desk = [...(input.coverage?.deskSectors ?? [])]
-    .filter((row) => row.vsSpy1dPercent != null)
-    .sort(
-      (a, b) =>
-        Math.abs(b.vsSpy1dPercent ?? 0) - Math.abs(a.vsSpy1dPercent ?? 0),
-    )[0];
-  const spdr = [...input.sectors]
-    .filter((cell) => cell.changePercent != null)
-    .map((cell) => ({
-      cell,
-      vsSpy:
-        input.spyChange == null
-          ? cell.changePercent!
-          : cell.changePercent! - input.spyChange,
-    }))
-    .sort((a, b) => Math.abs(b.vsSpy) - Math.abs(a.vsSpy))[0];
-
-  const driverMag = driver?.rawValue != null ? Math.abs(driver.rawValue) : 0;
-  const deskMag = desk?.vsSpy1dPercent != null ? Math.abs(desk.vsSpy1dPercent) : 0;
-  const useDesk = desk && deskMag >= driverMag && deskMag > 0;
-  if (useDesk && desk) {
-    const ticker = desk.benchmarkSymbol ?? desk.leaders[0];
-    items.push({
-      id: `desk-${desk.id}`,
-      kind: "sector",
-      kicker: "Sector vs SPY",
-      print: `${desk.name} ${formatSignedPercent(desk.vsSpy1dPercent)}${ticker ? ` · ${ticker}` : ""}`,
-      ticker,
-    });
-    if (ticker) usedTickers.add(ticker);
-  } else if (driver?.quote && driver.rawValue != null) {
+  if (driver?.quote && driver.rawValue != null) {
     items.push({
       id: `driver-${driver.id}`,
       kind: "driver",
@@ -211,36 +179,7 @@ export function buildAttentionItems(input: {
       print: `${driver.quote.ticker} ${formatSignedPercent(driver.rawValue)}`,
       ticker: driver.quote.ticker,
     });
-    usedTickers.add(driver.quote.ticker);
-  } else if (spdr) {
-    const vs =
-      input.spyChange == null
-        ? formatSignedPercent(spdr.cell.changePercent)
-        : `${formatSignedPercent(spdr.cell.changePercent)} · ${formatSignedPercent(spdr.vsSpy)} vs SPY`;
-    items.push({
-      id: `sector-${spdr.cell.key}`,
-      kind: "sector",
-      kicker: "Vs SPY",
-      print: `${spdr.cell.key} ${vs}`,
-      ticker: spdr.cell.key,
-    });
-    usedTickers.add(spdr.cell.key);
   }
 
-  const rvol = tapeLive
-    ? [...(input.watchlist ?? [])]
-        .filter((row) => row.relativeVolume != null && !usedTickers.has(row.ticker))
-        .sort((a, b) => (b.relativeVolume ?? 0) - (a.relativeVolume ?? 0))[0]
-    : undefined;
-  if (rvol?.relativeVolume != null) {
-    items.push({
-      id: `rvol-${rvol.ticker}`,
-      kind: "rvol",
-      kicker: "Watchlist RVOL",
-      print: `${rvol.ticker} ${rvol.relativeVolume.toFixed(1)}× · ${formatSignedPercent(rvol.change1dPercent)}`,
-      ticker: rvol.ticker,
-    });
-  }
-
-  return items.slice(0, MAX_ITEMS);
+  return items;
 }

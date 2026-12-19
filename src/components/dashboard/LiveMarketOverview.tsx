@@ -1,19 +1,19 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BookImpactStrip } from "@/components/dashboard/BookImpactStrip";
 import { CatalystCalendar } from "@/components/dashboard/CatalystCalendar";
-import { DivergenceNotes } from "@/components/dashboard/DivergenceNotes";
+import { MarketRotation } from "@/components/dashboard/MarketRotation";
 import { EarningsCalendar } from "@/components/dashboard/EarningsCalendar";
+import { DashboardEarningsProvider } from "@/components/dashboard/DashboardEarningsProvider";
 import { FedWatchPanel } from "@/components/dashboard/FedWatchPanel";
-import { FocusContextPanel } from "@/components/dashboard/FocusContextPanel";
 import { HeadlineFeed } from "@/components/dashboard/HeadlineFeed";
 import { MaterialMoversPanel } from "@/components/dashboard/MaterialMoversPanel";
-import { MarketChart } from "@/components/dashboard/MarketChart";
+import { DashboardCharts } from "@/components/dashboard/chart/DashboardCharts";
+import { previewQuote } from "@/components/dashboard/chart/preview-quote";
 import { OverviewTicker } from "@/components/dashboard/OverviewTicker";
 import { OverviewStatusChrome } from "@/components/dashboard/OverviewStatusChrome";
 import { SectorHeatmap } from "@/components/dashboard/SectorHeatmap";
-import { ThemeTape } from "@/components/dashboard/ThemeTape";
 import { WatchlistTable } from "@/components/dashboard/WatchlistTable";
 import { DashboardMarketBoard } from "@/components/dashboard/DashboardMarketBoard";
 import { SessionIntelligence } from "@/components/intel/SessionIntelligence";
@@ -25,14 +25,14 @@ import {
   type DashboardBookImpact,
 } from "@/lib/dashboard/book-impact";
 import { pollWhileVisible } from "@/lib/dashboard/visible-poll";
-import { buildFocusContext } from "@/lib/dashboard/focus-context";
+import type { DashboardSectorHeatmap } from "@/lib/dashboard/sector-heatmap-load";
+import type { HeatmapDiscoveryModels } from "@/lib/dashboard/sector-discovery";
+import { quoteChangePercent } from "@/lib/domain/market-math";
+import { positionUnderlying } from "@/lib/positions/option-symbol";
 import type { DashboardSnapshot } from "@/lib/fixtures/dashboard";
 import { buildAttentionItems } from "@/lib/market-data/overview-attention";
 import {
-  buildFactorTiles,
   buildSectorHeatmap,
-  buildSharedMarketAnalytics,
-  overviewDivergenceNotes,
 } from "@/lib/market-data/overview-analytics";
 import { joinMaterialMovers } from "@/lib/market-data/overview-movers";
 import { attributeMoves } from "@/lib/intelligence/attribution";
@@ -45,28 +45,38 @@ import {
   type CoveragePick,
 } from "@/lib/dashboard/coverage-pick";
 import type { DashboardWatchlistSnapshot } from "@/lib/market-data/watchlist-types";
-import { cn } from "@/lib/utils/cn";
 
 const LIVE_POLL_MS = 15_000;
 const BOOK_POLL_MS = 30_000;
+const SECTOR_POLL_MS = 60_000;
 
 export function LiveMarketOverview({
   initial,
   initialBookImpact,
   selectedSymbol,
+  openChart,
   selectedListId,
   selectedSectorId,
+  children,
   live,
+  discoveryModels,
+  deskResearch,
   pulseLoading = false,
+  emptyPreview = false,
   chartMode,
 }: {
   initial: DashboardSnapshot;
   initialBookImpact?: DashboardBookImpact;
   selectedSymbol: string;
+  openChart?: boolean;
   selectedListId?: string;
   selectedSectorId?: string;
+  children?: ReactNode;
   live: boolean;
+  discoveryModels?: HeatmapDiscoveryModels;
+  deskResearch?: "admin" | "read";
   pulseLoading?: boolean;
+  emptyPreview?: boolean;
   chartMode: "mock" | "provider" | "unavailable";
 }) {
   const [data, setData] = useState(initial);
@@ -74,6 +84,9 @@ export function LiveMarketOverview({
     () => initialBookImpact ?? emptyBookImpact(null),
   );
   const [refreshError, setRefreshError] = useState<string | null>(null);
+  const [sectorCoverage, setSectorCoverage] = useState<DashboardSectorHeatmap | null>(null);
+  const [sectorError, setSectorError] = useState(false);
+  const [coverageRevision, setCoverageRevision] = useState(0);
   const [focusSymbol, setFocusSymbol] = useState(selectedSymbol);
   const [listOverride, setListOverride] =
     useState<DashboardWatchlistSnapshot | null>(null);
@@ -199,6 +212,26 @@ export function LiveMarketOverview({
     }, BOOK_POLL_MS, initialBookImpact ? BOOK_POLL_MS : 0);
   }, [live, initialBookImpact]);
 
+  useEffect(() => {
+    if (emptyPreview || (!live && chartMode !== "mock")) return;
+    return pollWhileVisible(async (signal) => {
+      try {
+        const response = await fetch("/api/dashboard/sectors", {
+          cache: "no-store",
+          signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+        });
+        if (!response.ok) throw new Error("Sector quotes unavailable");
+        const coverage = (await response.json()) as DashboardSectorHeatmap;
+        if (!signal.aborted) {
+          setSectorCoverage(coverage);
+          setSectorError(false);
+        }
+      } catch {
+        if (!signal.aborted) setSectorError(true);
+      }
+    }, SECTOR_POLL_MS);
+  }, [live, chartMode, coverageRevision, emptyPreview]);
+
   async function selectCollection(next: CoveragePick) {
     if (sameCoveragePick(next, pickRef.current) && !collectionError) return;
     collectionRequest.current?.abort();
@@ -244,9 +277,15 @@ export function LiveMarketOverview({
     () => attachMovesToBookImpact(book, data.intelligence?.moves ?? []),
     [book, data.intelligence?.moves],
   );
-  const inBookTickers = data.coverage?.inBookTickers?.length
-    ? data.coverage.inBookTickers
-    : bookDigest.openTickers;
+  // The market snapshot can come from a shared or older coverage feed.
+  // Use the same owner and accounts as Book impact for personal badges.
+  const inBookTickers = useMemo(
+    () =>
+      bookDigest.ownerLocked || bookDigest.persistence === "unavailable"
+        ? []
+        : [...new Set(bookDigest.openTickers.map(positionUnderlying))],
+    [bookDigest],
+  );
 
   const watchlistMoves = useMemo(() => {
     const events = data.intelligence?.events ?? [];
@@ -275,21 +314,14 @@ export function LiveMarketOverview({
     return attributeMoves(significant, events, data.marketSession);
   }, [watchlist, data.intelligence, data.marketSession]);
 
-  const unhealthyCount = data.providers.filter(
-    (provider) => provider.health === "degraded" || provider.health === "down",
-  ).length;
   const stale = data.stale || Boolean(refreshError);
   const latencyClass = stale && data.latencyClass !== "unavailable" ? "stale" : data.latencyClass;
   const coverageLabel = refreshError ? "Last snapshot · stale" : data.latencyCoverageLabel;
 
-  const shared = useMemo(
-    () => buildSharedMarketAnalytics({ quotes: data.tape }),
-    [data.tape],
-  );
   const tapeChangeByTicker = useMemo(() => {
     const map = new Map<string, number | null>();
     for (const quote of data.tape) {
-      map.set(quote.ticker.toUpperCase(), quote.changePercent ?? null);
+      map.set(quote.ticker.toUpperCase(), quoteChangePercent(quote));
     }
     return map;
   }, [data.tape]);
@@ -310,8 +342,25 @@ export function LiveMarketOverview({
       data.moversCoverageNotes,
     ],
   );
-  const sectors = useMemo(() => buildSectorHeatmap(data.tape), [data.tape]);
-  const factors = useMemo(() => buildFactorTiles(data.tape), [data.tape]);
+  const sectorHeatmap = useMemo(() => {
+    const cells = new Map((sectorCoverage?.cells ?? []).map((cell) => [cell.key, cell]));
+    for (const cell of buildSectorHeatmap(data.tape)) {
+      if (cell.changePercent != null || !cells.has(cell.key)) cells.set(cell.key, cell);
+    }
+    const deskSectors = new Map((sectorCoverage?.deskSectors ?? []).map((row) => [row.id, row]));
+    for (const row of data.coverage?.deskSectors ?? []) {
+      const supplement = deskSectors.get(row.id);
+      if (supplement && supplement.symbolCount > row.symbolCount) continue;
+      // Older snapshots counted a benchmark fallback as one quoted member.
+      if (row.returnCount == null && row.quotedCount <= 1 &&
+        supplement?.returnBasis === "benchmark" && row.avg1dPercent === supplement.avg1dPercent) continue;
+      if (!supplement || supplement.avg1dPercent == null || (
+        row.avg1dPercent != null &&
+        (row.returnCount ?? row.quotedCount) >= (supplement.returnCount ?? supplement.quotedCount)
+      )) deskSectors.set(row.id, { ...row, members: supplement?.members ?? row.members });
+    }
+    return { cells: [...cells.values()], deskSectors: [...deskSectors.values()] };
+  }, [data.coverage?.deskSectors, data.tape, sectorCoverage]);
   const pulse = useMemo(
     () =>
       calculateMarketPulse({
@@ -338,8 +387,6 @@ export function LiveMarketOverview({
       buildAttentionItems({
         drivers: pulse.drivers,
         movers,
-        sectors,
-        spyChange: shared.spyChange,
         watchlist: watchlist?.rows,
         calendar: data.calendar,
         asOf: data.asOf,
@@ -355,61 +402,41 @@ export function LiveMarketOverview({
       data.marketSession,
       movers,
       pulse.drivers,
-      sectors,
-      shared.spyChange,
       watchlist?.rows,
     ],
   );
-  const divergence = useMemo(
-    () => overviewDivergenceNotes(shared.variantViews),
-    [shared.variantViews],
-  );
-  const focus = useMemo(
-    () =>
-      buildFocusContext({
-        ticker: focusSymbol,
-        tape: data.tape,
-        watchlist,
-        coverage: data.coverage,
-        movers,
-        headlines: data.headlines,
-        explanations: watchlistMoves,
-        book: bookDigest,
-      }),
-    [
-      bookDigest,
-      data.coverage,
-      data.headlines,
-      data.tape,
-      focusSymbol,
-      movers,
-      watchlist,
-      watchlistMoves,
-    ],
-  );
-
-  const rotationAside =
-    divergence.length > 0 ||
-    (data.coverage?.deskSectors ?? []).some(
-      (row) => row.kind === "theme" && row.quotedCount > 0,
-    );
+  const dailyMovers = emptyPreview
+    ? { gainers: [], losers: [], total: 0, priced: 0 }
+    : sectorCoverage?.movers;
 
   return (
-    <div className="space-y-3">
+    <DashboardEarningsProvider>
+    <DashboardCharts
+      initialChart={openChart ? selectedSymbol : undefined}
+      mode={chartMode}
+      asOf={data.asOf}
+      coverageLabel={coverageLabel ?? null}
+      marketSession={data.marketSession}
+      quoteForPreview={(symbol) => previewQuote(
+        symbol,
+        watchlist?.rows ?? [],
+        data.tape,
+        dailyMovers ? [...dailyMovers.gainers, ...dailyMovers.losers] : [],
+        movers,
+      )}
+    >
       <OverviewStatusChrome
         session={data.marketSession}
         asOf={data.asOf}
-        coverageLabel={coverageLabel}
+        coverageLabel={latencyClass === "stale" ? "Stale" : coverageLabel}
         latencyClass={latencyClass}
-        providerCount={data.providers.length}
-        unhealthyCount={unhealthyCount}
         licenseWarning={data.licenseWarning}
-        universeCoverage={data.universeCoverageLabel}
-        providers={data.providers}
         refreshError={refreshError}
         items={attention}
         onSelectSymbol={selectSymbol}
-      />
+      >
+        {children}
+      </OverviewStatusChrome>
 
       <div className="grid min-w-0 gap-3 xl:grid-cols-12">
         <div className="min-w-0 xl:col-span-7">
@@ -421,8 +448,13 @@ export function LiveMarketOverview({
         </div>
         <div className="min-w-0 xl:col-span-5">
           <SessionIntelligence
-            key="desk-intelligence"
-            compact
+            book={bookDigest}
+            tape={data.tape}
+            asOf={data.asOf}
+            stale={stale}
+            researchAccess={deskResearch}
+            events={data.intelligence?.events}
+            live={live}
             onSelectSymbol={selectSymbol}
           />
         </div>
@@ -432,25 +464,12 @@ export function LiveMarketOverview({
         <StaleBanner asOf={data.asOf} />
       ) : null}
 
-      <MarketChart
-        initialSeries={{}}
-        initialSymbol={focusSymbol}
-        symbol={focusSymbol}
-        onSymbolChange={selectSymbol}
-        coverageLabel={coverageLabel ?? null}
-        asOf={data.asOf}
-        mode={chartMode}
-        marketSession={data.marketSession}
-        defaultOpen={false}
-      />
-
       <DashboardMarketBoard
         quotes={data.tape}
         latencyCoverageLabel={coverageLabel}
         asOf={data.asOf}
         marketSession={data.marketSession}
-        symbol={focusSymbol}
-        onSelectSymbol={selectSymbol}
+        book={bookDigest}
         feedCoverage={data.feedCoverage}
         latencyClass={latencyClass}
         breadthSupported={data.breadthSupported}
@@ -458,33 +477,26 @@ export function LiveMarketOverview({
         calendar={data.calendar}
         pulse={pulse}
         loading={pulseLoading}
-        factors={factors}
+      />
+
+      <MaterialMoversPanel
+        movers={dailyMovers}
+        unavailable={sectorError || (!live && chartMode !== "mock")}
+        selectedSymbol={focusSymbol}
+        onSelectSymbol={selectSymbol}
       />
 
       <div className="grid min-w-0 gap-3 xl:grid-cols-12">
-        <div className="min-w-0 xl:col-span-5">
-          <FocusContextPanel focus={focus} onSelectSymbol={selectSymbol} />
-        </div>
         <div className="min-w-0 xl:col-span-7">
-          <MaterialMoversPanel
-            movers={movers}
-            selectedSymbol={focusSymbol}
-            onSelectSymbol={selectSymbol}
-            latestReport={data.latestReport}
-          />
-        </div>
-      </div>
-
-      <div className="grid min-w-0 gap-3 xl:grid-cols-12">
-        <div
-          className={cn(
-            "min-w-0",
-            rotationAside ? "xl:col-span-8" : "xl:col-span-12",
-          )}
-        >
           <SectorHeatmap
-            cells={sectors}
-            deskSectors={data.coverage?.deskSectors}
+            discovery={
+              live && discoveryModels
+                ? { models: discoveryModels, onSaved: () => setCoverageRevision(value => value + 1) }
+                : undefined
+            }
+            cells={sectorHeatmap.cells}
+            deskSectors={sectorHeatmap.deskSectors}
+            supplemental={sectorCoverage?.supplemental}
             onSelectSymbol={selectSymbol}
             onSelectSector={(sectorId) => {
               void selectCollection({ type: "sector", id: sectorId });
@@ -495,22 +507,23 @@ export function LiveMarketOverview({
             selectedSymbol={focusSymbol}
             selectedSectorId={pick?.type === "sector" ? pick.id : undefined}
             tapeChangeByTicker={tapeChangeByTicker}
-            spyChange={shared.spyChange}
           />
         </div>
-        {rotationAside ? (
-          <div className="min-w-0 space-y-3 xl:col-span-4">
-            <ThemeTape
-              sectors={data.coverage?.deskSectors ?? []}
+          <div id="market-rotation" className="min-w-0 scroll-mt-[11.5rem] xl:col-span-5">
+            <MarketRotation
+              cells={sectorHeatmap.cells}
+              themes={sectorHeatmap.deskSectors}
+              spyDay={tapeChangeByTicker.get("SPY") ?? null}
+              asOf={data.asOf}
+              live={live}
+              demo={chartMode === "mock"}
               selectedSectorId={pick?.type === "sector" ? pick.id : undefined}
               onSelectSymbol={selectSymbol}
               onSelectSector={(sectorId) => {
                 void selectCollection({ type: "sector", id: sectorId });
               }}
             />
-            <DivergenceNotes notes={divergence} />
           </div>
-        ) : null}
       </div>
 
       <div className="grid min-w-0 gap-3 xl:grid-cols-12">
@@ -568,13 +581,11 @@ export function LiveMarketOverview({
       <div aria-hidden="true" className="h-10" />
       <OverviewTicker
         provenance={
-          data.latencyClass === "mock"
+          latencyClass === "mock"
             ? "Mock"
-            : data.latencyClass === "realtime"
-              ? "Live"
-              : data.latencyClass === "stale" || stale
-                ? "Stale"
-                : "Tape"
+            : stale
+              ? "Stale"
+              : latencyClass === "realtime" ? "Live" : "Tape"
         }
         watchlistRows={watchlist?.rows}
         deskSectors={data.coverage?.deskSectors}
@@ -585,6 +596,7 @@ export function LiveMarketOverview({
           void selectCollection({ type: "sector", id: sectorId });
         }}
       />
-    </div>
+    </DashboardCharts>
+    </DashboardEarningsProvider>
   );
 }

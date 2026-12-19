@@ -6,45 +6,47 @@ import { fetchIntelProgressive } from "@/components/intel/fetch";
 import type { MoveExplanation } from "@/lib/intelligence/types";
 import type { DeskIntelEnvelope, MoveNarrative } from "@/lib/desk-intel/types";
 
-export function MoveNarrativeLoader({
+type MoveProps = { ticker: string; explanation?: MoveExplanation };
+
+export function MoveNarrativeLoader(props: MoveProps) {
+  return <TickerNarrative key={props.ticker} {...props} />;
+}
+
+function TickerNarrative({
   ticker,
   explanation,
-}: {
-  ticker: string;
-  explanation?: MoveExplanation;
-}) {
+}: MoveProps) {
   const [envelope, setEnvelope] = useState<DeskIntelEnvelope<MoveNarrative> | null>(
     null,
   );
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [refining, setRefining] = useState(false);
 
   useEffect(() => {
-    let cancelled = false;
-    setEnvelope(null);
-    setPending(true);
-    setError(null);
-    setRefining(false);
-    void (async () => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const timer = window.setTimeout(async () => {
       let painted = false;
       const result = await fetchIntelProgressive<DeskIntelEnvelope<MoveNarrative>>({
+        signal,
         url: `/api/intel/move?ticker=${encodeURIComponent(ticker)}`,
         onUpdate: (data, phase) => {
-          if (cancelled) return;
+          if (signal.aborted) return;
           painted = true;
           setEnvelope(data);
           setPending(false);
           setRefining(phase === "rules");
         },
       });
-      if (cancelled) return;
+      if (signal.aborted) return;
       setPending(false);
       setRefining(false);
       if (!result.ok && !painted) setError(result.error);
-    })();
+    }, 0);
     return () => {
-      cancelled = true;
+      window.clearTimeout(timer);
+      controller.abort();
     };
   }, [ticker]);
 

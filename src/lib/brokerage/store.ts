@@ -55,6 +55,10 @@ type AccountRow = {
   last_sync_at: string | null;
 };
 
+type AccountWithBook = AccountRow & {
+  position_books: { removed_brokerage_account_id: string | null } | null;
+};
+
 export type StoredBrokerageConnection = {
   id: string;
   userId: string;
@@ -84,6 +88,8 @@ const CONNECTION_SELECT =
 
 const ACCOUNT_SELECT =
   "id, connection_id, user_id, snaptrade_account_id, name, number_masked, account_type, book_id, last_sync_at";
+const ACCOUNT_WITH_BOOK_SELECT =
+  `${ACCOUNT_SELECT}, position_books(removed_brokerage_account_id)`;
 
 const ALERT_POSITION_SELECT =
   "id, firm_id, ticker, asset_type, side, quantity, multiplier, entry_price, entry_date, currency, strategy, notes, status, close_price, close_date, closed_at, created_by, book_id, source, brokerage_account_id, external_id, brokerage_name, fees, created_at, updated_at";
@@ -233,16 +239,78 @@ export async function listStoredAccounts(
   const rows = await fetchAllRows(async (from, to) => {
     const { data, error } = await supabase
       .from("brokerage_accounts")
-      .select(ACCOUNT_SELECT)
+      .select(ACCOUNT_WITH_BOOK_SELECT)
       .eq("firm_id", user.firmId)
       .eq("user_id", ownerId)
       .order("name")
       .order("id")
       .range(from, to);
     if (error || !data) throw new BrokerageError("Unable to load brokerage accounts.", 503);
-    return data as AccountRow[];
+    return data as unknown as AccountWithBook[];
   });
-  return rows.map(mapAccount);
+  return rows
+    .filter((row) => !row.position_books?.removed_brokerage_account_id)
+    .map(mapAccount);
+}
+
+export async function listRemovedBrokerageBooks(
+  user: SessionUser,
+  ownerId = user.id,
+): Promise<{ id: string; accountId: string }[]> {
+  if (!user.firmId) return [];
+  const supabase = await brokerageDb();
+  const rows = await fetchAllRows(async (from, to) => {
+    const { data, error } = await supabase
+      .from("position_books")
+      .select("id, removed_brokerage_account_id")
+      .eq("firm_id", user.firmId)
+      .eq("owner_id", ownerId)
+      .not("removed_brokerage_account_id", "is", null)
+      .order("id")
+      .range(from, to);
+    if (error || !data) {
+      throw new BrokerageError("Unable to load removed brokerage accounts.", 503);
+    }
+    return data as { id: string; removed_brokerage_account_id: string }[];
+  });
+  return rows.map((row) => ({ id: row.id, accountId: row.removed_brokerage_account_id }));
+}
+
+export async function listRemovedBrokerageAccountIds(
+  user: SessionUser,
+): Promise<Set<string>> {
+  return new Set((await listRemovedBrokerageBooks(user)).map((book) => book.accountId));
+}
+
+export async function removeStoredBrokerageAccount(
+  user: SessionUser,
+  bookId: string,
+): Promise<void> {
+  if (!user.firmId || user.isDemo) {
+    throw new BrokerageError("Removing an account requires a live workspace.", 400);
+  }
+  const supabase = await brokerageDb();
+  const { data: account, error: lookupError } = await supabase
+    .from("brokerage_accounts")
+    .select("snaptrade_account_id")
+    .eq("firm_id", user.firmId)
+    .eq("user_id", user.id)
+    .eq("book_id", bookId)
+    .maybeSingle();
+  if (lookupError) throw new BrokerageError("Unable to look up the brokerage account.", 503);
+  if (!account) throw new BrokerageError("Linked brokerage account not found.", 404);
+
+  const { data: book, error } = await supabase
+    .from("position_books")
+    .update({ removed_brokerage_account_id: account.snaptrade_account_id })
+    .eq("firm_id", user.firmId)
+    .eq("owner_id", user.id)
+    .eq("id", bookId)
+    .select("id")
+    .maybeSingle();
+  if (error || !book) {
+    throw new BrokerageError("Unable to remove the brokerage account.", 503);
+  }
 }
 
 export async function loadStoredConnection(
@@ -384,6 +452,7 @@ async function ensureBrokerageBook(
       .select("id, title, sort_order")
       .eq("firm_id", user.firmId)
       .eq("owner_id", user.id)
+      .is("removed_brokerage_account_id", null)
       .order("id")
       .range(from, to);
     if (error || !data) throw new BrokerageError("Unable to load brokerage books.", 503);
@@ -414,6 +483,7 @@ async function ensureBrokerageBook(
       .select("id")
       .eq("firm_id", user.firmId)
       .eq("owner_id", user.id)
+      .is("removed_brokerage_account_id", null)
       .ilike("title", title)
       .maybeSingle();
     if (retry?.id) return retry.id as string;
@@ -431,34 +501,41 @@ export async function upsertStoredAccount(
     accountType: string | null;
     totalValue: number | null;
   },
-): Promise<StoredBrokerageAccount> {
+): Promise<StoredBrokerageAccount | null> {
   if (!user.firmId) throw new BrokerageError("No firm is associated with this session.", 400);
   const supabase = await brokerageDb();
   const masked = maskAccountNumber(input.number);
   const { data: existing, error: lookupError } = await supabase
     .from("brokerage_accounts")
-    .select("id, book_id")
+    .select(ACCOUNT_WITH_BOOK_SELECT)
     .eq("firm_id", user.firmId)
     .eq("user_id", user.id)
     .eq("snaptrade_account_id", input.snaptradeAccountId)
     .maybeSingle();
   if (lookupError) throw new BrokerageError("Unable to look up the brokerage account.", 503);
 
-  let bookId = existing?.book_id ?? null;
+  const account = existing as unknown as AccountWithBook | null;
+  if (account?.position_books?.removed_brokerage_account_id) return null;
+  let bookId = account?.book_id ?? null;
   if (!bookId) {
     bookId = await ensureBrokerageBook(
       user,
       brokerageBookTitle(connection.brokerageName, input.name, masked),
     );
   }
-  await supabase
+  const { data: activeBook, error: bookError } = await supabase
     .from("position_books")
     .update({
       source: "snaptrade",
       ...(input.totalValue != null ? { account_value: input.totalValue } : {}),
     })
     .eq("id", bookId)
-    .eq("owner_id", user.id);
+    .eq("owner_id", user.id)
+    .is("removed_brokerage_account_id", null)
+    .select("id")
+    .maybeSingle();
+  if (bookError) throw new BrokerageError("Unable to update the brokerage book.", 503);
+  if (!activeBook) return null;
 
   const payload = {
     connection_id: connection.id,
@@ -669,16 +746,25 @@ export async function listConnectedBrokerageUserIds(): Promise<string[]> {
   return [...new Set(rows.map((row) => String(row.user_id ?? "")).filter(Boolean))];
 }
 
-export async function listImportedHistoryIds(
+type ImportedHistoryRow = {
+  id: string;
+  external_id: string;
+  quantity: number | string;
+  entry_price: number | string;
+  close_price: number | string;
+  fees: number | string;
+};
+
+export async function listImportedHistoryLots(
   user: SessionUser,
   brokerageAccountId: string,
-): Promise<Map<string, string>> {
+): Promise<Map<string, ImportedHistoryRow>> {
   if (!user.firmId) return new Map();
   const supabase = await brokerageDb();
   const data = await fetchAllRows(async (from, to) => {
     const { data: page, error } = await supabase
       .from("positions")
-      .select("id, external_id")
+      .select("id, external_id, quantity, entry_price, close_price, fees")
       .eq("firm_id", user.firmId)
       .eq("brokerage_account_id", brokerageAccountId)
       .eq("source", "snaptrade")
@@ -688,25 +774,33 @@ export async function listImportedHistoryIds(
     if (error || !page) throw new BrokerageError("Unable to load imported history.", 503);
     return page;
   });
-  const ids = new Map<string, string>();
-  for (const row of data) {
-    const externalId = (row as { external_id?: string | null }).external_id;
-    const id = (row as { id?: string }).id;
-    if (externalId && id) ids.set(externalId, id);
-  }
-  return ids;
+  return new Map((data as ImportedHistoryRow[]).map((row) => [row.external_id, row]));
 }
 
-export async function insertImportedClosedLot(
+const HISTORY_INSERT_BATCH = 100;
+const HISTORY_UPDATE_CONCURRENCY = 12;
+
+function sameStoredLotValue(saved: number | string, incoming: number): boolean {
+  // Lot amounts are numeric(..., 8) in Postgres; FIFO can prorate fees
+  // beyond that precision. Don't write back a change rounding won't retain.
+  return Number(saved).toFixed(8) === incoming.toFixed(8);
+}
+
+export async function saveImportedClosedLots(
   user: SessionUser,
   account: StoredBrokerageAccount,
   connection: StoredBrokerageConnection,
-  lot: ImportedClosedLot,
-  existingId?: string,
-): Promise<boolean> {
-  if (!user.firmId || !account.bookId) return false;
+  lots: ImportedClosedLot[],
+): Promise<{ imported: number; updated: number; skipped: number }> {
+  const totals = { imported: 0, updated: 0, skipped: 0 };
+  const firmId = user.firmId;
+  const bookId = account.bookId;
+  if (!firmId || !bookId || !lots.length) return totals;
   const supabase = await brokerageDb();
-  const payload = {
+  const existing = await listImportedHistoryLots(user, account.id);
+  const rows = lots.map((lot) => ({
+    firm_id: firmId,
+    created_by: user.id,
     ticker: lot.ticker,
     asset_type: lot.assetType,
     side: lot.side,
@@ -720,37 +814,72 @@ export async function insertImportedClosedLot(
     brokerage_account_id: account.id,
     external_id: lot.externalId,
     brokerage_name: connection.brokerageName,
-    book_id: account.bookId,
+    book_id: bookId,
     status: "closed",
     close_price: lot.closePrice,
     close_date: lot.closeDate,
     closed_at: lot.closedAt,
     fees: lot.fees,
-  };
-  if (existingId) {
-    const { error } = await supabase
-      .from("positions")
-      .update({
-        quantity: payload.quantity,
-        entry_price: payload.entry_price,
-        close_price: payload.close_price,
-        fees: payload.fees,
-      })
-      .eq("id", existingId)
-      .eq("firm_id", user.firmId);
-    if (error) {
-      throw new BrokerageError("Unable to update an imported past trade.", 500);
+  }));
+  const newRows: typeof rows = [];
+  const changedRows: { id: string; row: (typeof rows)[number] }[] = [];
+  for (const row of rows) {
+    const saved = existing.get(row.external_id);
+    if (!saved) {
+      newRows.push(row);
+    } else if (
+      !sameStoredLotValue(saved.quantity, row.quantity) ||
+      !sameStoredLotValue(saved.entry_price, row.entry_price) ||
+      !sameStoredLotValue(saved.close_price, row.close_price) ||
+      !sameStoredLotValue(saved.fees, row.fees)
+    ) {
+      changedRows.push({ id: saved.id, row });
     }
-    return false;
   }
-  const { error } = await supabase.from("positions").insert({
-    ...payload,
-    firm_id: user.firmId,
-    created_by: user.id,
-  });
-  if (!error) return true;
-  if (error.code === "23505") return false;
-  throw new BrokerageError("Unable to import a past trade.", 500);
+
+  for (let start = 0; start < newRows.length; start += HISTORY_INSERT_BATCH) {
+    const batch = newRows.slice(start, start + HISTORY_INSERT_BATCH);
+    const { error } = await supabase.from("positions").insert(batch);
+    if (!error) {
+      totals.imported += batch.length;
+      continue;
+    }
+    if (error.code !== "23505") {
+      throw new BrokerageError("Unable to save a batch of past trades.", 500);
+    }
+    // The partial history identity index protects retries and overlapping imports.
+    // A conflicting bulk insert writes nothing, so try those rows individually.
+    for (const row of batch) {
+      const { error: rowError } = await supabase.from("positions").insert(row);
+      if (!rowError) totals.imported += 1;
+      else if (rowError.code === "23505") totals.skipped += 1;
+      else throw new BrokerageError("Unable to save a past trade.", 500);
+    }
+  }
+
+  for (let start = 0; start < changedRows.length; start += HISTORY_UPDATE_CONCURRENCY) {
+    const results = await Promise.all(changedRows.slice(start, start + HISTORY_UPDATE_CONCURRENCY).map(
+      ({ id, row }) => supabase
+        .from("positions")
+        .update({
+          quantity: row.quantity,
+          entry_price: row.entry_price,
+          close_price: row.close_price,
+          fees: row.fees,
+        }, { count: "exact" })
+        .eq("id", id)
+        .eq("firm_id", firmId)
+        .eq("brokerage_account_id", account.id)
+        .eq("source", "snaptrade"),
+    ));
+    for (const { error, count } of results) {
+      if (error || count !== 1) {
+        throw new BrokerageError("Unable to update an imported past trade.", 500);
+      }
+      totals.updated += 1;
+    }
+  }
+  return totals;
 }
 
 export async function updateBookImportedFees(

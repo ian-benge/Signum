@@ -85,7 +85,7 @@ export async function loadDeskPack(
       ingest: options.ingest === true,
       force: options.force === true,
     }),
-    loadOpenPositionTickers(user.firmId).catch(() => [] as string[]),
+    loadOpenPositionTickers(user.firmId, user.id).catch(() => [] as string[]),
     loadDashboardCatalystCalendar(env).catch(
       () => [] as NormalizedCalendarEvent[],
     ),

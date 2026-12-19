@@ -6,7 +6,10 @@ import {
   jsonOk,
 } from "@/lib/api/http";
 import { requirePermission } from "@/lib/auth/authorize";
+import { localLiveEnabled } from "@/lib/dev/live-data";
+import { livePositionsSnapshot } from "@/lib/dev/live-positions-snapshot";
 import { buildPositionsSnapshot } from "@/lib/positions/service";
+import { positionMutationSnapshot } from "@/lib/positions/mutation-snapshot";
 import {
   canEditPositionBook,
   UNASSIGNED_OWNER_ID,
@@ -29,6 +32,15 @@ export async function GET(request: Request) {
   try {
     const user = await requirePermission("viewDashboard");
     const url = new URL(request.url);
+    if (localLiveEnabled()) {
+      const snapshot = await livePositionsSnapshot(user, {
+        owner: url.searchParams.get("owner"),
+        book: url.searchParams.get("book"),
+        includeClosed: url.searchParams.get("includeClosed"),
+        includeHistory: url.searchParams.get("includeHistory"),
+      });
+      return jsonOk(snapshot, { headers: { "Cache-Control": "private, no-store" } });
+    }
     const closedParam = url.searchParams.get("includeClosed");
     const includeClosed = closedParam == null ? true : closedParam === "1";
     const includeHistory = url.searchParams.get("includeHistory") === "1";
@@ -69,7 +81,6 @@ export async function POST(request: Request) {
     const {
       ownerId: requestedOwnerId,
       bookId: requestedBookId,
-      confirmManualOnBrokerageBook,
       ...parsedInput
     } = parsed.data;
     const ownerId = requestedOwnerId ?? user.id;
@@ -99,14 +110,8 @@ export async function POST(request: Request) {
       input,
       ownerId,
       requestedBookId,
-      { confirmManualOnBrokerageBook },
     );
-    const snapshot = await buildPositionsSnapshot({
-      user,
-      includeClosed: true,
-      ownerId,
-      bookId: position.bookId,
-    });
+    const snapshot = await positionMutationSnapshot(user, position);
     schedulePositionAlert(
       preparePositionAlert(user, "opened", position, {
         bookTitle: snapshot.books.find((book) => book.id === position.bookId)

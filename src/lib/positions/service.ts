@@ -37,6 +37,7 @@ export async function buildPositionsSnapshot(options: {
   positions?: PositionRecord[];
   includeClosed?: boolean;
   includeHistory?: boolean;
+  includeAllBooks?: boolean;
   ownerId?: string | null;
   bookId?: string | null;
   books?: Array<{
@@ -118,7 +119,7 @@ export async function buildPositionsSnapshot(options: {
       }))
     : await listStoredBooks(options.user, ownerId);
 
-  if (!storedBooks.length && !options.books?.length) {
+  if (!storedBooks.length && !options.books?.length && !options.includeAllBooks) {
     const main = await ensureMainBook(options.user, ownerId);
     if (main) storedBooks.push(main);
   }
@@ -134,15 +135,16 @@ export async function buildPositionsSnapshot(options: {
     ? positionsForBook(ownerLots, bookId)
     : ownerLots;
   const bookLots =
-    bookId && options.positions && matchedBookLots.length === 0
+    options.includeAllBooks || (bookId && options.positions && matchedBookLots.length === 0)
       ? ownerLots
       : matchedBookLots;
 
   const includeClosed = options.includeClosed !== false;
   const includeHistory = options.includeHistory === true;
-  const assembleLots = filterLotsForDeskView(bookLots, {
-    includePastClosed: includeClosed,
-  });
+  // Demo trades describe a fixed sample period, not a rolling live account.
+  const assembleLots = storePersistence === "fixtures" && includeClosed
+    ? bookLots
+    : filterLotsForDeskView(bookLots, { includePastClosed: includeClosed });
   const openLots = assembleLots.filter((row) => row.status === "open");
 
   const [market, brokerage, tradeEmails] = await Promise.all([
@@ -170,7 +172,9 @@ export async function buildPositionsSnapshot(options: {
   const accountValueKind: PositionsSnapshot["accountValueKind"] =
     activeBook?.source === "snaptrade" ? "broker" : "manual";
   const accountValue =
-    options.accountValue !== undefined
+    options.includeAllBooks
+      ? null
+      : options.accountValue !== undefined
       ? options.accountValue
       : activeBook?.accountValue ??
         (options.books?.length && bookId

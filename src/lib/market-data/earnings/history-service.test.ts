@@ -44,7 +44,7 @@ describe("getEarningsHistorySnapshot", () => {
           earningsCalendar: [
             {
               symbol: "BRK.B",
-              date: "2026-05-02",
+              date: "2026-05-04",
               hour: "amc",
               quarter: 1,
               year: 2026,
@@ -62,7 +62,7 @@ describe("getEarningsHistorySnapshot", () => {
           quarterlyEarnings: [
             {
               fiscalDateEnding: "2026-03-31",
-              reportedDate: "2026-05-02",
+              reportedDate: "2026-05-04",
               reportedEPS: "5.10",
               estimatedEPS: "4.90",
               surprisePercentage: "4.08",
@@ -73,7 +73,7 @@ describe("getEarningsHistorySnapshot", () => {
       yahooCloses: async () => [
         { date: "2026-04-30", close: 100 },
         { date: "2026-05-01", close: 100 },
-        { date: "2026-05-02", close: 101 },
+        { date: "2026-05-04", close: 101 },
         { date: "2026-05-05", close: 104 },
         { date: "2026-05-06", close: 105 },
         { date: "2026-05-07", close: 106 },
@@ -86,11 +86,11 @@ describe("getEarningsHistorySnapshot", () => {
     expect(snapshot.quarters).toHaveLength(1);
     expect(snapshot.quarters[0]).toMatchObject({
       fiscalPeriod: "Q1 2026",
-      reportDate: "2026-05-02",
+      reportDate: "2026-05-04",
       session: "amc",
       epsActual: 5.1,
       revenueActual: 89_000_000_000,
-      reactionNextPercent: 3,
+      reactionNextPercent: 2.97,
     });
     expect(snapshot.sources.finnhub.ok).toBe(true);
     expect(snapshot.sources.alphaVantage.ok).toBe(true);

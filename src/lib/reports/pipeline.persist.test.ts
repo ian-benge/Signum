@@ -143,11 +143,9 @@ describe("ReportPipeline archive persist resume", () => {
       }
     }
 
-    const persistArchive = vi.fn(
-      async (_input: { pdfBytes?: Uint8Array; status: string }) => ({
-        reportId: "rpt-resume-1",
-      }),
-    );
+    const persistArchive = vi.fn<
+      (input: { pdfBytes?: Uint8Array; status: string }) => Promise<{ reportId: string }>
+    >().mockResolvedValue({ reportId: "rpt-resume-1" });
     const pipeline = new ReportPipeline({
       store,
       providers: {

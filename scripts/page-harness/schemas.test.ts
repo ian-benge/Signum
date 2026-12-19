@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EVAL_DIMENSIONS, evaluationCompleteness, parseArtifact } from "./schemas";
+import { evaluationCompleteness, parseArtifact } from "./schemas";
 import { sampleContract, sampleEvaluation } from "./test-fixtures";
 
 describe("page contract schema", () => {

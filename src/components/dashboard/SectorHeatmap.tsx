@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
 import Link from "next/link";
-import { ChipToggle } from "@/components/ui/ChipToggle";
 import { Panel } from "@/components/ui/Panel";
+import { SectorDiscovery } from "./SectorDiscovery";
+import type { HeatmapDiscoveryModels } from "@/lib/dashboard/sector-discovery";
+import { BasketTitle } from "./BasketTitle";
 import type { HeatmapCell } from "@/lib/market-data/overview-analytics";
 import { cn } from "@/lib/utils/cn";
 import { formatSignedPercent, marketToneClass } from "@/lib/utils/format";
@@ -27,7 +28,6 @@ function cellFill(change: number | null) {
       : "bg-[color-mix(in_oklab,var(--market-negative)_10%,var(--ib-surface-2))]";
 }
 
-type HeatmapMode = "etf" | "shared";
 type FirmSector = DashboardCoverageDigest["deskSectors"][number];
 
 function isOfficialSector(kind: SectorKind) {
@@ -64,26 +64,20 @@ export function deskSectorForHeatmapTicker(
 export function heatmapDisplayChange(
   sector: FirmSector,
   tapeChangeByTicker?: ReadonlyMap<string, number | null>,
-  spyChange?: number | null,
 ): number | null {
-  if (sector.vsSpy1dPercent != null) return sector.vsSpy1dPercent;
   if (sector.avg1dPercent != null) return sector.avg1dPercent;
-  const ticker = focusTicker(sector)?.toUpperCase();
+  const ticker = sector.benchmarkSymbol?.toUpperCase();
   if (!ticker || !tapeChangeByTicker) return null;
-  const raw = tapeChangeByTicker.get(ticker);
-  if (raw == null) return null;
-  if (spyChange == null) return raw;
-  return Math.round((raw - spyChange) * 100) / 100;
+  return tapeChangeByTicker.get(ticker) ?? null;
 }
 
 export function sortDeskSectorsByGain(
   rows: FirmSector[],
   tapeChangeByTicker?: ReadonlyMap<string, number | null>,
-  spyChange?: number | null,
 ): FirmSector[] {
   return [...rows].sort((a, b) => {
-    const aChange = heatmapDisplayChange(a, tapeChangeByTicker, spyChange);
-    const bChange = heatmapDisplayChange(b, tapeChangeByTicker, spyChange);
+    const aChange = heatmapDisplayChange(a, tapeChangeByTicker);
+    const bChange = heatmapDisplayChange(b, tapeChangeByTicker);
     if (aChange == null && bChange == null) return a.name.localeCompare(b.name);
     if (aChange == null) return 1;
     if (bChange == null) return -1;
@@ -114,8 +108,12 @@ function sectorHref(sector: FirmSector) {
 
 function HeatmapTile({
   top,
+  ticker,
+  detailTicker,
   change,
   label,
+  members,
+  detail,
   selected = false,
   onSelect,
   href,
@@ -123,8 +121,12 @@ function HeatmapTile({
   title,
 }: {
   top: string;
+  ticker?: string;
+  detailTicker?: string;
   change: number | null;
   label: string;
+  members?: FirmSector["members"];
+  detail?: string;
   selected?: boolean;
   onSelect?: () => void;
   href?: string;
@@ -141,10 +143,10 @@ function HeatmapTile({
   const body = (
     <>
       <span className="line-clamp-2 text-[10px] font-medium leading-tight text-[var(--ib-text-primary)]">
-        {label}
+        <BasketTitle name={label} members={members} />
       </span>
       <span className="mt-1 flex items-baseline justify-between gap-1">
-        <span className="truncate font-mono text-[9px] uppercase tracking-[0.08em] text-[var(--ib-text-muted)]">
+        <span data-chart-symbol={ticker} className="truncate font-mono text-[9px] uppercase tracking-[0.08em] text-[var(--ib-text-muted)]">
           {top}
         </span>
         <span
@@ -156,11 +158,12 @@ function HeatmapTile({
           {formatSignedPercent(change)}
         </span>
       </span>
+      {detail ? <span data-chart-symbol={detailTicker} className="mt-0.5 text-[9px] text-[var(--ib-text-muted)]">{detail}</span> : null}
     </>
   );
   if (href && !onSelect) {
     return (
-      <Link href={href} aria-label={ariaLabel} title={title} className={className}>
+      <Link href={href} data-chart-symbol={members?.length ? undefined : ticker} aria-label={ariaLabel} title={members?.length ? undefined : title} className={className}>
         {body}
       </Link>
     );
@@ -169,9 +172,10 @@ function HeatmapTile({
     <button
       type="button"
       onClick={onSelect}
+      data-chart-symbol={members?.length ? undefined : ticker}
       aria-pressed={selected}
       aria-label={ariaLabel}
-      title={title}
+      title={members?.length ? undefined : title}
       className={className}
     >
       {body}
@@ -187,7 +191,8 @@ export function SectorHeatmap({
   selectedSymbol,
   selectedSectorId,
   tapeChangeByTicker,
-  spyChange = null,
+  supplemental = false,
+  discovery,
 }: {
   cells: HeatmapCell[];
   deskSectors?: FirmSector[];
@@ -196,28 +201,25 @@ export function SectorHeatmap({
   selectedSymbol?: string;
   selectedSectorId?: string;
   tapeChangeByTicker?: ReadonlyMap<string, number | null>;
-  spyChange?: number | null;
+  supplemental?: boolean;
+  discovery?: { models: HeatmapDiscoveryModels; onSaved: () => void };
 }) {
-  const [mode, setMode] = useState<HeatmapMode>("etf");
-
   function selectDeskSector(sector: FirmSector) {
-    setMode("shared");
     onSelectSector?.(sector.id);
     const ticker = focusTicker(sector);
     if (ticker) onSelectSymbol?.(ticker);
   }
-  const showingShared = mode === "shared";
   const partitioned = partitionDeskHeatmap(deskSectors);
   const sharedSections = [
     {
       key: "sectors",
       title: "Sectors",
-      rows: sortDeskSectorsByGain(partitioned.sectors, tapeChangeByTicker, spyChange),
+      rows: sortDeskSectorsByGain(partitioned.sectors, tapeChangeByTicker),
     },
     {
       key: "themes",
       title: "Themes",
-      rows: sortDeskSectorsByGain(partitioned.themes, tapeChangeByTicker, spyChange),
+      rows: sortDeskSectorsByGain(partitioned.themes, tapeChangeByTicker),
     },
   ].filter((section) => section.rows.length);
   const sortedCells = [...cells].sort((a, b) => {
@@ -231,56 +233,76 @@ export function SectorHeatmap({
 
   return (
     <Panel
+      id="sector-heatmap"
       title="Sector heatmap"
-      description={
-        showingShared
-          ? "Shared sectors & themes from Watchlists. Highest 1D vs SPY first."
-          : "U.S. sector ETF tape (+ SMH). Highest 1D first. Not a GICS industry map."
-      }
-      bodyClassName="p-2"
-      actions={
-        <div className="flex flex-wrap gap-1" role="group" aria-label="Heatmap mode">
-          <ChipToggle
-            pressed={!showingShared}
-            onClick={() => setMode("etf")}
-          >
-            Market ETFs
-          </ChipToggle>
-          <ChipToggle
-            pressed={showingShared}
-            onClick={() => setMode("shared")}
-          >
-            Shared sectors
-          </ChipToggle>
-        </div>
-      }
+      actions={discovery && <SectorDiscovery {...discovery} groups={deskSectors} />}
+      description="1D price change, highest first in each group."
+      className="scroll-mt-[11.5rem]"
+      bodyClassName="space-y-3 p-2 sm:p-3"
     >
-      {showingShared ? (
-        sharedSections.length ? (
+      <section aria-labelledby="market-etfs-title" className="space-y-1.5">
+        <h3 id="market-etfs-title" className="text-xs font-semibold">Market ETFs</h3>
+        {sortedCells.length ? (
+          <ul aria-label="Market ETFs heatmap" className="grid grid-cols-2 gap-1 min-[360px]:grid-cols-3 sm:grid-cols-4 xl:grid-cols-6">
+            {sortedCells.map((cell) => {
+              const mapped = deskSectorForHeatmapTicker(deskSectors, cell.key);
+              return (
+                <li key={cell.key}>
+                  <HeatmapTile
+                    top={cell.key}
+                    ticker={cell.key}
+                    change={cell.changePercent}
+                    label={cell.label}
+                    members={mapped?.members}
+                    detail={cell.changePercent == null ? "No 1D quote" : undefined}
+                    selected={mapped ? selectedSectorId === mapped.id : selectedSymbol === cell.key}
+                    onSelect={() => {
+                      if (mapped && onSelectSector) selectDeskSector(mapped);
+                      else onSelectSymbol?.(cell.key);
+                    }}
+                    ariaLabel={mapped && onSelectSector ? `Show ${mapped.name} in watchlist` : `Select ${cell.key}`}
+                  />
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="py-3 text-xs text-[var(--ib-text-muted)]">No sector ETF quotes available.</p>
+        )}
+      </section>
+
+      <section aria-labelledby="individual-sectors-title" className="space-y-2 border-t border-[var(--ib-border-subtle)] pt-3">
+        <h3 id="individual-sectors-title" className="text-xs font-semibold">Individual sectors</h3>
+        {sharedSections.length ? (
           <div className="space-y-3">
             {sharedSections.map((section) => (
               <section key={section.key} className="space-y-1">
-                <h3 className="px-0.5 font-mono text-[9px] uppercase tracking-[0.08em] text-[var(--ib-text-muted)]">
+                <h4 className="px-0.5 font-mono text-[9px] uppercase tracking-[0.08em] text-[var(--ib-text-muted)]">
                   {section.title}
-                </h3>
+                </h4>
                 <ul
                   aria-label={`${section.title} heatmap`}
-                  className="grid grid-cols-3 gap-1 sm:grid-cols-4 xl:grid-cols-6"
+                  className="grid grid-cols-2 gap-1 min-[360px]:grid-cols-3 sm:grid-cols-4 xl:grid-cols-6"
                 >
                   {section.rows.map((sector) => {
                     const ticker = focusTicker(sector);
                     const leader =
                       sector.leaders[0] ?? ticker ?? KIND_LABELS[sector.kind];
                     const selected = selectedSectorId === sector.id;
-                    const change = heatmapDisplayChange(
-                      sector,
-                      tapeChangeByTicker,
-                      spyChange,
+                    const change = heatmapDisplayChange(sector, tapeChangeByTicker);
+                    const usesBenchmark = sector.returnBasis === "benchmark" || (
+                      sector.avg1dPercent == null && change != null
                     );
+                    const reported = sector.returnCount;
+                    const detail = change == null ? "No 1D quote"
+                      : usesBenchmark ? `${sector.benchmarkSymbol ?? ticker ?? ""} benchmark`
+                        : reported != null && reported < sector.symbolCount ? `${reported}/${sector.symbolCount} with 1D quotes` : undefined;
                     const title = [
                       sector.name,
                       KIND_LABELS[sector.kind],
-                      change != null ? `${formatSignedPercent(change)} vs SPY` : "No 1D print on this tape",
+                      change != null ? `${formatSignedPercent(change)} 1D` : "No 1D quote for members or benchmark",
+                      sector.vsSpy1dPercent != null ? `vs SPY ${sector.vsSpy1dPercent.toFixed(2)} pp` : null,
+                      detail,
                       `${sector.quotedCount}/${sector.symbolCount} quoted`,
                       sector.unusualCount ? `${sector.unusualCount} unusual` : null,
                     ]
@@ -291,8 +313,12 @@ export function SectorHeatmap({
                       <li key={sector.id}>
                         <HeatmapTile
                           top={leader}
+                          ticker={sector.leaders[0] ?? ticker ?? undefined}
+                          detailTicker={usesBenchmark ? sector.benchmarkSymbol ?? ticker ?? undefined : undefined}
                           change={change}
                           label={sector.name}
+                          members={sector.members}
+                          detail={detail}
                           selected={selected}
                           onSelect={
                             canSelectOnDashboard
@@ -324,7 +350,7 @@ export function SectorHeatmap({
           </div>
         ) : (
           <p className="px-1 py-6 text-center text-[12px] text-[var(--ib-text-muted)]">
-            No shared sectors —{" "}
+            No individual sectors. {" "}
             <Link
               href="/watchlists"
               className="text-[var(--ib-maroon-300)] hover:underline"
@@ -333,43 +359,11 @@ export function SectorHeatmap({
             </Link>
             .
           </p>
-        )
-      ) : sortedCells.length ? (
-        <ul className="grid grid-cols-3 gap-1 sm:grid-cols-4 xl:grid-cols-6">
-          {sortedCells.map((cell) => {
-            const mapped = deskSectorForHeatmapTicker(deskSectors, cell.key);
-            const selected = mapped
-              ? selectedSectorId === mapped.id
-              : selectedSymbol === cell.key;
-            return (
-              <li key={cell.key}>
-                <HeatmapTile
-                  top={cell.key}
-                  change={cell.changePercent}
-                  label={cell.label}
-                  selected={selected}
-                  onSelect={() => {
-                    if (mapped && onSelectSector) {
-                      selectDeskSector(mapped);
-                      return;
-                    }
-                    onSelectSymbol?.(cell.key);
-                  }}
-                  ariaLabel={
-                    mapped && onSelectSector
-                      ? `Show ${mapped.name} in watchlist`
-                      : `Select ${cell.key}`
-                  }
-                />
-              </li>
-            );
-          })}
-        </ul>
-      ) : (
-        <p className="px-1 py-6 text-center text-[12px] text-[var(--ib-text-muted)]">
-          Sector ETF prints are not on this tape.
-        </p>
-      )}
+        )}
+      </section>
+      {supplemental ? (
+        <p className="text-[10px] text-[var(--ib-text-muted)]">Includes supplemental quotes from Yahoo Finance, which may be delayed.</p>
+      ) : null}
     </Panel>
   );
 }

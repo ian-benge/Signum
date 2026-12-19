@@ -377,7 +377,7 @@ export function ScannerFocus({
             Material News
           </Link>
           <Link
-            href={`/dashboard?symbol=${encodeURIComponent(ticker)}`}
+            href={`/dashboard?symbol=${encodeURIComponent(ticker)}&chart=1`}
             className={buttonStyles({ variant: "ghost", size: "sm" })}
           >
             Chart

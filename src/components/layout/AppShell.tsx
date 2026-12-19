@@ -7,7 +7,6 @@ import {
   Briefcase,
   Command,
   FileCheck2,
-  FilePlus2,
   Layers3,
   Menu,
   MessageSquareText,
@@ -86,13 +85,6 @@ const RESEARCH_NAV: NavItem[] = [
     shortLabel: "Research",
     description: "Search and open firm-wide reports",
     icon: Archive,
-  },
-  {
-    href: "/dashboard?generate=1",
-    label: "Generate Brief",
-    shortLabel: "Generate",
-    description: "Queue a firm-wide research brief",
-    icon: FilePlus2,
   },
   {
     href: "/proposals",
@@ -210,11 +202,13 @@ export function AppShell({
   role,
   email,
   isDemo,
+  localLive,
 }: {
   children: React.ReactNode;
   role: UserRole;
   email: string;
   isDemo?: boolean;
+  localLive?: boolean;
 }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -278,8 +272,8 @@ export function AppShell({
         rows.push({
           key: "market-workspace",
           label: `Open ${symbol} market workspace`,
-          description: "Price chart, tape context, catalysts, and coverage",
-          href: `/dashboard?symbol=${encodeURIComponent(symbol)}`,
+          description: "Open the expanded price chart on the dashboard",
+          href: `/dashboard?symbol=${encodeURIComponent(symbol)}&chart=1`,
           icon: BarChart3,
         });
         rows.push({
@@ -476,6 +470,7 @@ export function AppShell({
       <aside className="sticky top-0 hidden h-dvh flex-col border-r border-[var(--ib-border-subtle)] bg-[var(--ib-surface-inset)] lg:flex">
         <Link
           href="/dashboard"
+          aria-label="Signum market overview"
           className="flex h-[53px] shrink-0 items-center border-b border-[var(--ib-border-subtle)] px-5"
         >
           <BrandMark />
@@ -512,7 +507,8 @@ export function AppShell({
         <header className="sticky top-0 z-30 isolate border-b border-[var(--ib-border-subtle)] bg-[var(--ib-surface-inset)]">
           <div className="mx-auto flex h-12 max-w-[1720px] items-center gap-1 px-3 sm:gap-3 sm:px-4 lg:h-[52px] lg:px-5 xl:px-6">
             <Link href="/dashboard" aria-label="Signum" className="mr-auto flex lg:hidden">
-              <BrandMark className="max-[365px]:[&>span]:hidden" />
+              <BrandMark className="max-[365px]:hidden" />
+              <BrandMark compact className="min-[366px]:hidden" />
             </Link>
 
             <button
@@ -533,6 +529,14 @@ export function AppShell({
             <div className="ml-auto flex items-center gap-4">
               <DeskClock />
               {isDemo && <DemoBanner />}
+              {localLive && (
+                <span
+                  title="Local development using hosted market data"
+                  className="shrink-0 rounded border border-[var(--ib-border-strong)] px-2 py-1 text-[11px] font-medium text-[var(--ib-text-secondary)]"
+                >
+                  Local · live data
+                </span>
+              )}
             </div>
 
             <button

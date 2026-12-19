@@ -2,6 +2,38 @@ import { expect, test } from "@playwright/test";
 import { demoLogin, expectNoPageHorizontalOverflow } from "./helpers";
 
 test.describe("scanner center", () => {
+  test("pauses hidden scans and coalesces wake-ups while a snapshot is pending", async ({ page }) => {
+    await demoLogin(page, "member");
+    let scans = 0;
+    const pending = Promise.withResolvers<void>();
+    await page.route("**/api/scanner?*", async (route) => {
+      scans++;
+      if (scans > 1) await pending.promise;
+      await route.continue();
+    });
+    await page.clock.install();
+    await page.goto("/scanner");
+    await expect(page.getByRole("button", { name: "Select ABCD" })).toBeVisible();
+    expect(scans).toBe(1);
+    try {
+      await page.evaluate(() => {
+        Object.defineProperty(document, "hidden", { configurable: true, value: true });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await page.clock.fastForward(65_000);
+      await page.evaluate(() => {
+        Reflect.deleteProperty(document, "hidden");
+        document.dispatchEvent(new Event("visibilitychange"));
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await expect.poll(() => scans).toBe(2);
+      await page.clock.fastForward(21_000);
+      expect(scans).toBe(2);
+    } finally {
+      pending.resolve();
+    }
+  });
+
   test("loads momentum and desk scanners from a server snapshot", async ({ page }) => {
     await demoLogin(page, "member");
     await page.goto("/scanner");

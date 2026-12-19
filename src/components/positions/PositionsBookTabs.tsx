@@ -1,12 +1,13 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Landmark, Pencil, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/utils/cn";
 import { DEFAULT_BOOK_TITLE, moveBookInList } from "@/lib/positions/books";
 import { tabListKeyDown } from "@/components/positions/tablist-keyboard";
 import type { PositionBook } from "@/lib/positions/types";
+import { WorkspaceDialog } from "./WorkspaceDialog";
 
 export function PositionsBookTabs({
   books,
@@ -20,6 +21,7 @@ export function PositionsBookTabs({
   hasLinkedBrokerage = false,
   onRename,
   onDelete,
+  canRemoveBrokerageAccount = false,
   onReorder,
   busy = false,
 }: {
@@ -34,6 +36,7 @@ export function PositionsBookTabs({
   hasLinkedBrokerage?: boolean;
   onRename: (id: string, title: string) => void;
   onDelete: (id: string) => void;
+  canRemoveBrokerageAccount?: boolean;
   onReorder?: (bookIds: string[]) => void;
   busy?: boolean;
 }) {
@@ -45,14 +48,16 @@ export function PositionsBookTabs({
   const [dragOverId, setDragOverId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const confirmDelete = deleteTarget === bookId;
+  const removeDialogTitle = useId();
   const skipClickRef = useRef(false);
 
   const selected = books.find((book) => book.id === bookId) ?? null;
   const brokerageSelected = selected?.source === "snaptrade";
+  const confirmBookDelete = confirmDelete && !brokerageSelected;
   const deleteBlocked = !canEdit
     ? null
     : brokerageSelected
-      ? "Disconnect the brokerage before deleting this book."
+      ? (canRemoveBrokerageAccount ? null : "Only the linked account owner can remove this account.")
       : books.length <= 1
         ? "Keep at least one book."
         : null;
@@ -343,21 +348,23 @@ export function PositionsBookTabs({
           </Button>
           <Button
             type="button"
-            variant={confirmDelete ? "danger" : "ghost"}
+            variant={confirmBookDelete ? "danger" : "ghost"}
             size="sm"
             disabled={busy || Boolean(deleteBlocked)}
-            className={confirmDelete ? undefined : "size-8 max-sm:size-11"}
-            title={deleteBlocked ?? "Delete book"}
+            className={confirmBookDelete ? undefined : "size-8 max-sm:size-11"}
+            title={deleteBlocked ?? (brokerageSelected ? "Remove brokerage account" : "Delete book")}
             aria-label={
               deleteBlocked
                 ? deleteBlocked
-                : confirmDelete
-                  ? `Confirm delete ${selected.title}`
-                  : `Delete ${selected.title}`
+                : brokerageSelected
+                  ? `Remove ${selected.title}`
+                  : confirmBookDelete
+                    ? `Confirm delete ${selected.title}`
+                    : `Delete ${selected.title}`
             }
             onClick={() => {
               if (deleteBlocked) return;
-              const needsConfirm = selected.positionCount > 0;
+              const needsConfirm = brokerageSelected || selected.positionCount > 0;
               if (needsConfirm && !confirmDelete) {
                 setDeleteTarget(selected.id);
                 return;
@@ -366,12 +373,44 @@ export function PositionsBookTabs({
               onDelete(selected.id);
             }}
           >
-            {confirmDelete
+            {confirmBookDelete
               ? selected.positionCount === 1
                 ? "Confirm delete (1 lot)"
                 : `Confirm delete (${selected.positionCount} lots)`
               : <Trash2 aria-hidden="true" className="size-3.5" />}
           </Button>
+          {brokerageSelected && confirmDelete && canRemoveBrokerageAccount ? (
+            <WorkspaceDialog
+              labelledBy={removeDialogTitle}
+              onDismiss={() => setDeleteTarget(null)}
+            >
+              <div className="space-y-3 p-4">
+                <h2 id={removeDialogTitle} className="text-base font-semibold">
+                  Remove {selected.title}?
+                </h2>
+                <p className="text-sm text-[var(--ib-text-secondary)]">
+                  Signum will stop importing this account and archive its book and saved trades.
+                  Other accounts under this brokerage login will stay linked.
+                </p>
+                <div className="flex flex-wrap justify-end gap-2">
+                  <Button size="sm" onClick={() => setDeleteTarget(null)}>
+                    Cancel
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    disabled={busy}
+                    onClick={() => {
+                      setDeleteTarget(null);
+                      onDelete(selected.id);
+                    }}
+                  >
+                    Remove account
+                  </Button>
+                </div>
+              </div>
+            </WorkspaceDialog>
+          ) : null}
         </div>
       ) : null}
     </div>

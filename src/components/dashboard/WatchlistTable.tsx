@@ -51,9 +51,15 @@ type SortKey =
   | "marketCap"
   | "volume";
 
-function numeric(value: number | null | undefined) {
-  return value == null || !Number.isFinite(value) ? Number.NEGATIVE_INFINITY : value;
-}
+const numericFields = {
+  last: "last",
+  change1d: "change1dPercent",
+  changeOpen: "changeFromOpenPercent",
+  change1w: "change1wPercent",
+  rvol: "relativeVolume",
+  marketCap: "marketCap",
+  volume: "volume",
+} as const;
 
 function ToneIcon({ value }: { value: number | null }) {
   const tone = marketTone(value);
@@ -192,18 +198,14 @@ export function WatchlistTable({
     const next = [...(rows ?? [])];
     if (sortKey === "list") return descending ? next.reverse() : next;
     next.sort((a, b) => {
-      let result = 0;
-      if (sortKey === "symbol") result = a.ticker.localeCompare(b.ticker);
-      if (sortKey === "last") result = numeric(a.last) - numeric(b.last);
-      if (sortKey === "change1d") result = numeric(a.change1dPercent) - numeric(b.change1dPercent);
-      if (sortKey === "changeOpen") {
-        result = numeric(a.changeFromOpenPercent) - numeric(b.changeFromOpenPercent);
-      }
-      if (sortKey === "change1w") result = numeric(a.change1wPercent) - numeric(b.change1wPercent);
-      if (sortKey === "rvol") result = numeric(a.relativeVolume) - numeric(b.relativeVolume);
-      if (sortKey === "marketCap") result = numeric(a.marketCap) - numeric(b.marketCap);
-      if (sortKey === "volume") result = numeric(a.volume) - numeric(b.volume);
-      return descending ? -result : result;
+      const direction = descending ? -1 : 1;
+      if (sortKey === "symbol") return direction * a.ticker.localeCompare(b.ticker);
+      const field = numericFields[sortKey];
+      const left = a[field];
+      const right = b[field];
+      if (left == null || !Number.isFinite(left)) return Number(Number.isFinite(right));
+      if (right == null || !Number.isFinite(right)) return -1;
+      return direction * (left - right);
     });
     return next;
   }, [descending, rows, sortKey]);
@@ -225,7 +227,7 @@ export function WatchlistTable({
       title="Coverage"
       description={
         selectedLabel
-          ? `${selectedLabel} · price, 1d, from open, 1w, rvol, cap, volume`
+          ? selectedLabel
           : "Configured names with session and weekly context"
       }
       bodyClassName="p-0"
@@ -280,7 +282,7 @@ export function WatchlistTable({
       }
     >
       <div
-        className="h-[28rem] w-full min-w-0 overflow-auto overscroll-contain terminal-scroll"
+        className="h-[28rem] w-full min-w-0 overflow-auto overscroll-x-contain terminal-scroll"
         tabIndex={0}
         role="region"
         aria-label="Watchlist table"
@@ -314,7 +316,7 @@ export function WatchlistTable({
                   className={cn(
                     "sticky top-0 z-10 h-8 bg-[var(--ib-surface-2)] px-3 font-medium",
                     align === "right" && "text-right",
-                    key === "symbol" && "w-24",
+                    key === "symbol" && "left-0 z-20 w-28",
                   )}
                 >
                   <button
@@ -400,15 +402,21 @@ function WatchlistRow({
         abnormalRvol && !selected && "bg-[color-mix(in_oklab,var(--state-warning)_6%,transparent)]",
       )}
       title={missingTitle(row)}
-      onClick={() => onSelectSymbol?.(row.ticker)}
+      onClick={(event) => {
+        if (!(event.target as Element).closest("a, button")) onSelectSymbol?.(row.ticker);
+      }}
     >
-      <td className="h-9 px-3">
+      <td className={cn(
+        "sticky left-0 z-[1] h-9 whitespace-nowrap px-3",
+        selected ? "bg-[var(--ib-surface-selected)]" : "bg-[var(--ib-surface-1)]",
+      )}>
         <button
           type="button"
           onClick={() => onSelectSymbol?.(row.ticker)}
           className="inline-flex min-h-8 max-sm:min-h-11 items-center gap-1.5 font-mono font-medium text-[var(--ib-text-primary)] hover:text-[var(--ib-maroon-300)]"
           aria-current={selected ? "true" : undefined}
           aria-label={`Select ${row.ticker}`}
+          data-chart-symbol={row.ticker}
         >
           {row.ticker}
           <ToneIcon value={row.change1dPercent} />

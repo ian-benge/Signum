@@ -6,6 +6,12 @@ import {
 } from "@/components/ui/StatusIndicator";
 import { formatMarketDateTime } from "@/lib/utils/format";
 
+export type DashboardTiming = {
+  completedAt: string;
+  roundTripMs: number;
+  serverMs: number | null;
+};
+
 export type ProviderHealthRow = {
   id: string;
   name: string;
@@ -24,12 +30,14 @@ function healthKind(health: string): StatusKind {
 
 export function ProviderHealthBanner({
   providers,
+  timing,
   latencyCoverageLabel,
   asOf,
   marketSession,
   licenseWarning,
 }: {
   providers: ProviderHealthRow[];
+  timing?: DashboardTiming | null;
   latencyCoverageLabel?: string | null;
   asOf?: string | null;
   marketSession?: string | null;
@@ -73,11 +81,31 @@ export function ProviderHealthBanner({
           </dd>
         </div>
         <div className="col-span-2">
-          <dt className="text-[var(--ib-text-muted)]">Snapshot</dt>
+          <dt className="text-[var(--ib-text-muted)]">Market snapshot</dt>
           <dd className="mt-0.5 text-[var(--ib-text-secondary)]">
-            {formatMarketDateTime(asOf, { seconds: true })}
+            {asOf ? formatMarketDateTime(asOf, { seconds: true }) : "Unavailable"}
           </dd>
         </div>
+        {timing !== undefined ? (
+          <>
+            <div>
+              <dt className="text-[var(--ib-text-muted)]">Dashboard round trip</dt>
+              <dd className="mt-0.5 tabular-nums">
+                {timing ? `${timing.roundTripMs} ms` : "Awaiting first poll"}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[var(--ib-text-muted)]">Server processing</dt>
+              <dd className="mt-0.5 tabular-nums">
+                {timing?.serverMs != null ? `${timing.serverMs} ms` : "—"}
+              </dd>
+            </div>
+            <div className="col-span-2">
+              <dt className="text-[var(--ib-text-muted)]">Last successful dashboard poll</dt>
+              <dd className="mt-0.5">{formatMarketDateTime(timing?.completedAt, { seconds: true })}</dd>
+            </div>
+          </>
+        ) : null}
       </dl>
       {licenseWarning ? (
         <div

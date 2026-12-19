@@ -15,6 +15,7 @@ import {
 } from "@/lib/supabase/server";
 import { DEFAULT_FIRM_UUID } from "@/lib/reports/editions";
 import { getEnv } from "@/lib/env";
+import { toCanonicalSymbol } from "@/lib/market-data/earnings/symbols";
 import { fetchAllRows } from "@/lib/supabase/fetch-all";
 import { seedInstrumentRow } from "./instrument-catalog";
 import {
@@ -43,6 +44,7 @@ import type {
 import {
   CoverageError,
   MAX_SECTORS,
+  MAX_SYMBOLS,
   MAX_WATCHLISTS,
   assertSymbols,
   copyName,
@@ -477,6 +479,7 @@ export async function listFirmSharedCoverage(): Promise<{
 
 async function ensureInstruments(
   symbols: string[],
+  verifiedNames?: Map<string, string | undefined>,
 ): Promise<Map<string, { id: string; name: string }>> {
   const unique = [...new Set(symbols.map((symbol) => symbol.toUpperCase()))];
   const map = new Map<string, { id: string; name: string }>();
@@ -502,7 +505,7 @@ async function ensureInstruments(
         const seed = seedInstrumentRow(symbol);
         return {
           symbol: seed.symbol,
-          name: seed.name,
+          name: verifiedNames?.get(symbol) || seed.name,
           asset_class: seed.asset_class,
           security_type: seed.security_type,
           leverage_multiple: seed.leverage_multiple,
@@ -539,6 +542,50 @@ async function ensureInstruments(
     }
   }
   return map;
+}
+
+/** Append approved memberships without replacing curated rows, notes or their ordering. */
+export async function appendDiscoveredCompanies(
+  sectors: CoverageSector[],
+  additions: { sectorId: string; ticker: string; name?: string; reason: string; source: string }[],
+) {
+  const groups = new Map(sectors.map(sector => [sector.id, {
+    members: new Set(sector.symbols.map(toCanonicalSymbol)),
+    order: Math.max(0, ...sector.items.map(item => item.sortOrder)),
+  }]));
+  const pending = additions.flatMap(item => {
+    const group = groups.get(item.sectorId);
+    if (!group) throw new CoverageError("Coverage has changed. Search again to refresh the groups.", 409);
+    if (group.members.has(item.ticker)) return [];
+    if (group.members.size >= MAX_SYMBOLS) {
+      throw new CoverageError("One of the selected groups is full. Deselect its additions and retry.", 409);
+    }
+    group.members.add(item.ticker);
+    group.order += 10;
+    return [{ ...item, order: group.order }];
+  });
+  if (!pending.length) return 0;
+  const instruments = await ensureInstruments(
+    pending.map(item => item.ticker),
+    new Map(pending.map(item => [item.ticker, item.name])),
+  );
+  const rows = pending.map(item => {
+    const instrument = instruments.get(item.ticker);
+    if (!instrument) throw new CoverageError("Unable to resolve ticker " + item.ticker + ".", 400);
+    return {
+      sector_id: item.sectorId,
+      instrument_id: instrument.id,
+      sort_order: item.order,
+      rationale: item.reason,
+      source_url: item.source,
+    };
+  });
+  const supabase = await createClient();
+  const { data, error } = await supabase.from("sector_instruments")
+    .upsert(rows, { onConflict: "sector_id,instrument_id", ignoreDuplicates: true })
+    .select("sector_id,instrument_id");
+  if (error) throw new CoverageError("Unable to save these companies to shared coverage.", 500);
+  return data?.length ?? 0;
 }
 
 async function replaceWatchlistItems(
@@ -914,6 +961,7 @@ export async function reorderStoredWatchlists(user: SessionUser, ids: string[]) 
 export async function createStoredSector(
   user: SessionUser,
   input: SectorWrite,
+  evidence?: { ticker: string; name: string; reason: string; source: string }[],
 ): Promise<CoverageSector> {
   const persistence = resolvePersistenceMode(user);
   if (persistence === "unavailable" || !user.firmId) {
@@ -933,6 +981,9 @@ export async function createStoredSector(
     );
   }
   const { sectors } = await listStoredSectors(user, { includeArchived: true });
+  if (evidence && sectors.some(group => !group.archivedAt && slugify(group.name) === slugify(name))) {
+    throw new CoverageError("This theme already exists.", 409);
+  }
   if (sectors.filter((sector) => !sector.archivedAt).length >= MAX_SECTORS) {
     throw new CoverageError(`At most ${MAX_SECTORS} sectors and themes are allowed.`, 400);
   }
@@ -953,6 +1004,7 @@ export async function createStoredSector(
       description,
       kind,
       nav_group: input.navGroup ?? defaultNavGroupForKind(kind),
+      ...(evidence ? { archived_at: new Date().toISOString() } : {}),
       benchmark_symbol: input.benchmarkSymbol ?? null,
       review_by: input.reviewBy ?? null,
       expires_at: input.expiresAt ?? null,
@@ -965,7 +1017,23 @@ export async function createStoredSector(
   if (error || !data) {
     throw uniqueSectorError(error) ?? new CoverageError(error?.message ?? "Unable to create sector.", 500);
   }
-  await replaceSectorItems(data.id, symbols);
+  if (evidence) {
+    // Keep a new basket out of the active heatmap until every approved row is present.
+    try {
+      const added = await appendDiscoveredCompanies([mapSector(data, [])],
+        evidence.map(item => ({ ...item, sectorId: data.id })));
+      if (added !== symbols.length) throw new CoverageError("Could not save all theme members.", 500);
+      const published = await supabase.from("sectors").update({ archived_at: null })
+        .eq("id", data.id).eq("firm_id", user.firmId).select("id").single();
+      if (published.error) throw new CoverageError("Unable to publish this theme.", 500);
+    } catch (cause) {
+      await supabase.from("sectors").delete().eq("id", data.id)
+        .eq("firm_id", user.firmId).not("archived_at", "is", null);
+      throw cause;
+    }
+  } else {
+    await replaceSectorItems(data.id, symbols);
+  }
   return loadSector(user, data.id);
 }
 

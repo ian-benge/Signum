@@ -5,6 +5,7 @@ import type {
   NormalizedNewsItem,
 } from "@/lib/providers/types";
 import { NormalizedNewsItemSchema } from "@/lib/providers/types";
+import { rssNewsMetadata } from "@/lib/providers/rss/default-feeds";
 import {
   assertSafeOutboundUrl,
   DEFAULT_RSS_MAX_BYTES,
@@ -13,6 +14,8 @@ import {
 
 const COVERAGE =
   "Allowlisted RSS feed — secondary source; SSRF-guarded fetch.";
+const RSS_FEED_TIMEOUT_MS = 6_000;
+const RSS_CONCURRENCY = 6;
 
 function isoNow(): string {
   return new Date().toISOString();
@@ -101,10 +104,12 @@ export function normalizeRssItem(
   const safeLink = assertSafeOutboundUrl(url);
   // Article links may be https public hosts; if blocked, still keep title with feed URL as fallback
   const finalUrl = safeLink.ok ? safeLink.url.toString() : feedUrl;
-  const summary = item.description?.trim();
-  const publishedAt = item.pubDate
-    ? new Date(item.pubDate).toISOString()
-    : retrievalTimestamp;
+  const metadata = rssNewsMetadata(feedUrl);
+  const sourceClass = metadata?.sourceClass ?? "secondary";
+  const description = item.description?.trim();
+  const summary = metadata ? description?.slice(0, 280) : description;
+  const publishedAt = Date.parse(item.pubDate ?? "");
+  if (item.pubDate && !Number.isFinite(publishedAt)) return null;
   const idBase = item.guid ?? `${title}:${finalUrl}`;
 
   const normalized: NormalizedNewsItem = {
@@ -114,16 +119,14 @@ export function normalizeRssItem(
     url: finalUrl,
     canonicalUrl: canonicalizeUrl(finalUrl),
     contentHash: hashContent(`${title}\n${summary ?? ""}`),
-    publisher: new URL(feedUrl).hostname,
-    publishedAt: Number.isNaN(Date.parse(publishedAt))
-      ? retrievalTimestamp
-      : publishedAt,
+    publisher: metadata?.publisher ?? new URL(feedUrl).hostname,
+    publishedAt: Number.isFinite(publishedAt) ? new Date(publishedAt).toISOString() : retrievalTimestamp,
     retrievedAt: retrievalTimestamp,
-    tickers: [],
-    sourceClass: "secondary",
-    providerName: "rss",
-    sourceQuality: "secondary",
-    coverageNotes: COVERAGE,
+    tickers: metadata?.tickers ?? [],
+    sourceClass,
+    providerName: metadata?.providerName ?? "rss",
+    sourceQuality: sourceClass === "primary" ? "primary" : "secondary",
+    coverageNotes: metadata ? `Public RSS from ${metadata.publisher}.` : COVERAGE,
     excerpt: summary?.slice(0, 400),
   };
   return NormalizedNewsItemSchema.parse(normalized);
@@ -171,27 +174,31 @@ export class RssNewsProvider implements NewsProvider {
     const limit = request.limit ?? 50;
     const out: NormalizedNewsItem[] = [];
 
-    for (const feedUrl of this.feedUrls) {
+    const readFeed = async (feedUrl: string) => {
       try {
         const res = await fetchWithSizeLimit(feedUrl, {
           fetchImpl: this.fetchImpl,
           maxBytes: this.maxBytes,
+          signal: AbortSignal.timeout(RSS_FEED_TIMEOUT_MS),
           headers: {
             accept:
               "application/rss+xml, application/atom+xml, application/xml, text/xml, */*",
-            "user-agent":
-              "MarketDataFNIP/1.0 (research-desk; +https://localhost)",
+            "user-agent": "Signum/1.0 (private research RSS reader)",
           },
         });
-        if (!res.ok) continue;
+        if (!res.ok) return [];
         const xml = await res.text();
-        for (const item of parseRssItems(xml)) {
-          const n = normalizeRssItem(item, feedUrl, retrieval);
-          if (n) out.push(n);
-        }
+        return parseRssItems(xml).flatMap((item) => {
+          const news = normalizeRssItem(item, feedUrl, retrieval);
+          return news ? [news] : [];
+        });
       } catch {
-        /* one dead feed must not empty the desk */
+        return [];
       }
+    };
+    for (let offset = 0; offset < this.feedUrls.length; offset += RSS_CONCURRENCY) {
+      const batch = await Promise.all(this.feedUrls.slice(offset, offset + RSS_CONCURRENCY).map(readFeed));
+      out.push(...batch.flat());
     }
 
     let items = out;
@@ -212,6 +219,27 @@ export class RssNewsProvider implements NewsProvider {
       );
     }
 
-    return items.slice(0, limit);
+    const { range } = request;
+    if (range) {
+      const start = Date.parse(range.start);
+      const end = Date.parse(range.end);
+      items = items.filter((item) => {
+        const published = Date.parse(item.publishedAt);
+        return published >= start && published <= end;
+      });
+    }
+
+    items.sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt));
+    const unique = new Map<string, NormalizedNewsItem>();
+    for (const item of items) {
+      const key = item.canonicalUrl ?? item.url;
+      const existing = unique.get(key);
+      if (existing) {
+        existing.tickers = [...new Set([...existing.tickers, ...item.tickers])];
+      } else {
+        unique.set(key, item);
+      }
+    }
+    return [...unique.values()].slice(0, limit);
   }
 }

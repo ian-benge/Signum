@@ -2,14 +2,16 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ChevronDown, Gauge } from "lucide-react";
-import { FactorTape } from "@/components/dashboard/FactorTape";
+import { PulseCharts } from "@/components/dashboard/chart/DashboardCharts";
+import { PulseHistoryChart, usePulseHistory } from "./market-pulse/PulseHistoryChart";
+import type { PulseHistoryRange } from "@/lib/market-data/pulse-history";
 import { MarketPulseMethodology } from "@/components/dashboard/market-pulse/MarketPulseMethodology";
 import { RegimeSpectrum } from "@/components/dashboard/market-pulse/RegimeSpectrum";
 import { RiskWatch } from "@/components/dashboard/market-pulse/RiskWatch";
 import { ChipToggle } from "@/components/ui/ChipToggle";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { calculateMarketPulse, filterPulseQuotes, type MarketPulseResult } from "@/lib/market-data/market-pulse";
-import type { TapeRow } from "@/lib/market-data/overview-analytics";
+import { calculateMarketPulse, filterPulseQuotes, marketPulseRegimeTone, type MarketPulseResult } from "@/lib/market-data/market-pulse";
+import type { DashboardBookImpact } from "@/lib/dashboard/book-impact";
 import type { NormalizedCalendarEvent, NormalizedQuote } from "@/lib/providers/types";
 import { cn } from "@/lib/utils/cn";
 import { formatMarketTime } from "@/lib/utils/format";
@@ -24,25 +26,23 @@ export type MarketPulseProps = {
   breadthSupported?: boolean;
   breadthExplanation?: string | null;
   calendar?: NormalizedCalendarEvent[];
-  selectedSymbol?: string;
-  onSelectSymbol?: (ticker: string) => void;
+  book: DashboardBookImpact;
   loading?: boolean;
   pulse?: MarketPulseResult;
   compact?: boolean;
-  factors?: TapeRow[];
 };
 
 export function MarketPulseSkeleton() {
   return (
-    <section aria-label="Loading Market Pulse" className="rounded-[6px] border border-[var(--ib-border-subtle)] bg-[var(--ib-surface-1)]">
+    <section id="market-pulse" aria-label="Loading Market Pulse" className="scroll-mt-20 rounded-[6px] border border-[var(--ib-border-subtle)] bg-[var(--ib-surface-1)]">
       <div className="h-0.5 bg-[var(--ib-border-strong)]" />
       <div className="space-y-4 p-3 sm:p-4">
         <div className="flex items-start justify-between gap-4">
-          <div className="space-y-2"><Skeleton className="h-3 w-24" /><Skeleton className="h-7 w-56" /><Skeleton className="h-3 w-72 max-w-full" /></div>
-          <Skeleton className="h-7 w-32" />
+          <div className="min-w-0 flex-1 space-y-2"><Skeleton className="h-3 w-24 max-w-full" /><Skeleton className="h-7 w-56 max-w-full" /><Skeleton className="h-3 w-72 max-w-full" /></div>
+          <Skeleton className="h-7 w-24 sm:w-32" />
         </div>
-        <div className="grid gap-3 lg:grid-cols-12"><Skeleton className="h-44 lg:col-span-8" /><Skeleton className="h-44 lg:col-span-4" /></div>
-        <div className="grid grid-cols-2 gap-2 md:grid-cols-4"><Skeleton className="h-20" /><Skeleton className="h-20" /><Skeleton className="h-20" /><Skeleton className="h-20" /></div>
+        <Skeleton className="h-44" />
+        <div className="grid gap-3 md:grid-cols-2"><Skeleton className="h-52" /><Skeleton className="h-52" /></div>
       </div>
     </section>
   );
@@ -59,6 +59,8 @@ function freshnessTone(freshness: string) {
 }
 
 export function MarketPulse(props: MarketPulseProps) {
+  const [range, setRange] = useState<PulseHistoryRange>("1D");
+  const history = usePulseHistory(range);
   const [methodologyOpen, setMethodologyOpen] = useState(false);
   const methodologyRef = useRef<HTMLDivElement>(null);
   const pulseQuotes = useMemo(
@@ -119,32 +121,35 @@ export function MarketPulse(props: MarketPulseProps) {
           degraded ? "bg-[var(--state-warning)]" : "bg-[var(--ib-maroon-800)]",
         )}
       />
-      <div className="border-b border-[var(--ib-border-subtle)] px-3 py-2 sm:px-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
+      <header className="border-b border-[var(--ib-border-subtle)] px-3 py-2 sm:px-4">
+        <div className="flex items-start justify-between gap-2 sm:items-center">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <div className="flex items-center gap-2">
               <Gauge aria-hidden="true" className="size-3.5 text-[var(--ib-maroon-300)]" />
               <p id="market-pulse-title" className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--ib-text-muted)]">Market Pulse</p>
-              <span className={cn("rounded-[3px] border px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase", freshnessTone(result.freshness))}>{result.freshness}</span>
-              <span className="font-mono text-[11px] tabular-nums text-[var(--ib-text-secondary)]">{result.score == null ? "Score withheld" : `${result.score} / 100`}</span>
             </div>
-            <h2 className="mt-1 text-[18px] font-semibold tracking-[-0.025em] text-[var(--ib-text-primary)] sm:text-[20px]">{result.regime}</h2>
-            <p className={cn("mt-1 max-w-3xl text-[12px] leading-4 text-[var(--ib-text-secondary)]", props.compact && "line-clamp-2")}>{result.explanation}</p>
+            <span className={cn("rounded-[3px] border px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase", freshnessTone(result.freshness))}>{result.freshness}</span>
+            <span
+              className="whitespace-nowrap font-mono text-[11px] tabular-nums"
+              style={{ color: `var(--market-${marketPulseRegimeTone(result.regime)})` }}
+            >
+              {result.score == null ? "Score withheld" : `${result.score} / 100`}
+            </span>
           </div>
-          <div className="flex shrink-0 flex-col items-end gap-2">
-            <p data-testid="tape-feed-label" className="max-w-xs text-right font-mono text-[10px] leading-4 text-[var(--ib-text-muted)]">
-              {result.dataQualityLabel}
-              <span className="mt-0.5 block">{formatMarketTime(result.calculatedAt, true)}</span>
-            </p>
+          <div className="flex shrink-0 flex-col-reverse items-end gap-1 sm:flex-row sm:items-center sm:gap-3">
+            <time dateTime={result.calculatedAt} className="whitespace-nowrap font-mono text-[10px] tabular-nums text-[var(--ib-text-muted)]">
+              {formatMarketTime(result.calculatedAt, true)}
+            </time>
             <div className="relative" ref={methodologyRef}>
               <ChipToggle
                 pressed={methodologyOpen}
+                aria-label="Signal methodology"
                 aria-expanded={methodologyOpen}
                 aria-controls="market-pulse-methodology"
                 onClick={() => setMethodologyOpen((open) => !open)}
                 className="normal-case tracking-[0.08em]"
               >
-                Signal methodology
+                Methodology
                 <ChevronDown
                   aria-hidden="true"
                   className={cn(
@@ -167,31 +172,29 @@ export function MarketPulse(props: MarketPulseProps) {
             </div>
           </div>
         </div>
-      </div>
-
-      <div className="min-w-0 border-b border-[var(--ib-border-subtle)] p-3 sm:p-4">
-        <div className="mb-2.5">
-          <p className="font-mono text-[9px] uppercase tracking-[0.14em] text-[var(--ib-text-muted)]">
-            Composite regime instrument
-          </p>
-          <p className="mt-1 text-[11px] text-[var(--ib-text-secondary)]">
-            {Math.round(result.coverage * 100)}% weighted signal coverage · {result.session.toUpperCase()} observations only
-          </p>
+        <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3">
+          <h2 className="text-[18px] font-semibold tracking-[-0.025em] text-[var(--ib-text-primary)] sm:text-[20px]">{result.regime}</h2>
+          <span className="text-[11px] text-[var(--ib-text-muted)]" title="Share of weighted inputs with a matching session">
+            {Math.round(result.coverage * 100)}% signal coverage · {result.session} session
+          </span>
         </div>
-        <RegimeSpectrum result={result} />
+        <p className={cn("mt-0.5 max-w-3xl text-[12px] leading-4 text-[var(--ib-text-secondary)]", props.compact && "line-clamp-2")}>{result.explanation}</p>
+      </header>
+
+      <div className="min-w-0 p-3 sm:p-4">
+        <RegimeSpectrum result={result}>
+          <PulseHistoryChart range={range} setRange={setRange} history={history} liveScore={result.score} liveAt={result.calculatedAt} />
+        </RegimeSpectrum>
         {result.excludedSessionCount ? (
           <p className="mt-2.5 flex items-center gap-1.5 text-[10px] text-[var(--state-warning)]">
             <AlertTriangle className="size-3" /> {result.excludedSessionCount} observation
             {result.excludedSessionCount === 1 ? " was" : "s were"} excluded because its session did not match.
           </p>
         ) : null}
+        <PulseCharts range={range} history={history} />
       </div>
 
-      {props.factors ? (
-        <FactorTape tiles={props.factors} onSelectSymbol={props.onSelectSymbol} inline />
-      ) : null}
-
-      <RiskWatch events={props.calendar ?? []} asOf={props.asOf} result={result} />
+      <RiskWatch events={props.calendar ?? []} asOf={props.asOf} result={result} book={props.book} />
     </section>
   );
 }

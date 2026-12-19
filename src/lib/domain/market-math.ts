@@ -12,6 +12,17 @@ export function percentChange(
   return ((current - previous) / previous) * 100;
 }
 
+export function quoteChangePercent(quote?: {
+  changePercent?: number | null;
+  last?: number | null;
+  priorClose?: number | null;
+}): number | null {
+  const reported = quote?.changePercent;
+  return reported != null && Number.isFinite(reported)
+    ? reported
+    : percentChange(quote?.last, quote?.priorClose);
+}
+
 export function absoluteChange(
   current: number | null | undefined,
   previous: number | null | undefined,

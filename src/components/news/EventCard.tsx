@@ -10,7 +10,7 @@ import {
   CONFIDENCE_LABELS,
 } from "@/lib/intelligence/types";
 import { cn } from "@/lib/utils/cn";
-import { formatMarketTime, formatSignedPercent } from "@/lib/utils/format";
+import { formatMarketDateTime, formatMarketTime, formatSignedPercent } from "@/lib/utils/format";
 
 export function EventCard({
   event,
@@ -29,6 +29,10 @@ export function EventCard({
   const onCoverage = event.tickers.some((entity) =>
     coverageTickers?.has(entity.ticker),
   );
+  const tickers = [
+    ...event.tickers.filter((entity) => entity.role === "primary"),
+    ...event.tickers.filter((entity) => entity.role !== "primary"),
+  ].slice(0, 6);
   return (
     <article
       className={cn(
@@ -45,10 +49,36 @@ export function EventCard({
         />
       ) : null}
       <div className="grid gap-2 sm:grid-cols-[88px_minmax(0,1fr)]">
-        <div className="font-mono text-[10px] leading-4 text-[var(--ib-text-muted)]">
+        <div className="min-w-0 font-mono text-[10px] leading-4 text-[var(--ib-text-muted)]">
           <time dateTime={event.publishedAt} className="block text-[var(--ib-text-secondary)]">
-            {formatMarketTime(event.publishedAt)}
+            {formatMarketDateTime(event.publishedAt)}
           </time>
+          {tickers.length ? (
+            <ul aria-label="Article tickers" className="mt-1 mb-1 flex flex-wrap items-center gap-x-1 gap-y-0.5">
+              {tickers.map((entity) => {
+                const badge = (
+                  <Badge tone={entity.role === "primary" ? "info" : "neutral"} className="text-[11px] font-semibold tracking-normal">
+                    {entity.ticker}
+                  </Badge>
+                );
+                return (
+                  <li key={entity.ticker}>
+                    {onSelectTicker ? (
+                      <button
+                        type="button"
+                        data-chart-symbol={entity.ticker}
+                        onClick={() => onSelectTicker(entity.ticker)}
+                        className="inline-flex min-h-7 items-center rounded-[3px] hover:brightness-125 max-sm:min-h-11"
+                        aria-label={`Filter headlines to ${entity.ticker}`}
+                      >
+                        {badge}
+                      </button>
+                    ) : badge}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
           <span className="mt-0.5 block">{event.eventTypeLabel}</span>
           <span className="block truncate">
             {event.representative.publisher ?? event.representative.providerName}
@@ -125,21 +155,8 @@ export function EventCard({
                       : "positive"
                 }
               >
-                {row.ticker} {formatSignedPercent(row.changePercent)}
+                <span data-chart-symbol={row.ticker}>{row.ticker} {formatSignedPercent(row.changePercent)}</span>
               </Badge>
-            ))}
-            {event.tickers.slice(0, 6).map((entity) => (
-              <button
-                key={entity.ticker}
-                type="button"
-                onClick={() => onSelectTicker?.(entity.ticker)}
-                className="inline-flex min-h-7 max-sm:min-h-11 items-center"
-                aria-label={`Filter headlines to ${entity.ticker}`}
-              >
-                <Badge tone={entity.role === "primary" ? "info" : "neutral"}>
-                  {entity.ticker}
-                </Badge>
-              </button>
             ))}
             {event.themes.slice(0, 3).map((theme) => (
               <Badge key={theme} tone="neutral">
@@ -148,7 +165,7 @@ export function EventCard({
             ))}
             {event.secondOrder.slice(0, 3).map((entity) => (
               <Badge key={`so-${entity.ticker}`} tone="neutral">
-                2nd {entity.ticker}
+                <span data-chart-symbol={entity.ticker}>2nd {entity.ticker}</span>
               </Badge>
             ))}
           </div>

@@ -6,16 +6,46 @@ import { WorkspaceDialog } from "./WorkspaceDialog";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ClientMarketTime } from "@/components/ui/ClientMarketTime";
+import { StatusIndicator } from "@/components/ui/StatusIndicator";
 import {
   HISTORY_LOOKBACKS,
   HISTORY_LOOKBACK_LABELS,
   type HistoryLookback,
 } from "@/lib/brokerage/history-lookback";
 import { FEATURED_BROKERS, type BrokerageSnapshot } from "@/lib/brokerage/types";
+import type { SyncResult } from "@/lib/brokerage/sync";
 import { isUsEquityMonitorWindow } from "@/lib/scheduling/chicago-schedule";
 import type { PositionsSnapshot } from "@/lib/positions/types";
 
 type PortalState = "picker" | "portal" | "manage" | "import" | null;
+type SyncStatus = {
+  kind: "running" | "queued" | "completed" | "failed";
+  label: string;
+  detail: string;
+};
+
+function holdingsImporting(brokerage?: BrokerageSnapshot) {
+  return brokerage?.connections.some((row) =>
+    /holdings are still importing/i.test(row.lastSyncError ?? ""),
+  ) ?? false;
+}
+
+function syncingStatus(holdingsOnly: boolean): SyncStatus {
+  return {
+    kind: "running",
+    label: "Syncing brokerage",
+    detail: holdingsOnly
+      ? "Refreshing current holdings and balances."
+      : "Refreshing holdings and balances, and checking the past week of fills.",
+  };
+}
+
+function brokerageErrorText(error: unknown, fallback: string): string {
+  if (typeof error === "string" && error.trim()) return error;
+  if (error && typeof error === "object" && "message" in error &&
+      typeof error.message === "string" && error.message.trim()) return error.message;
+  return fallback;
+}
 
 const BROKERAGE_REFRESH_MS = 15_000;
 
@@ -31,8 +61,10 @@ export function BrokerageConnect({
   bookId,
   ownerId,
   canSync,
+  autoSync = true,
   headless = false,
   onSnapshot,
+  onHistoryChanged,
   onFeedback,
   ref,
 }: {
@@ -42,16 +74,27 @@ export function BrokerageConnect({
   bookId?: string;
   ownerId?: string;
   canSync?: boolean;
+  autoSync?: boolean;
   headless?: boolean;
   onSnapshot: (snapshot: PositionsSnapshot) => void;
+  onHistoryChanged?: () => void;
   onFeedback: (message: { tone: "error" | "success"; message: string }) => void;
   ref?: Ref<BrokerageConnectHandle | null>;
 }) {
   const titleId = useId();
+  const allHistoryNoticeId = useId();
   const [panel, setPanel] = useState<PortalState>(null);
   const [redirectUri, setRedirectUri] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
+  const [disconnectTarget, setDisconnectTarget] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [lookbackBusy, setLookbackBusy] = useState<HistoryLookback | null>(null);
+  const [lastBrokerageStatus, setLastBrokerageStatus] = useState<{
+    ownerId?: string;
+    operation: "sync" | "history";
+    status: SyncStatus;
+  } | null>(null);
+  const portalFrameRef = useRef<HTMLIFrameElement>(null);
   const snapshot = brokerage ?? {
     configured: false,
     connectable: false,
@@ -61,32 +104,42 @@ export function BrokerageConnect({
   const needsReconnect = snapshot.connections.some(
     (row) => row.status !== "connected",
   );
-  const lastSyncAt = snapshot.connections
-    .map((row) => row.lastSyncAt)
-    .filter(Boolean)
-    .sort()
-    .at(-1);
-  const lastLiveSyncRef = useRef(0);
+  const liveSyncCooldown = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onSnapshotRef = useRef(onSnapshot);
   const onFeedbackRef = useRef(onFeedback);
   const mountedRef = useRef(true);
   const syncingRef = useRef(false);
   const pendingAnnounceRef = useRef(false);
+  const activeHoldingsOnly = useRef<boolean | null>(null);
   const pullHoldingsRef = useRef<
     (announce: boolean, silent?: boolean, holdingsOnly?: boolean) => Promise<void>
   >(async () => undefined);
-  const importing = snapshot.connections.some((row) =>
-    Boolean(row.lastSyncError && /import/i.test(row.lastSyncError)),
-  );
+  const importing = holdingsImporting(brokerage);
   const syncEnabled = canSync ?? snapshot.connectable;
+  const syncStatus = lastBrokerageStatus?.ownerId === ownerId
+    ? lastBrokerageStatus?.status
+    : undefined;
+  const syncRunning = syncStatus?.kind === "running";
+  const visibleStatus: SyncStatus | undefined = syncStatus ?? (importing ? {
+    kind: "queued",
+    label: "Waiting for holdings",
+    detail: "The broker is still preparing current holdings.",
+  } : undefined);
+
+  function reportStatus(status: SyncStatus, operation: "sync" | "history" = "sync") {
+    if (mountedRef.current) setLastBrokerageStatus({ ownerId, operation, status });
+  }
 
   useImperativeHandle(ref, () => ({
     openPicker() {
       if (!canManage) return;
+      setActionError(null);
       setPanel("picker");
     },
     openManage() {
       if (!canManage) return;
+      setActionError(null);
+      setDisconnectTarget(null);
       setPanel(connected ? "manage" : "picker");
     },
   }), [canManage, connected]);
@@ -105,16 +158,20 @@ export function BrokerageConnect({
     silent = false,
     holdingsOnly = false,
   ) {
-    if (announce) pendingAnnounceRef.current = true;
-    if (syncingRef.current) return;
-    if (
-      holdingsOnly &&
-      lastLiveSyncRef.current &&
-      performance.now() - lastLiveSyncRef.current < 12_000
-    ) {
+    if (syncingRef.current) {
+      if (announce && activeHoldingsOnly.current !== null) {
+        pendingAnnounceRef.current = true;
+        reportStatus(syncingStatus(activeHoldingsOnly.current));
+      }
       return;
     }
+    if (holdingsOnly && liveSyncCooldown.current !== null) return;
     syncingRef.current = true;
+    activeHoldingsOnly.current = holdingsOnly;
+    pendingAnnounceRef.current = announce ||
+      (!holdingsOnly && syncStatus?.kind === "queued" && lastBrokerageStatus?.operation === "sync") ||
+      (importing && !syncStatus);
+    if (pendingAnnounceRef.current) reportStatus(syncingStatus(holdingsOnly));
     if (!silent) setWorking(true);
     try {
       const response = await fetch(
@@ -125,55 +182,79 @@ export function BrokerageConnect({
           method: "POST",
         },
       );
-      const payload = (await response.json()) as {
+      const payload = (await response.json()) as Partial<SyncResult> & {
+        brokerage?: BrokerageSnapshot;
         snapshot?: PositionsSnapshot;
-        pending?: boolean;
-        historyImported?: number;
-        error?: string;
-        warnings?: string[];
+        error?: unknown;
       };
       const shouldAnnounce = pendingAnnounceRef.current;
       pendingAnnounceRef.current = false;
       if (!response.ok) {
         if (shouldAnnounce || !silent) {
-          onFeedbackRef.current({
-            tone: "error",
-            message: payload.error ?? "Unable to sync brokerage holdings.",
+          reportStatus({
+            kind: "failed",
+            label: "Sync failed",
+            detail: brokerageErrorText(payload?.error, "Unable to sync brokerage holdings."),
           });
         }
         return;
       }
       if (payload.snapshot && mountedRef.current) {
-        lastLiveSyncRef.current = performance.now();
+        if (liveSyncCooldown.current !== null) clearTimeout(liveSyncCooldown.current);
+        liveSyncCooldown.current = setTimeout(() => {
+          liveSyncCooldown.current = null;
+        }, 12_000);
         onSnapshotRef.current(payload.snapshot);
       }
-      const historyImported = payload.historyImported ?? 0;
-      if (shouldAnnounce) {
+      if (shouldAnnounce || (payload.historyImported ?? 0) > 0) {
         const warning = payload.warnings?.find(Boolean);
-        onFeedbackRef.current({
-          tone: payload.pending ? "success" : warning ? "error" : "success",
-          message: payload.pending
-            ? warning ??
-              "Connected. Holdings are still importing — sync again in a moment."
-            : warning && !payload.snapshot?.positions.length
-              ? warning
-              : historyImported > 0
-                ? `Brokerage updated. Imported ${historyImported} closed lot${historyImported === 1 ? "" : "s"} from recent fills.`
-                : "Brokerage holdings updated.",
-        });
-      } else if (historyImported > 0) {
-        onFeedbackRef.current({
-          tone: "success",
-          message: `Imported ${historyImported} closed lot${historyImported === 1 ? "" : "s"} from brokerage fills.`,
-        });
+        const connections = payload.brokerage ?? payload.snapshot?.brokerage;
+        const hasConnection = connections?.connections.some(
+          (connection) => connection.status === "connected",
+        );
+        if (payload.pending) {
+          // Hosted releases may still return only the combined pending flag.
+          const waitingOnHoldings = payload.holdingsPending ?? (holdingsOnly || holdingsImporting(connections));
+          const waitingOnHistory = payload.historyPending === true;
+          const label = waitingOnHoldings && waitingOnHistory
+            ? "Waiting for holdings and recent fills"
+            : waitingOnHoldings
+              ? "Waiting for holdings"
+              : waitingOnHistory
+                ? "Waiting for recent fills"
+                : "Waiting for brokerage data";
+          reportStatus({
+            kind: "queued",
+            label,
+            detail: "The broker hasn’t made this data available yet. Sync again to check.",
+          });
+        } else if (!hasConnection || warning) {
+          reportStatus({
+            kind: "failed",
+            label: "Brokerage needs attention",
+            detail: warning ?? "No active connection yet. Finish authorization and sync again.",
+          });
+        } else {
+          const imported = payload.historyImported ?? 0;
+          const updated = payload.historyUpdated ?? 0;
+          const historyDetail = imported || updated
+            ? ` Recent closed lots: ${imported} added, ${updated} updated.`
+            : " No changes from recent fills.";
+          reportStatus({
+            kind: "completed",
+            label: "Sync complete",
+            detail: "Holdings and balances refreshed." + (holdingsOnly ? "" : historyDetail),
+          });
+        }
       }
     } catch (error) {
       const shouldAnnounce = pendingAnnounceRef.current;
       pendingAnnounceRef.current = false;
       if (shouldAnnounce || !silent) {
-        onFeedbackRef.current({
-          tone: "error",
-          message:
+        reportStatus({
+          kind: "failed",
+          label: "Sync failed",
+          detail:
             error instanceof Error
               ? error.message
               : "Unable to sync brokerage holdings.",
@@ -181,7 +262,8 @@ export function BrokerageConnect({
       }
     } finally {
       syncingRef.current = false;
-      setWorking(false);
+      activeHoldingsOnly.current = null;
+      if (!silent) setWorking(false);
     }
   }
 
@@ -190,15 +272,20 @@ export function BrokerageConnect({
     syncingRef.current = true;
     setWorking(true);
     setLookbackBusy(lookback);
+    setActionError(null);
     try {
       const response = await fetch(withBook("/api/brokerage/history"), {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ lookback }),
       });
-      const payload = (await response.json()) as {
+      const payload = (await response.json().catch((error: unknown) => {
+        if (response.ok) throw error;
+        return {};
+      })) as {
         snapshot?: PositionsSnapshot;
         pending?: boolean;
+        incomplete?: boolean;
         imported?: number;
         skipped?: number;
         fills?: number;
@@ -207,20 +294,24 @@ export function BrokerageConnect({
         fromDate?: string | null;
         toDate?: string | null;
         firstTransactionDate?: string | null;
-        error?: string;
+        error?: unknown;
         warnings?: string[];
       };
       if (!response.ok) {
-        onFeedbackRef.current({
-          tone: "error",
-          message: payload.error ?? "Unable to import past trades.",
-        });
+        const error = payload?.error;
+        const timedOut = response.status === 504 ||
+          (error != null && typeof error === "object" && "code" in error &&
+            error.code === "FUNCTION_INVOCATION_TIMEOUT");
+        setActionError(timedOut
+          ? "The server timed out before confirming the import. Some lots may already be saved. You can retry without adding the same lots twice."
+          : brokerageErrorText(error, "Unable to import past trades."));
         return;
       }
       if (payload.snapshot && mountedRef.current) {
         onSnapshotRef.current(payload.snapshot);
       }
-      const warning = payload.warnings?.find(Boolean);
+      if (mountedRef.current) onHistoryChanged?.();
+      const warning = payload.warnings?.find((text) => typeof text === "string" && text.trim());
       const imported = payload.imported ?? 0;
       const updated = payload.updated ?? 0;
       const windowLabel =
@@ -231,24 +322,26 @@ export function BrokerageConnect({
           : payload.firstTransactionDate
             ? ` (SnapTrade history starts ${payload.firstTransactionDate})`
             : "";
-      onFeedbackRef.current({
-        tone: "success",
-        message: payload.pending
-          ? warning ??
-            "Trade history is still importing from the brokerage — try again later."
+      const detail = payload.pending
+        ? warning ?? "Trade history is still importing from the brokerage — try again later."
+        : payload.incomplete
+          ? warning ?? "Not all trades could be imported."
           : imported > 0
             ? `Imported ${imported} closed lot${imported === 1 ? "" : "s"} from ${windowLabel}${range}.`
             : updated > 0
               ? `Updated fees and P&L on ${updated} closed lot${updated === 1 ? "" : "s"} from ${windowLabel}${range}.`
-              : warning ?? `No new closed lots in ${windowLabel}.`,
-      });
+              : warning ?? `No new closed lots in ${windowLabel}.`;
+      const coverage = lookback === "all" && payload.fills && payload.fromDate && payload.toDate
+        ? ` Received ${payload.fills} broker fills across linked accounts from ${payload.fromDate} through ${payload.toDate}. Choose Max in Book snapshot to view all saved lots.`
+        : "";
+      reportStatus({
+        kind: payload.incomplete ? "failed" : payload.pending ? "queued" : "completed",
+        label: payload.incomplete ? "History import incomplete" : payload.pending ? "Waiting for trade history" : "History import complete",
+        detail: detail + coverage,
+      }, "history");
       setPanel(null);
     } catch (error) {
-      onFeedbackRef.current({
-        tone: "error",
-        message:
-          error instanceof Error ? error.message : "Unable to import past trades.",
-      });
+      setActionError(error instanceof Error ? error.message : "Unable to import past trades.");
     } finally {
       syncingRef.current = false;
       setWorking(false);
@@ -260,6 +353,8 @@ export function BrokerageConnect({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (liveSyncCooldown.current !== null) clearTimeout(liveSyncCooldown.current);
+      liveSyncCooldown.current = null;
     };
   }, []);
 
@@ -270,13 +365,14 @@ export function BrokerageConnect({
   });
 
   useEffect(() => {
+    if (panel !== "portal") return;
     const snaptradeOrigins = new Set([
       "https://app.snaptrade.com",
       "https://connect.snaptrade.com",
       "https://app.staging.snaptrade.com",
     ]);
     function onMessage(event: MessageEvent) {
-      if (!snaptradeOrigins.has(event.origin)) return;
+      if (!snaptradeOrigins.has(event.origin) || event.source !== portalFrameRef.current?.contentWindow) return;
       const data = event.data;
       if (!data) return;
       if (data.status === "SUCCESS") {
@@ -298,7 +394,7 @@ export function BrokerageConnect({
     }
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, []);
+  }, [panel]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -324,7 +420,7 @@ export function BrokerageConnect({
   const importRetryRef = useRef(false);
 
   useEffect(() => {
-    if (!snapshot.connectable || !connected || needsReconnect) return;
+    if (panel || !snapshot.connectable || !connected || needsReconnect) return;
     if (!importing) {
       importRetryRef.current = false;
       return;
@@ -335,10 +431,10 @@ export function BrokerageConnect({
       void pullHoldingsRef.current(false, true);
     }, 12_000);
     return () => window.clearTimeout(timer);
-  }, [connected, importing, needsReconnect, snapshot.connectable]);
+  }, [connected, importing, needsReconnect, panel, snapshot.connectable]);
 
   useEffect(() => {
-    if (!snapshot.connectable || !connected || needsReconnect) return;
+    if (!autoSync || panel || !snapshot.connectable || !connected || needsReconnect) return;
 
     let ticks = 0;
     let lastTick = -Infinity;
@@ -366,10 +462,11 @@ export function BrokerageConnect({
       window.removeEventListener("focus", onVisible);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [connected, needsReconnect, snapshot.connectable]);
+  }, [autoSync, connected, needsReconnect, panel, snapshot.connectable]);
 
   async function startConnect(broker: string | null, reconnectId?: string) {
     setWorking(true);
+    setActionError(null);
     try {
       const response = await fetch("/api/brokerage/connect", {
         method: "POST",
@@ -378,25 +475,17 @@ export function BrokerageConnect({
       });
       const payload = (await response.json()) as {
         redirectUri?: string;
-        error?: string;
+        error?: unknown;
       };
       if (!response.ok || !payload.redirectUri) {
-        onFeedback({
-          tone: "error",
-          message: payload.error ?? "Unable to open the brokerage portal.",
-        });
+        setActionError(brokerageErrorText(payload?.error, "Unable to open the brokerage portal."));
         return;
       }
+      setLastBrokerageStatus(null);
       setRedirectUri(payload.redirectUri);
       setPanel("portal");
     } catch (error) {
-      onFeedback({
-        tone: "error",
-        message:
-          error instanceof Error
-            ? error.message
-            : "Unable to open the brokerage portal.",
-      });
+      setActionError(error instanceof Error ? error.message : "Unable to open the brokerage portal.");
     } finally {
       setWorking(false);
     }
@@ -417,37 +506,31 @@ export function BrokerageConnect({
 
   async function disconnect(id: string) {
     setWorking(true);
+    setActionError(null);
     try {
       const response = await fetch(withBook(`/api/brokerage/connections/${id}`), {
         method: "DELETE",
       });
       const payload = (await response.json()) as {
         snapshot?: PositionsSnapshot;
-        error?: string;
+        error?: unknown;
       };
       if (!response.ok) {
-        onFeedback({
-          tone: "error",
-          message: payload.error ?? "Unable to disconnect that brokerage.",
-        });
+        setActionError(brokerageErrorText(payload?.error, "Unable to disconnect that brokerage."));
         return;
       }
       if (payload.snapshot && mountedRef.current) {
         onSnapshot(payload.snapshot);
       }
+      setLastBrokerageStatus(null);
       onFeedback({
         tone: "success",
-        message: "Brokerage disconnected. Synced lots were closed; manual lots are unchanged.",
+        message: "Brokerage disconnected in Signum. Manual lots are unchanged. Use Link brokerage to connect again.",
       });
+      setDisconnectTarget(null);
       setPanel(null);
     } catch (error) {
-      onFeedback({
-        tone: "error",
-        message:
-          error instanceof Error
-            ? error.message
-            : "Unable to disconnect that brokerage.",
-      });
+      setActionError(error instanceof Error ? error.message : "Unable to disconnect that brokerage.");
     } finally {
       setWorking(false);
     }
@@ -458,54 +541,102 @@ export function BrokerageConnect({
 
   return (
     <>
-      {connected ? (
-        <div className="flex flex-wrap items-center gap-2">
-            <Badge tone={needsReconnect ? "warn" : importing ? "warn" : "brand"}>
-              {needsReconnect
-                ? "Reconnect brokerage"
-                : importing
-                  ? "Importing holdings"
-                  : "Brokerage linked"}
-            </Badge>
-            {lastSyncAt && !importing ? (
-              <span className="font-mono text-[11px] text-[var(--ib-text-muted)]">
-                Synced <ClientMarketTime value={lastSyncAt} seconds={false} />
-              </span>
+      <div className="flex min-w-0 flex-col gap-1">
+        {connected ? (
+          <div className="flex flex-wrap items-center gap-1">
+            {canManage ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={busy || working}
+                onClick={() => {
+                  setActionError(null);
+                  setDisconnectTarget(null);
+                  setPanel("manage");
+                }}
+              >
+                Manage brokerage
+              </Button>
+            ) : null}
+            {needsReconnect ? (
+              <Badge tone="warn">Reconnect brokerage</Badge>
             ) : null}
             {syncEnabled ? (
               <>
                 <Button
                   type="button"
-                  variant="ghost"
+                  variant={syncRunning ? "secondary" : "ghost"}
                   size="sm"
-                  disabled={busy || working}
+                  disabled={busy || working || syncRunning}
+                  aria-busy={syncRunning}
+                  className={syncRunning ? "disabled:opacity-100" : undefined}
+                  title="Refresh holdings and balances and check the past week of fills"
                   onClick={() => void pullHoldings(true)}
                 >
-                  <RefreshCw aria-hidden="true" className="size-3.5" />
-                  Sync
+                  <RefreshCw aria-hidden="true" className={syncRunning ? "size-3.5 motion-safe:animate-spin" : "size-3.5"} />
+                  {syncRunning ? "Syncing…" : "Sync"}
                 </Button>
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
                   disabled={busy || working}
-                  onClick={() => setPanel("import")}
+                  onClick={() => {
+                    setActionError(null);
+                    setPanel("import");
+                  }}
                 >
                   <History aria-hidden="true" className="size-3.5" />
                   Import past trades
                 </Button>
               </>
             ) : null}
+          </div>
+        ) : canManage && snapshot.connectable ? (
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled={busy || working || syncRunning}
+            onClick={() => {
+              setActionError(null);
+              setPanel("picker");
+            }}
+          >
+            Link brokerage
+          </Button>
+        ) : null}
+        <div
+          role="status"
+          aria-label="Brokerage activity"
+          aria-atomic="true"
+          className={visibleStatus
+            ? "flex max-w-lg flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--ib-text-secondary)]"
+            : "sr-only"}
+        >
+          {visibleStatus ? (
+            <>
+              {syncRunning && connected && syncEnabled ? (
+                <span className="sr-only">{visibleStatus.label}</span>
+              ) : (
+                <StatusIndicator kind={visibleStatus.kind} label={visibleStatus.label} className="motion-reduce:[&>svg]:animate-none" />
+              )}
+              <span>{visibleStatus.detail}</span>
+            </>
+          ) : null}
         </div>
-      ) : null}
+      </div>
 
       {panel ? (
         <WorkspaceDialog
           labelledBy={titleId}
           wide
           onDismiss={() => {
+            if (working) return;
             setPanel(null);
             setRedirectUri(null);
+            setDisconnectTarget(null);
           }}
         >
             <div className="flex items-center justify-between border-b border-[var(--ib-border-subtle)] px-4 py-3">
@@ -520,9 +651,11 @@ export function BrokerageConnect({
               </h2>
               <button
                 type="button"
+                disabled={working}
                 onClick={() => {
                   setPanel(null);
                   setRedirectUri(null);
+                  setDisconnectTarget(null);
                 }}
                 className="grid size-9 place-items-center rounded-[4px] text-[var(--ib-text-muted)] hover:bg-[var(--ib-surface-hover)]"
                 aria-label="Close brokerage dialog"
@@ -530,6 +663,11 @@ export function BrokerageConnect({
                 <X aria-hidden="true" className="size-4" />
               </button>
             </div>
+            {actionError ? (
+              <p role="alert" className="px-4 pt-3 text-xs text-[var(--market-negative)]">
+                {actionError}
+              </p>
+            ) : null}
 
             {panel === "picker" ? (
               <div className="space-y-3 p-4">
@@ -564,6 +702,7 @@ export function BrokerageConnect({
             {panel === "portal" && redirectUri ? (
               <div className="p-0">
                 <iframe
+                  ref={portalFrameRef}
                   title="SnapTrade connection portal"
                   src={redirectUri}
                   className="h-[70vh] w-full border-0 bg-[var(--ib-surface-inset)]"
@@ -585,7 +724,7 @@ export function BrokerageConnect({
                     size="sm"
                     onClick={() => void finishPortal("connected")}
                   >
-                    I&apos;m done
+                    Sync after connecting
                   </Button>
                 </div>
               </div>
@@ -608,9 +747,15 @@ export function BrokerageConnect({
                             ? "Connected · read only"
                             : "Reconnect required"}
                           {connection.accounts.length
-                            ? ` · ${connection.accounts.map((account) => account.name).join(", ")}`
+                            ? ` · ${connection.accounts.map((account) => [account.name, account.numberMasked].filter(Boolean).join(" ")).join(", ")}`
                             : ""}
                         </p>
+                        {connection.lastSyncAt ? (
+                          <p className="mt-1 text-xs tabular-nums text-[var(--ib-text-muted)]">
+                            Last brokerage sync{" "}
+                            <ClientMarketTime value={connection.lastSyncAt} />
+                          </p>
+                        ) : null}
                       </div>
                       <div className="flex items-center gap-1">
                         {connection.status === "connected" ? (
@@ -619,7 +764,10 @@ export function BrokerageConnect({
                             variant="secondary"
                             size="sm"
                             disabled={working}
-                            onClick={() => setPanel("import")}
+                            onClick={() => {
+                              setActionError(null);
+                              setPanel("import");
+                            }}
                           >
                             Import past trades
                           </Button>
@@ -638,14 +786,32 @@ export function BrokerageConnect({
                           type="button"
                           variant="ghost"
                           size="sm"
-                          disabled={working}
-                          onClick={() => void disconnect(connection.id)}
+                          disabled={working || disconnectTarget === connection.id}
+                          onClick={() => {
+                            setActionError(null);
+                            setDisconnectTarget(connection.id);
+                          }}
                         >
                           <Unplug aria-hidden="true" className="size-3.5" />
                           Disconnect
                         </Button>
                       </div>
                     </div>
+                    {disconnectTarget === connection.id ? (
+                      <div className="mt-2 space-y-2 border-t border-[var(--ib-border-subtle)] pt-2">
+                        <p className="text-xs text-[var(--ib-text-secondary)]">
+                          Disconnect {connection.brokerageName}? This stops syncing {connection.accounts.length > 1 ? "all accounts listed above" : "this connection"}. It does not place or cancel any trades at the broker.
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          <Button type="button" variant="danger" size="sm" disabled={working} onClick={() => void disconnect(connection.id)}>
+                            {working ? "Disconnecting…" : "Confirm disconnect"}
+                          </Button>
+                          <Button type="button" variant="ghost" size="sm" disabled={working} onClick={() => setDisconnectTarget(null)}>
+                            Keep connection
+                          </Button>
+                        </div>
+                      </div>
+                    ) : null}
                     {connection.lastSyncError ? (
                       <p className="mt-1 text-[12px] text-[var(--market-negative)]">
                         {connection.lastSyncError}
@@ -668,15 +834,23 @@ export function BrokerageConnect({
             {panel === "import" ? (
               <div className="space-y-3 p-4">
                 <p className="text-[13px] text-[var(--ib-text-secondary)]">
-                  Choose how far back to pull SnapTrade fills. Closed lots need
-                  both the entry and the exit in this window — use All history
-                  for older entries. Sync refreshes current holdings; this
-                  import pulls the closed tape.
+                  Choose a window for importing closed trades. It needs to
+                  include both the entry and exit fills. Use All history for
+                  older entries.
                 </p>
                 <p className="text-[13px] text-[var(--ib-text-secondary)]">
                   SnapTrade order history can lag about a day after you connect.
                   Safe to run again; already imported lots are updated in place.
                 </p>
+                <p id={allHistoryNoticeId} className="border-l-2 border-[var(--state-info)] pl-2.5 text-xs text-[var(--ib-text-secondary)]">
+                  <strong>All history can take several minutes.</strong> Keep this tab open until you see the result.
+                </p>
+                {lookbackBusy ? (
+                  <div role="status" className="flex flex-wrap items-center gap-2 text-xs text-[var(--ib-text-secondary)]">
+                    <StatusIndicator kind="running" label={`Importing past trades · ${HISTORY_LOOKBACK_LABELS[lookbackBusy]}`} className="motion-reduce:[&>svg]:animate-none" />
+                    <span>Checking fills and updating closed lots.</span>
+                  </div>
+                ) : null}
                 <div
                   role="group"
                   aria-label="Import lookback"
@@ -690,6 +864,7 @@ export function BrokerageConnect({
                       size="sm"
                       disabled={busy || working}
                       aria-busy={lookbackBusy === option}
+                      aria-describedby={option === "all" ? allHistoryNoticeId : undefined}
                       onClick={() => void importHistory(option)}
                     >
                       <History aria-hidden="true" className="size-3.5" />

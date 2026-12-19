@@ -5,11 +5,10 @@ export function contractMid(contract: YahooOptionContract): number | null {
     contract.bid != null &&
     contract.ask != null &&
     contract.bid > 0 &&
-    contract.ask > 0
+    Number.isFinite(contract.ask) && contract.ask >= contract.bid
   ) {
     return Math.round(((contract.bid + contract.ask) / 2) * 10000) / 10000;
   }
-  if (contract.last != null && contract.last > 0) return contract.last;
   return null;
 }
 
@@ -38,7 +37,6 @@ export function pickEarningsExpiry(
   const sorted = [...expirationUnix].sort((a, b) => a - b);
   return (
     sorted.find((stamp) => stamp >= minimum) ??
-    sorted.find((stamp) => stamp >= reportUtc) ??
     null
   );
 }
@@ -61,7 +59,7 @@ export function atmStraddleMove(
       ...puts.map((row) => row.strike),
     ]),
   ];
-  const strike = pickAtmStrike(spot, strikes);
+  const strike = pickAtmStrike(spot, strikes.filter(value => Number.isFinite(value) && value > 0));
   if (strike == null) return null;
   const call = calls.find((row) => row.strike === strike);
   const put = puts.find((row) => row.strike === strike);

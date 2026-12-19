@@ -15,9 +15,9 @@ export const PULSE_HISTORY_RANGES = [
   "1D",
   "WTD",
   "MTD",
-  "5D",
-  "15D",
-  "30D",
+  "3M",
+  "6M",
+  "1Y",
 ] as const;
 
 export type PulseHistoryRange = (typeof PULSE_HISTORY_RANGES)[number];
@@ -91,11 +91,7 @@ export function pulseSessionDate(now = new Date()): string {
   }
   for (let step = 0; step < 7; step += 1) {
     const weekday = Number(
-      formatInTimeZone(
-        fromZonedTime(`${date}T12:00:00`, NY_TZ),
-        NY_TZ,
-        "i",
-      ),
+      formatInTimeZone(fromZonedTime(`${date}T12:00:00`, NY_TZ), NY_TZ, "i"),
     );
     if (weekday >= 1 && weekday <= 5) return date;
     date = addChicagoDays(date, -1);
@@ -114,7 +110,10 @@ export function pulseHistorySpec(
       mode: "session",
       interval: "5m",
       // Include the prior session so each 5m print can be scored vs that close.
-      start: fromZonedTime(`${addChicagoDays(sessionDate, -4)}T08:00:00`, CHICAGO_TZ).toISOString(),
+      start: fromZonedTime(
+        `${addChicagoDays(sessionDate, -4)}T08:00:00`,
+        CHICAGO_TZ,
+      ).toISOString(),
       limit: 400,
       fromDate: sessionDate,
       takeLast: null,
@@ -127,8 +126,11 @@ export function pulseHistorySpec(
       range,
       mode: "session",
       interval: "15m",
-      start: fromZonedTime(`${addChicagoDays(fromDate, -4)}T08:00:00`, CHICAGO_TZ).toISOString(),
-      limit: 220,
+      start: fromZonedTime(
+        `${addChicagoDays(fromDate, -4)}T08:00:00`,
+        CHICAGO_TZ,
+      ).toISOString(),
+      limit: 600,
       fromDate,
       takeLast: null,
       through: now.toISOString(),
@@ -141,23 +143,36 @@ export function pulseHistorySpec(
       mode: "session",
       interval: "1h",
       // Prior sessions so each 1h print can be scored vs that day's prior close.
-      start: fromZonedTime(`${addChicagoDays(fromDate, -10)}T08:00:00`, CHICAGO_TZ).toISOString(),
-      // ~22 RTH days × ~7 hourly bars + prior-session lookback.
-      limit: 350,
+      start: fromZonedTime(
+        `${addChicagoDays(fromDate, -10)}T08:00:00`,
+        CHICAGO_TZ,
+      ).toISOString(),
+      limit: 650,
       fromDate,
       takeLast: null,
       through: now.toISOString(),
     };
   }
-  const takeLast = range === "5D" ? 5 : range === "15D" ? 15 : 30;
+  const months = range === "3M" ? 3 : range === "6M" ? 6 : 12;
+  // Clamp month ends (including Feb 29) before converting back to local time.
+  const date = new Date(
+    formatInTimeZone(now, CHICAGO_TZ, "yyyy-MM-dd") + "T12:00:00Z",
+  );
+  const day = date.getUTCDate();
+  date.setUTCMonth(date.getUTCMonth() - months + 1, 0);
+  date.setUTCDate(Math.min(day, date.getUTCDate()));
+  const fromDate = date.toISOString().slice(0, 10);
   return {
     range,
     mode: "daily",
     interval: "1d",
-    start: new Date(now.getTime() - (takeLast + 18) * 86_400_000).toISOString(),
-    limit: takeLast + 12,
-    fromDate: null,
-    takeLast,
+    start: fromZonedTime(
+      `${addChicagoDays(fromDate, -10)}T00:00:00`,
+      CHICAGO_TZ,
+    ).toISOString(),
+    limit: months * 23 + 12,
+    fromDate,
+    takeLast: null,
     through: now.toISOString(),
   };
 }
@@ -238,6 +253,37 @@ function sortedBars(bars: PulseHistoryBar[]) {
     .sort((a, b) => Date.parse(a.barStart) - Date.parse(b.barStart));
 }
 
+export type PulseBenchmark = {
+  points: { time: number; price: number }[];
+  baseline: number | null;
+};
+
+export function pulseBenchmark(
+  bars: PulseHistoryBar[],
+  spec: PulseHistorySpec,
+): PulseBenchmark {
+  const points: PulseBenchmark["points"] = [];
+  let baseline: number | null = null;
+  const through = spec.through ? Date.parse(spec.through) : Infinity;
+  for (const bar of sortedBars(bars)) {
+    const day = tradingDateKey(bar.barStart);
+    if (!bar.close || bar.close < 0 || Date.parse(bar.barStart) > through)
+      continue;
+    if (spec.mode === "session" && !isUsRegularSession(bar.barStart)) continue;
+    if (spec.fromDate && day < spec.fromDate) {
+      baseline = bar.close;
+      continue;
+    }
+    // Date-only provider stamps refer to the trading date, even at midnight UTC.
+    const time =
+      spec.mode === "daily"
+        ? Date.parse(day + "T17:00:00Z")
+        : Date.parse(bar.barStart);
+    points.push({ time, price: bar.close });
+  }
+  return { points, baseline };
+}
+
 function sessionTimes(
   prepared: Array<{ symbol: string; bars: PulseHistoryBar[] }>,
   spec: PulseHistorySpec,
@@ -272,6 +318,11 @@ export function reconstructPulseHistory(
   spec: PulseHistorySpec,
 ): PulseHistoryPoint[] {
   const symbols = Object.keys(series);
+  const through = spec.through ? Date.parse(spec.through) : Infinity;
+  const history = (symbol: string) =>
+    sortedBars(series[symbol] ?? []).filter(
+      (bar) => Date.parse(bar.barStart) <= through,
+    );
   if (!symbols.length) return [];
 
   let points: PulseHistoryPoint[] = [];
@@ -280,7 +331,7 @@ export function reconstructPulseHistory(
     const dates = new Set<string>();
     for (const symbol of symbols) {
       const map = new Map<string, number>();
-      for (const bar of sortedBars(series[symbol] ?? [])) {
+      for (const bar of history(symbol)) {
         const key = tradingDateKey(bar.barStart);
         map.set(key, bar.close as number);
         dates.add(key);
@@ -305,7 +356,21 @@ export function reconstructPulseHistory(
   } else {
     const prepared = symbols.map((symbol) => ({
       symbol,
-      bars: sortedBars(series[symbol] ?? []),
+      bars: history(symbol)
+        .filter(
+          (bar) =>
+            isUsRegularSession(bar.barStart) ||
+            formatInTimeZone(bar.barStart, NY_TZ, "HHmm") === "1600",
+        )
+        .map((bar) => ({
+          ...bar,
+          day: tradingDateKey(bar.barStart),
+          time: Date.parse(bar.barStart),
+        })),
+      index: 0,
+      day: "",
+      prior: null as number | null,
+      close: null as number | null,
     }));
     const times = sessionTimes(prepared, spec);
     for (const at of times) {
@@ -313,15 +378,22 @@ export function reconstructPulseHistory(
       const day = tradingDateKey(at);
       const quotes: NormalizedQuote[] = [];
       for (const item of prepared) {
-        let prior: number | null = null;
-        let close: number | null = null;
-        for (const bar of item.bars) {
-          const barDay = tradingDateKey(bar.barStart);
-          if (barDay < day) prior = bar.close;
-          else if (barDay === day && Date.parse(bar.barStart) <= t) close = bar.close;
-          else if (Date.parse(bar.barStart) > t) break;
+        // Walk each sorted series once. Re-scanning every bar for every
+        // timestamp made the longer windows expensive to reconstruct.
+        while (
+          item.index < item.bars.length &&
+          item.bars[item.index]!.time <= t
+        ) {
+          const bar = item.bars[item.index++]!;
+          if (bar.day !== item.day) {
+            item.prior = item.close;
+            item.day = bar.day;
+          }
+          item.close = bar.close;
         }
-        if (prior == null || prior === 0 || close == null) continue;
+        const { prior, close } = item;
+        if (item.day !== day || prior == null || prior === 0 || close == null)
+          continue;
         quotes.push(
           syntheticQuote(item.symbol, ((close - prior) / prior) * 100, at),
         );
@@ -331,12 +403,11 @@ export function reconstructPulseHistory(
   }
 
   if (spec.fromDate) {
-    const keepPriorDay = spec.range !== "1D";
     const first = points.findIndex(
       (point) => tradingDateKey(point.at) >= spec.fromDate!,
     );
     if (first === -1) points = [];
-    else points = points.slice(keepPriorDay ? Math.max(0, first - 1) : first);
+    else points = points.slice(first);
   }
   if (spec.takeLast != null) points = points.slice(-spec.takeLast);
   return points.filter((point) => point.score != null);

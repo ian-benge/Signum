@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { EventCard } from "@/components/news/EventCard";
 import type { IntelligenceEvent } from "@/lib/intelligence/types";
 
@@ -74,8 +74,9 @@ const event: IntelligenceEvent = {
 
 describe("EventCard", () => {
   it("links the original source and expands related headlines", () => {
+    const onSelectTicker = vi.fn();
     render(
-      <EventCard event={event} coverageTickers={new Set(["NVDA"])} />,
+      <EventCard event={event} coverageTickers={new Set(["NVDA"])} onSelectTicker={onSelectTicker} />,
     );
     const headline = screen.getByRole("link", {
       name: /NVIDIA raises AI data center outlook/i,
@@ -86,6 +87,11 @@ describe("EventCard", () => {
     expect(screen.getByText("2 sources")).toBeTruthy();
     expect(screen.getByText("On coverage")).toBeTruthy();
     expect(screen.getByText("M82")).toBeTruthy();
+    const tickers = screen.getByRole("list", { name: "Article tickers" });
+    expect(tickers.previousElementSibling?.tagName).toBe("TIME");
+    expect(tickers.previousElementSibling?.textContent).toMatch(/Aug 15, 2026.*9:00/);
+    fireEvent.click(within(tickers).getByRole("button", { name: "Filter headlines to NVDA" }));
+    expect(onSelectTicker).toHaveBeenCalledWith("NVDA");
     fireEvent.click(screen.getByRole("button", { name: "Show related headlines" }));
     expect(screen.getByText(/NVIDIA outlook raised/)).toBeTruthy();
     expect(screen.getByText(/2nd AVGO/)).toBeTruthy();

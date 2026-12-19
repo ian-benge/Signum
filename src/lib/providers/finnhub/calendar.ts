@@ -82,6 +82,7 @@ export async function fetchFinnhubEconomicCalendar(options: {
   url.searchParams.set("token", options.apiKey);
   const response = await fetchImpl(url.toString(), {
     headers: { accept: "application/json" },
+    signal: AbortSignal.timeout(8000),
   });
   if (!response.ok) {
     throw new Error(`Finnhub economic calendar failed: HTTP ${response.status}`);

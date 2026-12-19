@@ -1,5 +1,6 @@
 import type { SessionUser } from "@/lib/auth/session";
 import { fixturesEnabled } from "@/lib/api/http";
+import { chicagoDateString } from "@/lib/scheduling/chicago-schedule";
 import { fixtureAdmin } from "@/lib/fixtures/admin";
 import {
   DEFAULT_BOOK_TITLE,
@@ -17,13 +18,15 @@ import {
   createClient,
 } from "@/lib/supabase/server";
 import { applyCloseToBook, PositionCloseError } from "./close";
-import { isAssetType } from "./math";
+import { enrichPosition, isAssetType } from "./math";
+import { CLOSED_HISTORY_PAGE_SIZE, type ClosedTradeHistoryPage } from "./closed-history";
+import { buildBookLedger, type BookLedger } from "./book-ledger";
 import {
   UNASSIGNED_OWNER_ID,
   canEditPositionBook,
   type PositionTeamMember,
 } from "./owners";
-import { bookIsBrokerageLinked, loadPositionSource } from "@/lib/brokerage/store";
+import { bookIsBrokerageLinked } from "@/lib/brokerage/store";
 import { BrokerageError } from "@/lib/brokerage/errors";
 import type {
   PositionAssetType,
@@ -197,6 +200,86 @@ export async function listStoredPositions(
   }
 }
 
+export async function listClosedTradeHistory(
+  user: SessionUser,
+  options: { bookId: string; page: number; from?: string; through?: string },
+): Promise<ClosedTradeHistoryPage> {
+  const firmId = user.firmId;
+  if (!firmId || resolvePersistenceMode(user) !== "supabase") {
+    throw new PositionBookError("Saved trade history is unavailable in this workspace.", 503);
+  }
+  const book = await loadStoredBook(user, options.bookId);
+  const supabase = await createClient();
+  let query = supabase.from("positions")
+    .select(POSITION_SELECT, { count: "exact" })
+    .eq("firm_id", firmId)
+    .eq("book_id", book.id)
+    .eq("created_by", book.ownerId)
+    .eq("status", "closed");
+  if (options.from) query = query.gte("close_date", options.from);
+  if (options.through) query = query.lte("close_date", options.through);
+  const offset = (options.page - 1) * CLOSED_HISTORY_PAGE_SIZE;
+  const { data, count, error } = await query
+    .order("close_date", { ascending: false })
+    .order("closed_at", { ascending: false })
+    .order("id", { ascending: false })
+    .range(offset, offset + CLOSED_HISTORY_PAGE_SIZE - 1);
+  if (error || !data || count === null) {
+    throw new PositionBookError("Unable to load saved trade history.", 503);
+  }
+  return {
+    total: count,
+    trades: (data as DbRow[]).map((row) => {
+      const lot = mapPositionRow(row);
+      const closed = enrichPosition(lot, undefined, undefined, lot.closeDate ?? lot.updatedAt);
+      return {
+        id: lot.id,
+        ticker: lot.ticker,
+        side: lot.side,
+        entryDate: lot.entryDate,
+        closeDate: lot.closeDate,
+        quantity: lot.quantity,
+        realizedPnl: closed.realizedPnl,
+        currency: lot.currency,
+        imported: lot.source === "snaptrade",
+      };
+    }),
+  };
+}
+
+export async function loadOwnBookLedger(user: SessionUser, bookId: string): Promise<BookLedger> {
+  const firmId = user.firmId;
+  if (!firmId || resolvePersistenceMode(user) !== "supabase") {
+    throw new PositionBookError("Saved book P&L is unavailable in this workspace.", 503);
+  }
+  const book = await loadStoredBook(user, bookId);
+  if (book.ownerId !== user.id) throw new PositionBookError("Long-range P&L is only available for your own books.", 403);
+  const supabase = await createClient();
+  const lots = await fetchAllRows(async (from, to) => {
+    const { data, error } = await supabase.from("positions")
+      .select("close_date, closed_at, close_price, entry_price, asset_type, quantity, multiplier, side, fees")
+      .eq("firm_id", firmId)
+      .eq("book_id", bookId)
+      .eq("created_by", user.id)
+      .eq("status", "closed")
+      .order("id")
+      .range(from, to);
+    if (error || !data) throw new PositionBookError("Unable to load saved book P&L.", 503);
+    return data;
+  });
+  return buildBookLedger(lots.map((row) => ({
+    closeDate: row.close_date,
+    closedAt: row.closed_at,
+    closePrice: asNumber(row.close_price),
+    entryPrice: asNumber(row.entry_price) ?? 0,
+    quantity: asNumber(row.quantity) ?? 0,
+    multiplier: asNumber(row.multiplier) ?? 1,
+    side: asSide(row.side),
+    assetType: asAssetType(row.asset_type),
+    fees: asNumber(row.fees) ?? 0,
+  })), book.fees ?? 0, chicagoDateString(new Date()));
+}
+
 export async function listPositionOwners(
   user: SessionUser,
 ): Promise<PositionTeamMember[]> {
@@ -330,6 +413,7 @@ export async function listStoredBooks(
         .from("position_books")
         .select(BOOK_SELECT)
         .eq("firm_id", user.firmId)
+        .is("removed_brokerage_account_id", null)
         .order("sort_order")
         .order("title")
         .order("id");
@@ -448,7 +532,7 @@ export async function deleteStoredBook(
   if (siblings.length <= 1) {
     throw new PositionBookError("The last book cannot be deleted.", 409);
   }
-  if (await bookIsBrokerageLinked(user, bookId)) {
+  if (current.source === "snaptrade" || await bookIsBrokerageLinked(user, bookId)) {
     throw new PositionBookError(
       "Disconnect the brokerage before deleting this book.",
       409,
@@ -532,6 +616,7 @@ async function loadStoredBook(
     .select(BOOK_SELECT)
     .eq("id", bookId)
     .eq("firm_id", user.firmId)
+    .is("removed_brokerage_account_id", null)
     .maybeSingle();
   if (error || !data) {
     throw new PositionBookError("Book not found.", 404);
@@ -544,7 +629,6 @@ export async function insertStoredPosition(
   input: PositionWrite,
   ownerId = user.id,
   bookId?: string | null,
-  options?: { confirmManualOnBrokerageBook?: boolean },
 ): Promise<PositionRecord> {
   if (!user.firmId) throw new Error("No firm is associated with this session.");
   if (!canEditPositionBook(user, ownerId)) {
@@ -561,29 +645,7 @@ export async function insertStoredPosition(
     throw new PositionBookError("That book does not belong to this owner.", 400);
   }
   if (resolvedBook.source === "snaptrade") {
-    if (!options?.confirmManualOnBrokerageBook) {
-      throw new PositionBookError(
-        "Manual lots on a linked book are not updated by the broker. Add them to a manual book, or confirm to continue.",
-        409,
-      );
-    }
-    const supabasePeek = await createClient();
-    const { data: synced } = await supabasePeek
-      .from("positions")
-      .select("ticker, side")
-      .eq("firm_id", user.firmId)
-      .eq("book_id", resolvedBook.id)
-      .eq("source", "snaptrade")
-      .eq("status", "open")
-      .eq("ticker", input.ticker)
-      .eq("side", input.side)
-      .limit(1);
-    if (synced?.length) {
-      throw new PositionBookError(
-        "That name is already synced from the brokerage on this book.",
-        409,
-      );
-    }
+    throw new PositionBookError("Linked books only accept positions synced from the broker.", 409);
   }
   const supabase = await createClient();
   const { data, error } = await supabase
@@ -612,18 +674,53 @@ export async function insertStoredPosition(
   return mapPositionRow(data as DbRow);
 }
 
+async function loadEditablePosition(user: SessionUser, id: string) {
+  if (!user.firmId) throw new PositionBookError("No firm is associated with this session.", 400);
+  const supabase = await createClient();
+  const query = supabase.from("positions").select(POSITION_SELECT)
+    .eq("id", id).eq("firm_id", user.firmId);
+  const { data, error } = await (user.role === "admin" ? query : query.eq("created_by", user.id)).maybeSingle();
+  if (error || !data) throw new PositionBookError("Position not found.", 404);
+  const current = mapPositionRow(data as DbRow);
+  if (current.source === "snaptrade") {
+    throw new BrokerageError("Synced positions can only be updated by the broker.", 409);
+  }
+  return current;
+}
+
+async function requireManualPositionBook(user: SessionUser, position: PositionRecord) {
+  if (position.bookId && (await loadStoredBook(user, position.bookId)).source === "manual") return position.bookId;
+  throw new PositionBookError("Move this manually entered lot to a manual book before editing or closing it.", 409);
+}
+
+export async function moveManualPositionToBook(user: SessionUser, id: string, bookId: string) {
+  const current = await loadEditablePosition(user, id);
+  if (!current.bookId || (await loadStoredBook(user, current.bookId)).source !== "snaptrade") {
+    throw new PositionBookError("Only manually entered lots in a linked book can be moved here.", 409);
+  }
+  const target = await loadStoredBook(user, bookId);
+  if (target.source !== "manual" || target.ownerId !== current.createdBy) {
+    throw new PositionBookError("Choose a manual book belonging to the position owner.", 409);
+  }
+  const supabase = await createClient();
+  const query = supabase.from("positions").update({ book_id: target.id })
+    .eq("id", id).eq("firm_id", current.firmId).eq("book_id", current.bookId)
+    .eq("source", "manual").eq("updated_at", current.updatedAt);
+  const { data, error } = await (user.role === "admin" ? query : query.eq("created_by", user.id))
+    .select(POSITION_SELECT).single();
+  if (error || !data) throw new PositionBookError("Unable to move the position.", 409);
+  return mapPositionRow(data as DbRow);
+}
+
 export async function updateStoredPosition(
   user: SessionUser,
   id: string,
   patch: Partial<PositionWrite>,
 ): Promise<PositionRecord> {
-  if (!user.firmId) throw new Error("No firm is associated with this session.");
-  const source = await loadPositionSource(user, id);
-  if (source === "snaptrade") {
-    throw new BrokerageError(
-      "Synced lots are updated from the brokerage. Disconnect or wait for the next sync.",
-      409,
-    );
+  const current = await loadEditablePosition(user, id);
+  const bookId = await requireManualPositionBook(user, current);
+  if (patch.entryDate && current.closeDate && patch.entryDate > current.closeDate) {
+    throw new PositionBookError("Entry date cannot be after the close date.", 400);
   }
   const supabase = await createClient();
   const payload: Record<string, unknown> = {};
@@ -637,21 +734,14 @@ export async function updateStoredPosition(
   if (patch.currency != null) payload.currency = patch.currency;
   if (patch.strategy !== undefined) payload.strategy = patch.strategy;
   if (patch.notes !== undefined) payload.notes = patch.notes;
-  if (patch.assetType != null) payload.asset_type = patch.assetType;
-  if (patch.side != null) payload.side = patch.side;
-  if (patch.quantity != null) payload.quantity = patch.quantity;
-  if (patch.multiplier != null) payload.multiplier = patch.multiplier;
-  if (patch.entryPrice != null) payload.entry_price = patch.entryPrice;
-  if (patch.entryDate != null) payload.entry_date = patch.entryDate;
-  if (patch.currency != null) payload.currency = patch.currency;
-  if (patch.strategy !== undefined) payload.strategy = patch.strategy;
-  if (patch.notes !== undefined) payload.notes = patch.notes;
-
   const query = supabase
     .from("positions")
     .update(payload)
     .eq("id", id)
-    .eq("firm_id", user.firmId);
+    .eq("firm_id", current.firmId)
+    .eq("book_id", bookId)
+    .eq("source", "manual")
+    .eq("updated_at", current.updatedAt);
   const { data, error } = await (
     user.role === "admin" ? query : query.eq("created_by", user.id)
   )
@@ -695,6 +785,7 @@ export async function closeStoredPosition(
       409,
     );
   }
+  const bookId = await requireManualPositionBook(user, current);
   const closedAt = new Date().toISOString();
   const result = applyCloseToBook([current], id, {
     closePrice: input.closePrice,
@@ -717,6 +808,9 @@ export async function closeStoredPosition(
       .update(payload)
       .eq("id", id)
       .eq("firm_id", user.firmId)
+      .eq("source", "manual")
+      .eq("book_id", bookId)
+      .eq("updated_at", current.updatedAt)
       .eq("status", "open");
     const { data, error } = await (
       user.role === "admin" ? updateQuery : updateQuery.eq("created_by", user.id)
@@ -763,6 +857,9 @@ export async function closeStoredPosition(
       .update({ quantity: result.remaining!.quantity })
       .eq("id", id)
       .eq("firm_id", user.firmId)
+      .eq("source", "manual")
+      .eq("book_id", bookId)
+      .eq("updated_at", current.updatedAt)
       .eq("status", "open");
     const { data: remainingRow, error: remainingError } = await (
       user.role === "admin"
@@ -792,12 +889,15 @@ export async function closeStoredPosition(
 
 export async function loadOpenPositionTickers(
   firmId?: string | null,
+  ownerId?: string,
 ): Promise<string[]> {
   if (fixturesEnabled()) {
     return [
       ...new Set(
         fixturePositions
-          .filter((row) => row.status === "open")
+          .filter(
+            (row) => row.status === "open" && (!ownerId || row.createdBy === ownerId),
+          )
           .map((row) => row.ticker),
       ),
     ];
@@ -806,8 +906,14 @@ export async function loadOpenPositionTickers(
   try {
     const admin = createAdminClient();
     const data = await fetchAllRows(async (from, to) => {
-      let query = admin.from("positions").select("ticker").eq("status", "open");
+      let query = admin
+        .from("positions")
+        .select("ticker, active_book:position_books()")
+        .eq("status", "open")
+        .is("active_book.removed_brokerage_account_id", null)
+        .or("book_id.is.null,active_book.not.is.null");
       if (firmId) query = query.eq("firm_id", firmId);
+      if (ownerId) query = query.eq("created_by", ownerId);
       const { data: page, error } = await query.order("id").range(from, to);
       if (error) throw error;
       return page ?? [];
@@ -845,6 +951,7 @@ export async function getStoredAccountValue(
       .select("account_value")
       .eq("firm_id", user.firmId)
       .eq("id", bookId)
+      .is("removed_brokerage_account_id", null)
       .maybeSingle();
     if (error || !data) return null;
     const value = asNumber(

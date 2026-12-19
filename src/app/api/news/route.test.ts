@@ -2,6 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const searchIntelligence = vi.hoisted(() => vi.fn());
 
+vi.mock("@/lib/providers/edgar/issuer-directory", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/providers/edgar/issuer-directory")>()),
+  listEdgarIssuers: vi.fn(async () => [{ ticker: "LECO", name: "LINCOLN ELECTRIC HOLDINGS INC" }]),
+}));
+
 vi.mock("@/lib/env", () => ({
   getEnv: () => ({}),
 }));
@@ -79,6 +84,17 @@ describe("GET /api/news", () => {
       "NVDA",
       expect.objectContaining({ query: "NVDA" }),
       expect.objectContaining({ ingest: false }),
+    );
+  });
+
+  it("resolves a company name outside the local catalog before searching", async () => {
+    const response = await GET(new Request("http://localhost/api/news?q=Lincoln%20Electric"));
+    expect(response.status).toBe(200);
+    expect(searchIntelligence).toHaveBeenCalledWith(
+      expect.anything(),
+      "Lincoln Electric",
+      expect.objectContaining({ tickers: ["LECO"] }),
+      expect.objectContaining({ parsed: expect.objectContaining({ tickers: ["LECO"], textTerms: [] }) }),
     );
   });
 });

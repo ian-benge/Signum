@@ -28,12 +28,10 @@ function coverageKind(
 export function PositionsTrustStrip({
   snapshot,
   pollError,
-  lastSyncAt,
   viewingName,
 }: {
   snapshot: PositionsSnapshot;
   pollError?: string | null;
-  lastSyncAt?: string | null;
   viewingName?: string | null;
 }) {
   const coverage = positionsCoverageCopy(snapshot);
@@ -41,21 +39,12 @@ export function PositionsTrustStrip({
     <div
       role="status"
       aria-label="Position data trust"
-      className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-[var(--ib-text-muted)]"
+      className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[var(--ib-text-muted)] sm:justify-end"
     >
       <StatusIndicator kind={coverageKind(snapshot)} label={coverage.label} />
-      {coverage.detail ? (
-        <span className="font-mono tabular-nums">{coverage.detail}</span>
-      ) : null}
-      {snapshot.marketSession ? (
-        <span className="capitalize">{snapshot.marketSession} session</span>
-      ) : null}
-      <span className="font-mono">
-        as of <ClientMarketTime value={snapshot.asOf} seconds />
-      </span>
-      {lastSyncAt ? (
-        <span className="font-mono">
-          broker <ClientMarketTime value={lastSyncAt} />
+      {snapshot.quotesCovered > 0 ? (
+        <span className="tabular-nums">
+          Market as of <ClientMarketTime value={snapshot.asOf} seconds />
         </span>
       ) : null}
       {snapshot.licenseWarning ? (

@@ -285,12 +285,13 @@ export async function fetchForexFactorySiteRange(options: {
 export async function fetchForexFactorySiteWeek(options: {
   week: string;
   fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
 }): Promise<NormalizedCalendarEvent[]> {
   const url = `${FF_SITE_ORIGIN}/calendar?week=${encodeURIComponent(options.week)}`;
   const response = await fetchWithSizeLimit(url, {
     fetchImpl: options.fetchImpl,
     maxBytes: 2_500_000,
-    signal: AbortSignal.timeout(15_000),
+    signal: options.signal ?? AbortSignal.timeout(15_000),
     headers: {
       accept: "text/html,application/xhtml+xml",
       "user-agent": BROWSER_HEADERS["user-agent"],
@@ -299,7 +300,9 @@ export async function fetchForexFactorySiteWeek(options: {
   });
   const text = await response.text();
   if (!response.ok || looksLikeCloudflareBlock(text)) {
-    throw new Error(`Forex Factory week page failed: HTTP ${response.status}`);
+    throw Object.assign(new Error(`Forex Factory week page failed: HTTP ${response.status}`), {
+      status: response.status,
+    });
   }
   const days = extractJsonAfterKey(text, "days");
   if (days == null) {

@@ -8,7 +8,7 @@ import {
 import { requirePermission } from "@/lib/auth/authorize";
 import { PositionCloseError } from "@/lib/positions/close";
 import { PositionCloseSchema } from "@/lib/positions/schemas";
-import { buildPositionsSnapshot } from "@/lib/positions/service";
+import { positionMutationSnapshot } from "@/lib/positions/mutation-snapshot";
 import {
   closeStoredPosition,
   resolvePersistenceMode,
@@ -72,12 +72,7 @@ export async function POST(
       quantity: parsed.data.quantity,
       notes,
     });
-    const snapshot = await buildPositionsSnapshot({
-      user,
-      includeClosed: true,
-      ownerId: result.closed.createdBy,
-      bookId: result.closed.bookId,
-    });
+    const snapshot = await positionMutationSnapshot(user, result.closed);
     schedulePositionAlert(
       preparePositionAlert(user, "closed", result.closed, {
         partial: Boolean(result.remaining),

@@ -10,7 +10,7 @@ export type BrokerageConnectionStatus =
   (typeof BROKERAGE_CONNECTION_STATUSES)[number];
 
 export const FEATURED_BROKERS = [
-  { slug: "CHARLES_SCHWAB", name: "Charles Schwab" },
+  { slug: "SCHWAB", name: "Charles Schwab" },
   { slug: "ROBINHOOD", name: "Robinhood" },
 ] as const;
 

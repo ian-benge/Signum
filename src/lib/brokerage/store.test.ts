@@ -6,11 +6,18 @@ import {
   bookIsBrokerageLinked,
   deleteHoldingsSourcedClosedLots,
   listConnectedBrokerageUserIds,
-  listImportedHistoryIds,
+  listImportedHistoryLots,
+  saveImportedClosedLots,
   listManualOpenKeys,
   listOpenSyncedPositions,
+  listRemovedBrokerageAccountIds,
+  listStoredAccounts,
   loadPositionSource,
+  removeStoredBrokerageAccount,
+  type StoredBrokerageAccount,
+  type StoredBrokerageConnection,
 } from "./store";
+import type { ImportedClosedLot } from "./history";
 
 vi.mock("@/lib/supabase/admin", () => ({
   canCreateAdminClient: () => true,
@@ -29,6 +36,58 @@ const user: SessionUser = {
 };
 
 describe("brokerage reads", () => {
+  it("archives only the owner's selected account and excludes it from imports", async () => {
+    let removedId: string | null = null;
+    client = testSupabase((table, params, init) => {
+      expect(params.get("firm_id")).toBe("eq.firm");
+      if (table === "brokerage_accounts") {
+        expect(params.get("user_id")).toBe("eq.viewer");
+        if (params.has("book_id")) {
+          expect(params.get("book_id")).toBe("eq.individual");
+          return Response.json([{ snaptrade_account_id: "snap-individual" }]);
+        }
+        return Response.json([
+          {
+            id: "individual",
+            book_id: "individual",
+            position_books: { removed_brokerage_account_id: removedId },
+          },
+          {
+            id: "ira",
+            book_id: "ira",
+            position_books: { removed_brokerage_account_id: null },
+          },
+        ]);
+      }
+      expect(table).toBe("position_books");
+      expect(params.get("owner_id")).toBe("eq.viewer");
+      if (init?.method === "PATCH") {
+        expect(params.get("id")).toBe("eq.individual");
+        removedId = JSON.parse(String(init.body)).removed_brokerage_account_id;
+        return Response.json({ id: "individual" });
+      }
+      expect(params.get("removed_brokerage_account_id")).toBe("not.is.null");
+      return Response.json(removedId ? [{ removed_brokerage_account_id: removedId }] : []);
+    });
+
+    await removeStoredBrokerageAccount(user, "individual");
+    await removeStoredBrokerageAccount(user, "individual");
+    expect(await listRemovedBrokerageAccountIds(user)).toEqual(new Set(["snap-individual"]));
+    expect((await listStoredAccounts(user)).map((account) => account.id)).toEqual(["ira"]);
+  });
+
+  it("rejects removal when there is no matching account owned by the viewer", async () => {
+    client = testSupabase((table, params, init) => {
+      expect(table).toBe("brokerage_accounts");
+      expect(init?.method).toBe("GET");
+      expect(params.get("user_id")).toBe("eq.viewer");
+      return Response.json([]);
+    });
+    await expect(removeStoredBrokerageAccount(user, "other-book")).rejects.toMatchObject({
+      status: 404,
+    });
+  });
+
   it("looks up a teammate and their profile in one active membership query", async () => {
     const requests: [string, URLSearchParams][] = [];
     client = testSupabase((table, params) => {
@@ -91,7 +150,7 @@ describe("brokerage reads", () => {
     for (const read of [
       listManualOpenKeys,
       listOpenSyncedPositions,
-      listImportedHistoryIds,
+      listImportedHistoryLots,
       deleteHoldingsSourcedClosedLots,
       bookIsBrokerageLinked,
       loadPositionSource,
@@ -123,5 +182,82 @@ describe("brokerage reads", () => {
       expect(q.get("or")).toBe('(external_id.is.null,external_id.not.like."hist:%")');
     }
     expect(requests[1].get("id")).toBe("in.(legacy)");
+  });
+});
+
+describe("saving brokerage history", () => {
+  const account: StoredBrokerageAccount = {
+    id: "account", connectionId: "connection", userId: user.id,
+    snaptradeAccountId: "broker-account", name: "Day Trading", numberMasked: null,
+    accountType: null, bookId: "book", lastSyncAt: null,
+  };
+  const connection: StoredBrokerageConnection = {
+    id: "connection", userId: user.id, firmId: "firm",
+    snaptradeAuthorizationId: "broker-connection", brokerageSlug: "SCHWAB",
+    brokerageName: "Schwab", status: "connected", lastSyncAt: null, lastSyncError: null,
+  };
+  function closedLot(index: number): ImportedClosedLot {
+    return {
+      externalId: `hist:${index}`, ticker: "AAPL", assetType: "equity", side: "long",
+      quantity: 1, multiplier: 1, entryPrice: 100, entryDate: "2025-10-01",
+      closePrice: 105, closeDate: "2026-02-01", closedAt: "2026-02-01T16:00:00Z",
+      currency: "USD", fees: 1,
+    };
+  }
+
+  it("saves large imports in batches and only updates records that changed on retry", async () => {
+    const saved = new Map<string, Record<string, unknown>>();
+    const batchSizes: number[] = [];
+    const changes: unknown[] = [];
+    client = testSupabase((table, query, init) => {
+      expect(table).toBe("positions");
+      if (init?.method === "POST") {
+        const rows = JSON.parse(String(init.body));
+        batchSizes.push(rows.length);
+        for (const row of rows) {
+          saved.set(row.external_id, { ...row, id: row.external_id, fees: row.fees.toFixed(8) });
+        }
+        return new Response(null, { status: 201 });
+      }
+      if (init?.method === "PATCH") {
+        expect(query.get("firm_id")).toBe("eq.firm");
+        expect(query.get("brokerage_account_id")).toBe("eq.account");
+        const patch = JSON.parse(String(init.body));
+        const id = query.get("id")!.slice(3);
+        saved.set(id, { ...saved.get(id), ...patch });
+        changes.push(patch);
+        return new Response(null, { status: 204, headers: { "Content-Range": "*/1" } });
+      }
+      const offset = Number(query.get("offset")) || 0;
+      return Response.json([...saved.values()].slice(offset, offset + 1000));
+    });
+    const lots = Array.from({ length: 1925 }, (_, index) => closedLot(index));
+    lots[1] = { ...lots[1]!, fees: 1 / 3 };
+    expect(await saveImportedClosedLots(user, account, connection, lots))
+      .toEqual({ imported: 1925, updated: 0, skipped: 0 });
+    expect(batchSizes).toHaveLength(20);
+    expect(batchSizes.at(-1)).toBe(25);
+    expect(saved.get("hist:0")).toMatchObject({
+      firm_id: user.firmId, created_by: user.id, book_id: "book", status: "closed", source: "snaptrade",
+    });
+    lots[0] = { ...lots[0]!, fees: 2 };
+    expect(await saveImportedClosedLots(user, account, connection, lots))
+      .toEqual({ imported: 0, updated: 1, skipped: 0 });
+    expect(batchSizes).toHaveLength(20);
+    expect(changes).toEqual([{ quantity: 1, entry_price: 100, close_price: 105, fees: 2 }]);
+    expect(saved.size).toBe(1925);
+  });
+
+  it("keeps the rest of a batch when another import already saved a lot", async () => {
+    const conflict = () => Response.json({ code: "23505", message: "duplicate" }, { status: 409 });
+    client = testSupabase((_, __, init) => {
+      if (init?.method !== "POST") return Response.json([]);
+      const value = JSON.parse(String(init.body));
+      return Array.isArray(value) || value.external_id === "hist:1"
+        ? conflict()
+        : new Response(null, { status: 201 });
+    });
+    expect(await saveImportedClosedLots(user, account, connection, [closedLot(1), closedLot(2)]))
+      .toEqual({ imported: 1, updated: 0, skipped: 1 });
   });
 });

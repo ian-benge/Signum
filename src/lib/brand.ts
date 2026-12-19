@@ -16,13 +16,23 @@ export const BRAND = {
 
 /** Hex values for PDF, favicon, and OG rendering (no CSS variables). */
 export const BRAND_COLORS = {
-  canvas: "#0c0e11",
-  markFill: "#405ac9",
-  markAccent: "#b9c8ff",
-  markTick: "#ffffff",
-  ink: "#f1f3f7",
-  muted: "#99a3b2",
+  canvas: "#101010",
+  paper: "#f7f7f7",
+  ink: "#121212",
+  inverseInk: "#f7f7f7",
+  muted: "#595959",
 } as const;
+
+// The three signal lines and uppercase lettering share the same baseline.
+export const SIGNUM_SYMBOL_PATH = "M2 11h12 M13 6.5h4 M15 2h11";
+export const SIGNUM_LETTERING_PATH = [
+  "M39 3.5H34a2 2 0 0 0 0 4h3.5a2 2 0 0 1 0 4H32",
+  "M43 3.5v8",
+  "M56 3.5h-5a4 4 0 0 0 0 8h5v-4h-4.5",
+  "M60 11.5v-8l8 8v-8",
+  "M72 3.5v4.5a3.5 3.5 0 0 0 3.5 3.5h1A3.5 3.5 0 0 0 80 8V3.5",
+  "M84 11.5v-8l5 5 5-5v8",
+].join(" ");
 
 export function brandEmailFooterHtml(): string {
   return `<p style="color:#666;font-size:12px">${BRAND.name}</p>`;

@@ -14,13 +14,7 @@ import type {
 } from "@/lib/providers/interfaces";
 import type {
   AiResult,
-  AiStructuredRequest,
-  BreadthRequest,
-  DateRange,
   DeliveryResult,
-  MacroSeriesRequest,
-  MoversRequest,
-  NewsSearchRequest,
   NormalizedBar,
   NormalizedBreadth,
   NormalizedCalendarEvent,
@@ -31,7 +25,6 @@ import type {
   NormalizedNewsItem,
   NormalizedQuote,
   ReportEmailRequest,
-  TimeSeriesRequest,
   TransactionalEmailRequest,
 } from "@/lib/providers/types";
 
@@ -42,37 +35,31 @@ function notConfigured(slot: string): Error {
 }
 
 export class UnconfiguredMarketDataProvider implements MarketDataProvider {
-  async getQuotes(_symbols: string[]): Promise<NormalizedQuote[]> {
+  async getQuotes(): Promise<NormalizedQuote[]> {
     return [];
   }
-  async getTimeSeries(_request: TimeSeriesRequest): Promise<NormalizedBar[]> {
+  async getTimeSeries(): Promise<NormalizedBar[]> {
     return [];
   }
-  async getMarketBreadth(
-    _request: BreadthRequest,
-  ): Promise<NormalizedBreadth | null> {
+  async getMarketBreadth(): Promise<NormalizedBreadth | null> {
     return null;
   }
-  async getTopMovers(_request: MoversRequest): Promise<NormalizedMover[]> {
+  async getTopMovers(): Promise<NormalizedMover[]> {
     return [];
   }
 }
 
 export class UnconfiguredNewsProvider implements NewsProvider {
-  async search(_request: NewsSearchRequest): Promise<NormalizedNewsItem[]> {
+  async search(): Promise<NormalizedNewsItem[]> {
     return [];
   }
 }
 
 export class UnconfiguredMacroDataProvider implements MacroDataProvider {
-  async getSeries(
-    _requests: MacroSeriesRequest[],
-  ): Promise<NormalizedMacroPoint[]> {
+  async getSeries(): Promise<NormalizedMacroPoint[]> {
     return [];
   }
-  async getEconomicCalendar(
-    _range: DateRange,
-  ): Promise<NormalizedCalendarEvent[]> {
+  async getEconomicCalendar(): Promise<NormalizedCalendarEvent[]> {
     return [];
   }
 }
@@ -80,20 +67,16 @@ export class UnconfiguredMacroDataProvider implements MacroDataProvider {
 export class UnconfiguredCorporateEventsProvider
   implements CorporateEventsProvider
 {
-  async getEarnings(
-    _range: DateRange,
-  ): Promise<NormalizedEarningsEvent[]> {
+  async getEarnings(): Promise<NormalizedEarningsEvent[]> {
     return [];
   }
-  async getFilings(_range: DateRange): Promise<NormalizedFiling[]> {
+  async getFilings(): Promise<NormalizedFiling[]> {
     return [];
   }
 }
 
 export class UnconfiguredAiProvider implements AiProvider {
-  async generateStructured<T>(
-    _request: AiStructuredRequest<T>,
-  ): Promise<AiResult<T>> {
+  async generateStructured<T>(): Promise<AiResult<T>> {
     throw notConfigured("ai");
   }
 }

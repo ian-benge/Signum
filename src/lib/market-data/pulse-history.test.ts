@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   reconstructPulseHistory,
   pulseHistorySpec,
+  pulseBenchmark,
   tradingDateKey,
   type PulseHistoryBar,
 } from "@/lib/market-data/pulse-history";
@@ -27,6 +28,33 @@ describe("tradingDateKey", () => {
 });
 
 describe("reconstructPulseHistory", () => {
+  it("clamps calendar months and uses only the prior close as a return baseline", () => {
+    const now = new Date("2026-05-31T16:00:00Z");
+    const spec = pulseHistorySpec("3M", now);
+    expect(spec.fromDate).toBe("2026-02-28");
+    expect(pulseHistorySpec("1Y", new Date("2024-02-29T18:00:00Z")).fromDate).toBe("2023-02-28");
+    const prices = pulseBenchmark([
+      { barStart: "2026-02-27T00:00:00Z", close: 105 },
+      { barStart: "2026-03-02T00:00:00Z", close: 100 },
+      { barStart: "2026-05-29T00:00:00Z", close: 125 },
+      { barStart: "2026-06-01T00:00:00Z", close: 199 },
+    ], spec);
+    expect(prices.baseline).toBe(105);
+    expect(prices.points.map(p=>p.price)).toEqual([100,125]);
+    expect(new Date(prices.points[0].time).toISOString().slice(0,10)).toBe("2026-03-02");
+  });
+
+  it("excludes after-hours prices from the week-to-date return", () => {
+    const spec = pulseHistorySpec("WTD", new Date("2026-08-11T17:00:00Z"));
+    const prices = pulseBenchmark(session("SPY", [
+      ["2026-08-07T19:45:00Z",100],
+      ["2026-08-07T22:00:00Z",105],
+      ["2026-08-10T13:30:00Z",108],
+      ["2026-08-11T14:00:00Z",112],
+    ]), spec);
+    expect(prices.baseline).toBe(100);
+    expect(prices.points.map(p=>p.price)).toEqual([108,112]);
+  });
   it("builds a daily path from prior-close changes", () => {
     const series = {
       SPY: daily("SPY", [
@@ -55,7 +83,7 @@ describe("reconstructPulseHistory", () => {
       ]),
     };
     const points = reconstructPulseHistory(series, {
-      range: "5D",
+      range: "3M",
       mode: "daily",
       interval: "1d",
       start: "2026-08-01T00:00:00.000Z",
@@ -154,7 +182,9 @@ describe("reconstructPulseHistory", () => {
     expect(Date.parse(pulseHistorySpec("1D", now).start)).toBeLessThan(
       Date.parse("2026-08-11T13:00:00.000Z"),
     );
-    expect(pulseHistorySpec("30D", now).takeLast).toBe(30);
+    expect(pulseHistorySpec("3M", now).fromDate).toBe("2026-05-11");
+    expect(pulseHistorySpec("6M", now).fromDate).toBe("2026-02-11");
+    expect(pulseHistorySpec("1Y", now).fromDate).toBe("2025-08-11");
   });
 
   it("uses the prior weekday for 1D before the NY open and on weekends", () => {

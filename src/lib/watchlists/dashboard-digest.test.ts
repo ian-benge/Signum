@@ -5,6 +5,7 @@ import {
 } from "@/lib/watchlists/dashboard-digest";
 import type { CoverageSector, CoverageWatchlist } from "@/lib/watchlists/types";
 import type { NormalizedQuote } from "@/lib/providers/types";
+import { emptyCoverageQuote } from "@/lib/watchlists/assemble";
 
 function list(
   overrides: Partial<CoverageWatchlist> &
@@ -220,5 +221,25 @@ describe("buildDashboardCoverageDigest", () => {
     expect(row?.displayTicker).toBe("URA");
     expect(row?.avg1dPercent).toBe(3.2);
     expect(row?.vsSpy1dPercent).toBe(2.8);
+    expect(row?.returnBasis).toBe("benchmark");
+    expect(row?.quotedCount).toBe(0);
+  });
+
+  it("combines recovered and supplemental constituent moves before falling back to a benchmark", () => {
+    const digest = buildDashboardCoverageDigest({
+      user: { id: "user-a" },
+      tape: [quote("SPY", 0.5), quote("XLF", 5), { ...quote("BRK-B", 2), changePercent: null }],
+      lists: [],
+      sectors: [
+        sector({ id: "sec-fin", name: "Financials", symbols: ["BRK.B", "BLK", "UNPRICED"], benchmarkSymbol: "XLF" }),
+        sector({ id: "sec-gap", name: "Unpriced", symbols: ["UNPRICED"], benchmarkSymbol: null }),
+      ],
+      supplementalQuotes: [{ ...emptyCoverageQuote("BLK"), last: 101, change1dPercent: 1 }],
+    });
+
+    expect(digest.deskSectors.find(({ id }) => id === "sec-fin")).toMatchObject({
+      avg1dPercent: 1.5, vsSpy1dPercent: 1, returnBasis: "members", returnCount: 2, symbolCount: 3,
+    });
+    expect(digest.deskSectors.find(({ id }) => id === "sec-gap")?.avg1dPercent).toBeNull();
   });
 });

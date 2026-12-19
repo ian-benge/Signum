@@ -7,7 +7,7 @@ const state = vi.hoisted(() => ({
   fixtures: false,
   snaptrade: true,
   sessionOpen: true,
-  sync: vi.fn(async (_options?: { refresh?: boolean }) => ({
+  sync: vi.fn(async () => ({
     users: 1,
     imported: 0,
     updated: 0,
@@ -37,8 +37,7 @@ vi.mock("@/lib/scheduling/chicago-schedule", () => ({
 }));
 
 vi.mock("@/lib/brokerage/jobs", () => ({
-  syncAllLinkedBrokerageHoldings: (options?: { refresh?: boolean }) =>
-    state.sync(options),
+  syncAllLinkedBrokerageHoldings: state.sync,
 }));
 
 import { POST } from "./route";

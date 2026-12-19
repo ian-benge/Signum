@@ -136,10 +136,14 @@ const FIXTURE_ENRICHMENT: Array<[string, WatchlistEnrichment]> = [
   ["IREN", { name: "IREN Limited", marketCap: 4_200_000_000, avgVolume: 14_000_000, weekAgoClose: 17.1 }],
 ];
 
-export function fixtureIntelligenceQuotes(session: string | null = "regular") {
+export function fixtureWatchlistRows() {
   const quotes = new Map(FIXTURE_QUOTES.map((row) => [row.ticker, row]));
   const enrichment = new Map(FIXTURE_ENRICHMENT);
-  return assembleWatchlistRows([...quotes.keys()], quotes, enrichment).map((row) => ({
+  return assembleWatchlistRows([...quotes.keys()], quotes, enrichment);
+}
+
+export function fixtureIntelligenceQuotes(session: string | null = "regular") {
+  return fixtureWatchlistRows().map((row) => ({
     ticker: row.ticker,
     name: row.name,
     changePercent: row.change1dPercent,

@@ -7,7 +7,7 @@ import { importBrokerageHistory, loadBrokerageSnapshot } from "@/lib/brokerage/s
 import { resolveFirmBrokerageOwner } from "@/lib/brokerage/jobs";
 import { HISTORY_LOOKBACKS } from "@/lib/brokerage/history-lookback";
 
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 const HistoryImportSchema = z.object({
   lookback: z.enum(HISTORY_LOOKBACKS).default("all"),

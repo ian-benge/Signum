@@ -1,5 +1,7 @@
 "use client";
 
+import { pollWhileVisible } from "@/lib/dashboard/visible-poll";
+
 import { useEffect, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
@@ -242,12 +244,13 @@ export function FedWatchPanel() {
   const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
-    let cancelled = false;
-
-    async function pull() {
+    return pollWhileVisible(async (signal) => {
       try {
-        const response = await fetch("/api/market/fedwatch", { cache: "no-store" });
-        if (cancelled) return;
+        const response = await fetch("/api/market/fedwatch", {
+          cache: "no-store",
+          signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+        });
+        if (signal.aborted) return;
         if (!response.ok) {
           setFetchError(
             `FedWatch unavailable (${response.status}). No fixture values were substituted.`,
@@ -255,7 +258,7 @@ export function FedWatchPanel() {
           return;
         }
         const next = (await response.json()) as FedWatchSnapshot;
-        if (cancelled) return;
+        if (signal.aborted) return;
         setData(next);
         setFetchError(null);
         setSelected((current) => {
@@ -265,29 +268,15 @@ export function FedWatchPanel() {
           return next.meetings[0]?.date ?? null;
         });
       } catch {
-        if (!cancelled) {
+        if (!signal.aborted) {
           setFetchError(
             "FedWatch unavailable. Status unknown. No fixture values were substituted.",
           );
         }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!signal.aborted) setLoading(false);
       }
-    }
-
-    function pullIfVisible() {
-      if (document.visibilityState === "hidden") return;
-      void pull();
-    }
-
-    void pull();
-    const interval = window.setInterval(pullIfVisible, expanded ? FEDWATCH_REFRESH_MS : 60_000);
-    document.addEventListener("visibilitychange", pullIfVisible);
-    return () => {
-      cancelled = true;
-      window.clearInterval(interval);
-      document.removeEventListener("visibilitychange", pullIfVisible);
-    };
+    }, expanded ? FEDWATCH_REFRESH_MS : 60_000);
   }, [expanded]);
 
   const meeting =

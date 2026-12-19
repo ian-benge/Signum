@@ -8,6 +8,7 @@ import { requirePermission } from "@/lib/auth/authorize";
 import { normalizeBookTitle } from "@/lib/positions/books";
 import { PositionBookPatchSchema } from "@/lib/positions/schemas";
 import { buildPositionsSnapshot } from "@/lib/positions/service";
+import { positionMutationSnapshot } from "@/lib/positions/mutation-snapshot";
 import {
   deleteStoredBook,
   renameStoredBook,
@@ -96,10 +97,9 @@ export async function DELETE(
     }
 
     const { ownerId, deletedLots } = await deleteStoredBook(user, id);
-    const snapshot = await buildPositionsSnapshot({
-      user,
-      includeClosed: true,
-      ownerId,
+    const snapshot = await positionMutationSnapshot(user, {
+      createdBy: ownerId,
+      bookId: null,
     });
     return jsonOk({ demo: false, snapshot, deletedLots });
   } catch (error) {

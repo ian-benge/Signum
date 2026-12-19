@@ -143,7 +143,7 @@ export function ScannerWorkspace({
   const seenAlerts = useRef(new Set<string>());
   const primedAlerts = useRef(false);
   const audioUnlocked = useRef(false);
-  const fetchGen = useRef(0);
+  const liveRequest = useRef<AbortController | null>(null);
   const replayGen = useRef(0);
   const activeReplayRef = useRef<string | null>(null);
   const tableRegionRef = useRef<HTMLDivElement>(null);
@@ -195,8 +195,12 @@ export function ScannerWorkspace({
   }, []);
 
   const load = useCallback(
-    async (opts: { refresh?: boolean } = {}) => {
+    async (opts: { refresh?: boolean; background?: boolean } = {}) => {
       if (activeReplayRef.current) return null;
+      if (opts.background && liveRequest.current) return null;
+      liveRequest.current?.abort();
+      const controller = new AbortController();
+      liveRequest.current = controller;
       const params = new URLSearchParams();
       params.set("system", system);
       params.set("strategies", presetStrategyIds.join(","));
@@ -209,16 +213,16 @@ export function ScannerWorkspace({
       if (hotRvol) params.set("minRvol", "2");
       if (showMuted) params.set("showMuted", "1");
       if (opts.refresh) params.set("refresh", "1");
-      const gen = ++fetchGen.current;
       if (opts.refresh) setRefreshing(true);
       try {
         const response = await fetch(`/api/scanner?${params.toString()}`, {
           cache: "no-store",
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
         });
         const body = (await response.json()) as ScannerResponse & {
           error?: string;
         };
-        if (gen !== fetchGen.current || activeReplayRef.current) return null;
+        if (controller.signal.aborted || activeReplayRef.current) return null;
         if (!response.ok) throw new Error(body.error ?? "Scanner unavailable");
         setPayload(body);
         setError(null);
@@ -242,8 +246,14 @@ export function ScannerWorkspace({
           );
         });
         return body;
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          setError(err instanceof Error ? err.message : "Scanner unavailable");
+        }
+        return null;
       } finally {
-        if (gen === fetchGen.current) {
+        if (liveRequest.current === controller) {
+          liveRequest.current = null;
           setLoading(false);
           setRefreshing(false);
         }
@@ -265,28 +275,32 @@ export function ScannerWorkspace({
 
   useEffect(() => {
     if (activeReplayAt) return;
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      void load().catch((err: unknown) => {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Scanner unavailable");
-        }
-      });
-    }, 0);
+    const timer = window.setTimeout(() => void load(), 0);
     return () => {
-      cancelled = true;
       window.clearTimeout(timer);
+      liveRequest.current?.abort();
+      liveRequest.current = null;
     };
   }, [activeReplayAt, load]);
 
   useEffect(() => {
     if (activeReplayAt) return;
     const seconds = Math.max(payload?.pollSeconds ?? 8, 4);
-    const timer = window.setInterval(() => {
-      void load().catch(() => undefined);
-    }, seconds * 1000);
-    return () => window.clearInterval(timer);
-  }, [activeReplayAt, load, payload?.pollSeconds]);
+    function poll() {
+      // Keep explicitly unlocked alerts working when the desk is in another tab.
+      if (document.hidden && !(audioEnabled && audioUnlocked.current)) return;
+      void load({ background: true });
+    }
+    function onVisible() {
+      if (!document.hidden) poll();
+    }
+    const timer = window.setInterval(poll, seconds * 1000);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [activeReplayAt, audioEnabled, load, payload?.pollSeconds]);
 
   useEffect(() => {
     const params = new URLSearchParams(searchParams.toString());
@@ -501,9 +515,7 @@ export function ScannerWorkspace({
           setReplayAt("");
           return;
         }
-        void load({ refresh: true }).catch((err: unknown) => {
-          setError(err instanceof Error ? err.message : "Scanner unavailable");
-        });
+        void load({ refresh: true });
       }
       if (event.key.toLowerCase() === "s") {
         event.preventDefault();
@@ -655,7 +667,8 @@ export function ScannerWorkspace({
       };
       if (requestGen !== replayGen.current) return;
       activeReplayRef.current = requestedAt;
-      fetchGen.current += 1;
+      liveRequest.current?.abort();
+      liveRequest.current = null;
       setPayload((current) =>
         current ? { ...current, snapshot: body.snapshot } : current,
       );
@@ -794,6 +807,8 @@ export function ScannerWorkspace({
               <div className="flex flex-wrap items-center justify-end gap-2">
                 {activeReplayAt ? (
                   <Badge tone="warn">Replay</Badge>
+                ) : error ? (
+                  <Badge tone="warn">Last snapshot · refresh failed</Badge>
                 ) : (
                   <StatusIndicator
                     kind={freshnessKind(snapshot)}

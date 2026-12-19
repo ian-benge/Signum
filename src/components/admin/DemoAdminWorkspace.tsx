@@ -1,6 +1,12 @@
 "use client";
 
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   AdminSectionNav,
@@ -264,6 +270,8 @@ function SectionIntro({ section }: { section: AdminSectionKey }) {
   );
 }
 
+const subscribeToHydration = () => () => {};
+
 export default function DemoAdminWorkspace({
   children,
 }: {
@@ -272,6 +280,12 @@ export default function DemoAdminWorkspace({
   const searchParams = useSearchParams();
   const router = useRouter();
   const section = normalizeAdminSection(searchParams.get("tab"));
+  // The server can paint these controls before their click handlers are attached.
+  const hydrated = useSyncExternalStore(
+    subscribeToHydration,
+    () => true,
+    () => false,
+  );
 
   const [inviteEmail, setInviteEmail] = useState("");
   const [invitePending, setInvitePending] = useState(false);
@@ -810,7 +824,7 @@ export default function DemoAdminWorkspace({
                     type="button"
                     size="sm"
                     variant="secondary"
-                    disabled={marketAction !== null}
+                    disabled={!hydrated || marketAction !== null}
                     aria-busy={marketAction === "status"}
                     onClick={() => void loadMarketDataStatus()}
                   >
@@ -822,7 +836,7 @@ export default function DemoAdminWorkspace({
                     type="button"
                     size="sm"
                     variant="primary"
-                    disabled={marketAction !== null}
+                    disabled={!hydrated || marketAction !== null}
                     aria-busy={marketAction === "refresh"}
                     onClick={() => void retryMarketRefresh()}
                   >

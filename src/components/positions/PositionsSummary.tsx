@@ -1,35 +1,30 @@
 "use client";
 
-import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Panel } from "@/components/ui/Panel";
 import { PortfolioPnlChart } from "@/components/positions/PortfolioPnlChart";
 import { BookPnlWindowToggle } from "@/components/positions/PositionsPrivacy";
+import type { BookLedgerLoad } from "@/components/positions/useBookLedger";
 import {
   useHideValues,
   usePositionsPrivacy,
 } from "@/components/positions/privacy-context";
-import {
-  MoneyValue,
-  ShareValue,
-  SignedValue,
-  SideLabel,
-  toneClass,
-} from "@/components/positions/display";
+import { MoneyValue, SignedValue } from "@/components/positions/display";
 import { cn } from "@/lib/utils/cn";
-import { displayPositionTicker, positionUnderlying } from "@/lib/positions/option-symbol";
-import { formatCurrency, formatSignedPercent, formatQuantity } from "@/lib/utils/format";
+import { formatSignedPercent } from "@/lib/utils/format";
 import {
   BOOK_PNL_WINDOW_LABELS,
   bookPnlForWindow,
   clampBookPnlWindow,
-  contributorsForWindow,
   pnlWindowsForBook,
+  type BookPnlWindow,
 } from "@/lib/positions/value-privacy";
 import { isOwnPositionsBook } from "@/lib/positions/privacy";
-import type { NamedContributor, PositionsSnapshot } from "@/lib/positions/types";
+import { bookLedgerDays, buildBookLedger, realizedLedgerSeries, type BookLedger } from "@/lib/positions/book-ledger";
+import { chicagoDateString } from "@/lib/scheduling/chicago-schedule";
+import type { PositionsSnapshot } from "@/lib/positions/types";
 
 function Metric({
   label,
@@ -60,107 +55,6 @@ function Metric({
           {hint}
         </p>
       ) : null}
-    </div>
-  );
-}
-
-function ContributorList({
-  label,
-  rows,
-  onInspect,
-}: {
-  label: string;
-  rows: NamedContributor[];
-  onInspect?: (id: string) => void;
-}) {
-  return (
-    <div className="min-w-0">
-      <p className="text-[11px] text-[var(--ib-text-muted)]">{label}</p>
-      <ul className="mt-1.5 space-y-2">
-        {rows.length ? (
-          rows.map((row) => (
-            <li
-              key={row.id}
-              className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-0.5 font-mono text-[12px]"
-            >
-              <span
-                className="min-w-0 truncate text-[var(--ib-text-primary)]"
-                title={row.ticker}
-              >
-                {onInspect ? (
-                  <button
-                    type="button"
-                    className="truncate hover:text-[var(--ib-maroon-300)] hover:underline"
-                    aria-label={`Inspect ${displayPositionTicker(row.ticker)}`}
-                    onClick={() => onInspect(row.id)}
-                  >
-                    {displayPositionTicker(row.ticker)}
-                  </button>
-                ) : (
-                  <Link
-                    href={`/news?ticker=${encodeURIComponent(positionUnderlying(row.ticker))}`}
-                    className="hover:text-[var(--ib-maroon-300)] hover:underline"
-                  >
-                    {displayPositionTicker(row.ticker)}
-                  </Link>
-                )}
-              </span>
-              <SignedValue value={row.pnl} compact className="justify-self-end" />
-              <span className="col-start-1">
-                <SideLabel side={row.side} />
-              </span>
-            </li>
-          ))
-        ) : (
-          <li className="text-[12px] text-[var(--ib-text-muted)]">None</li>
-        )}
-      </ul>
-    </div>
-  );
-}
-
-function ExposureBar({
-  long,
-  short,
-  flat = false,
-}: {
-  long: number | null;
-  short: number | null;
-  flat?: boolean;
-}) {
-  const longValue = long ?? 0;
-  const shortValue = short ?? 0;
-  const total = longValue + shortValue;
-  if (total <= 0) {
-    return (
-      <p className="text-[12px] text-[var(--ib-text-muted)]">
-        {flat
-          ? "Flat · no open exposure."
-          : "Exposure unavailable until marks arrive."}
-      </p>
-    );
-  }
-  const longPct = (longValue / total) * 100;
-  return (
-    <div>
-      <div className="flex h-2 overflow-hidden rounded-[2px] bg-[var(--ib-surface-inset)]">
-        <span
-          className="bg-[var(--market-positive)]"
-          style={{ width: `${longPct}%` }}
-        />
-        <span
-          className="bg-[var(--market-negative)]"
-          style={{ width: `${100 - longPct}%` }}
-        />
-      </div>
-      <div className="mt-2 flex justify-between font-mono text-[11px]">
-        <span className="flex items-center gap-1.5 text-[var(--market-positive)]">
-          Long <MoneyValue value={long} compact />
-        </span>
-        <span className="flex items-center gap-1.5 text-[var(--market-negative)]">
-          Short <MoneyValue value={short} compact />
-        </span>
-      </div>
     </div>
   );
 }
@@ -227,10 +121,12 @@ export function LockedOwnerPnlStrip({
 
 export function PositionsMetricsStrip({
   snapshot,
+  bookLedger,
   onAccountValueChange,
   savingAccountValue = false,
 }: {
   snapshot: PositionsSnapshot;
+  bookLedger?: BookLedgerLoad | null;
   onAccountValueChange?: (value: number | null) => void;
   savingAccountValue?: boolean;
 }) {
@@ -238,6 +134,7 @@ export function PositionsMetricsStrip({
     <PositionsMetricsStripInner
       key={`${snapshot.bookId}:${snapshot.ownerId}:${String(snapshot.accountValue)}`}
       snapshot={snapshot}
+      bookLedger={bookLedger}
       onAccountValueChange={onAccountValueChange}
       savingAccountValue={savingAccountValue}
     />
@@ -246,10 +143,12 @@ export function PositionsMetricsStrip({
 
 function PositionsMetricsStripInner({
   snapshot,
+  bookLedger,
   onAccountValueChange,
   savingAccountValue = false,
 }: {
   snapshot: PositionsSnapshot;
+  bookLedger?: BookLedgerLoad | null;
   onAccountValueChange?: (value: number | null) => void;
   savingAccountValue?: boolean;
 }) {
@@ -258,7 +157,24 @@ function PositionsMetricsStripInner({
   const summary = snapshot.summary;
   const ownBook = isOwnPositionsBook(snapshot);
   const pnlWindow = clampBookPnlWindow(storedWindow, ownBook);
-  const windowed = bookPnlForWindow(snapshot, pnlWindow);
+  const ledger = bookLedger?.kind === "ready" ? bookLedger.ledger : undefined;
+  const waitingForLedger = Boolean(bookLedger && !ledger && pnlWindow !== "1d");
+  const windowed = bookPnlForWindow(snapshot, pnlWindow, ledger);
+  const qualityLedger = useMemo(() => {
+    if (bookLedger) return ledger;
+    return buildBookLedger(
+      snapshot.positions.filter((lot) => lot.status === "closed"),
+      0,
+      chicagoDateString(new Date(snapshot.asOf)),
+    );
+  }, [bookLedger, ledger, snapshot.asOf, snapshot.positions]);
+  const pnlPath = ledger ? realizedLedgerSeries(ledger, pnlWindow) : snapshot.series;
+  const totalFees = ledger
+    ? ledger.days.reduce((total, day) => total + day.fees, ledger.accountFees)
+    : bookLedger ? null : summary.fees;
+  const closedCount = qualityLedger
+    ? bookLedgerDays(qualityLedger, pnlWindow).reduce((total, day) => total + day.closedCount, 0)
+    : null;
   const today = bookPnlForWindow(snapshot, "1d");
   const lifetimeWindow = pnlWindow === "max";
   const showSeparateToday = pnlWindow !== "1d";
@@ -309,9 +225,11 @@ function PositionsMetricsStripInner({
           <Badge className="max-sm:hidden" tone={flat ? "neutral" : "info"}>
             {flat ? "Flat" : `${summary.openCount} open`}
           </Badge>
-          <span className="hidden text-xs text-[var(--ib-text-muted)] md:inline">
-            {summary.closedCount} closed
-          </span>
+          {closedCount != null ? (
+            <span className="hidden text-xs text-[var(--ib-text-muted)] md:inline">
+              {closedCount} closed
+            </span>
+          ) : null}
           <BookPnlWindowToggle
             windows={pnlWindowsForBook(ownBook)}
             value={pnlWindow}
@@ -346,9 +264,11 @@ function PositionsMetricsStripInner({
               ? "Total P&L (with fees)"
               : `P&L (${BOOK_PNL_WINDOW_LABELS[pnlWindow]})`
           }
-          hint={lifetimeWindow || pnlWindow === "1d" ? windowed.hint : "Based on recorded fills"}
+          hint={waitingForLedger
+            ? bookLedger?.kind === "error" ? "Saved P&L is unavailable. Refresh to retry." : "Loading saved trades…"
+            : windowed.hint}
         >
-          <div className="flex flex-wrap items-baseline gap-x-2">
+          {waitingForLedger ? <span role="status" aria-label={bookLedger?.kind === "error" ? "Saved P&L unavailable" : "Loading saved P&L"}>—</span> : <div className="flex flex-wrap items-baseline gap-x-2">
             <SignedValue
               value={
                 lifetimeWindow
@@ -364,7 +284,7 @@ function PositionsMetricsStripInner({
                 className="text-[12px] sm:text-[13px]"
               />
             )}
-          </div>
+          </div>}
         </Metric>
         {!flat ? (
           <Metric label="Portfolio" hint={accountHint}>
@@ -419,12 +339,12 @@ function PositionsMetricsStripInner({
             <div className="-mx-3 grid grid-cols-2 sm:grid-flow-col sm:auto-cols-fr sm:grid-cols-none">
               {lifetimeWindow ? (
                 <Metric label="P&L (before fees)" hint="Before commissions and account fees">
-                  <SignedValue value={windowed.beforeFees} compact />
+                  <SignedValue value={waitingForLedger ? null : windowed.beforeFees} compact />
                 </Metric>
               ) : null}
               {ownBook ? (
                 <Metric label="Total fees" hint="All recorded fees, regardless of window">
-                  <MoneyValue value={summary.fees} compact />
+                  <MoneyValue value={totalFees} compact />
                 </Metric>
               ) : null}
               {!flat ? (
@@ -500,304 +420,73 @@ function PositionsMetricsStripInner({
           </p>
         </form>
       ) : null}
+      <ClosedBookQuality ledger={qualityLedger} pnlWindow={pnlWindow} ownBook={ownBook} />
+      <div className="border-t border-[var(--ib-border-subtle)] px-3 py-2">
+        {bookLedger && !ledger ? (
+          <p role="status" className="text-xs text-[var(--ib-text-muted)]">
+            {bookLedger.kind === "error" ? "Saved P&L chart unavailable." : "Loading saved P&L chart…"}
+          </p>
+        ) : (
+          <PortfolioPnlChart
+            key={pnlWindow}
+            series={pnlPath}
+            positions={snapshot.positions}
+            asOf={snapshot.asOf}
+            pnlWindow={pnlWindow}
+            realizedOnly={Boolean(ledger)}
+          />
+        )}
+      </div>
     </Panel>
   );
 }
 
-export function PastPositionsMetrics({
-  snapshot,
+function ClosedBookQuality({
+  ledger,
+  pnlWindow,
+  ownBook,
 }: {
-  snapshot: PositionsSnapshot;
+  ledger?: BookLedger;
+  pnlWindow: BookPnlWindow;
+  ownBook: boolean;
 }) {
-  const hideValues = useHideValues();
-  const summary = snapshot.summary;
-  return (
-    <div className="grid grid-cols-2 border-b border-[var(--ib-border-subtle)] sm:grid-cols-4">
-      <Metric
-        label="Realized return"
-        hint={
-          summary.closedCostBasis == null
-            ? "Closed cost unavailable"
-            : hideValues
-              ? "Versus closed cost basis"
-              : `Cost ${formatCurrency(summary.closedCostBasis, { compact: true })}`
-        }
-      >
-        <SignedValue value={summary.realizedReturnPercent} kind="percent" />
-      </Metric>
-      <Metric label="Closed lots" hint="Fully exited sleeves">
-        {summary.closedCount}
-      </Metric>
-      <Metric
-        label="Hit rate"
-        hint={
-          summary.hitRateSampleSize
-            ? `${summary.hitRateSampleSize} closed lots`
-            : "Winning closed lots"
-        }
-      >
-        {summary.closedHitRate == null && summary.hitRate == null
-          ? "—"
-          : `${(summary.closedHitRate ?? summary.hitRate)!.toFixed(0)}% of ${summary.hitRateSampleSize || summary.closedCount} lots`}
-      </Metric>
-      <Metric
-        label="Avg hold"
-        hint="Calendar days, closed lots"
-        className="sm:last:border-r-0"
-      >
-        {summary.closedAverageHoldingDays == null &&
-        summary.averageHoldingDays == null
-          ? "—"
-          : `${formatQuantity(summary.closedAverageHoldingDays ?? summary.averageHoldingDays)}d`}
-      </Metric>
-    </div>
-  );
-}
-
-export function PositionsAttribution({
-  snapshot,
-  defaultOpen = true,
-  onInspect,
-}: {
-  snapshot: PositionsSnapshot;
-  defaultOpen?: boolean;
-  onInspect?: (id: string) => void;
-}) {
-  const summary = snapshot.summary;
-  const flat = summary.openCount === 0;
-  const { pnlWindow: storedWindow } = usePositionsPrivacy();
-  const pnlWindow = clampBookPnlWindow(
-    storedWindow,
-    isOwnPositionsBook(snapshot),
-  );
-  const [open, setOpen] = useState(defaultOpen);
-  const windowedContributors = useMemo(() => {
-    if (!open) return null;
-    // Longer open-lot windows require history the compact snapshot doesn't carry.
-    if (!flat && pnlWindow !== "max" && pnlWindow !== "1d") {
-      if (pnlWindow === "3m" || pnlWindow === "ytd") return null;
-      const required = pnlWindow === "1w" ? 6 : 22;
-      if (snapshot.positions.some((row) =>
-        row.status === "open" && (snapshot.history[row.ticker.toUpperCase()]?.length ?? 0) < required,
-      )) return null;
-    }
-    return contributorsForWindow(snapshot.positions, pnlWindow, snapshot.asOf);
-  }, [flat, open, pnlWindow, snapshot]);
-  const showMix = summary.byAssetType.length > 1;
+  const days = ledger ? bookLedgerDays(ledger, pnlWindow) : [];
+  const quality = days.reduce((total, day) => ({
+    count: total.count + day.closedCount,
+    wins: total.wins + day.winCount,
+    losses: total.losses + day.lossCount,
+    winnerPnl: total.winnerPnl + day.winnerPnl,
+    loserPnl: total.loserPnl + day.loserPnl,
+  }), { count: 0, wins: 0, losses: 0, winnerPnl: 0, loserPnl: 0 });
+  const realizedPnl = (window: BookPnlWindow) =>
+    ledger ? bookLedgerDays(ledger, window).reduce(
+      (total, day) => total + day.gross - day.fees, 0,
+    ) : null;
 
   return (
-    <Panel
-      title="Exposure & attribution"
-      description={
-        flat
-          ? "Closed-lot quality and the book P&L path from fills."
-          : "Long/short mix, top contributors, and the book P&L path from fills."
-      }
-      bodyClassName="p-0"
-      actions={
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={() => setOpen((value) => !value)}
-          className="font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--ib-text-muted)] hover:text-[var(--ib-text-primary)]"
-        >
-          {open ? "Hide" : "Show"}
-        </button>
-      }
-    >
-      {open ? (
-      <>
-      <div className="grid gap-0 lg:grid-cols-2">
-        <div className="border-b border-[var(--ib-border-subtle)] p-3 lg:border-b-0 lg:border-r">
-          <p className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--ib-text-muted)]">
-            {flat ? "Closed-book quality" : "Long / short exposure"}
-          </p>
-          {flat ? null : (
-            <div className="mt-3">
-              <ExposureBar
-                long={summary.longExposure}
-                short={summary.shortExposure}
-                flat={flat}
-              />
-            </div>
-          )}
-          <dl className="mt-3 grid grid-cols-2 gap-2 text-[12px]">
-            {flat ? (
-              <>
-                <div>
-                  <dt className="text-[var(--ib-text-muted)]">Hit rate</dt>
-                  <dd className="font-mono">
-                    {summary.closedHitRate == null && summary.hitRate == null
-                      ? "—"
-                      : `${(summary.closedHitRate ?? summary.hitRate)!.toFixed(0)}% of ${summary.hitRateSampleSize || summary.closedCount}`}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[var(--ib-text-muted)]">Avg hold</dt>
-                  <dd className="font-mono">
-                    {summary.closedAverageHoldingDays == null &&
-                    summary.averageHoldingDays == null
-                      ? "—"
-                      : `${formatQuantity(summary.closedAverageHoldingDays ?? summary.averageHoldingDays)}d`}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[var(--ib-text-muted)]">Avg winner</dt>
-                  <dd>
-                    <SignedValue value={summary.averageWinner} compact />
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[var(--ib-text-muted)]">Avg loser</dt>
-                  <dd>
-                    <SignedValue value={summary.averageLoser} compact />
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[var(--ib-text-muted)]">1W P&L</dt>
-                  <dd>
-                    <SignedValue value={summary.change1wPnl} compact />
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[var(--ib-text-muted)]">1M P&L</dt>
-                  <dd>
-                    <SignedValue value={summary.change1mPnl} compact />
-                  </dd>
-                </div>
-              </>
-            ) : (
-              <>
-            <div>
-              <dt className="text-[var(--ib-text-muted)]">Long names</dt>
-              <dd className="font-mono">{summary.longCount}</dd>
-            </div>
-            <div>
-              <dt className="text-[var(--ib-text-muted)]">Short names</dt>
-              <dd className="font-mono">{summary.shortCount}</dd>
-            </div>
-            <div>
-              <dt className="text-[var(--ib-text-muted)]">L/S ratio</dt>
-              <dd className="font-mono">
-                {summary.longShortRatio != null
-                  ? `${summary.longShortRatio.toFixed(2)}x`
-                  : summary.shortCount === 0 && summary.longCount > 0
-                    ? "Long only"
-                    : summary.longCount === 0 && summary.shortCount > 0
-                      ? "Short only"
-                      : "—"}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-[var(--ib-text-muted)]">Quoted</dt>
-              <dd className="font-mono">
-                {`${summary.quotedCount}/${summary.openCount} open`}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-[var(--ib-text-muted)]">Hit rate</dt>
-              <dd className="font-mono">
-                {summary.hitRate == null
-                  ? "—"
-                  : `${summary.hitRate.toFixed(0)}% of ${summary.hitRateSampleSize}`}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-[var(--ib-text-muted)]">Avg hold</dt>
-              <dd className="font-mono">
-                {summary.averageHoldingDays == null
-                  ? "—"
-                  : `${formatQuantity(summary.averageHoldingDays)}d`}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-[var(--ib-text-muted)]">Avg winner</dt>
-              <dd>
-                <SignedValue value={summary.averageWinner} compact />
-              </dd>
-            </div>
-            <div>
-              <dt className="text-[var(--ib-text-muted)]">Avg loser</dt>
-              <dd>
-                <SignedValue value={summary.averageLoser} compact />
-              </dd>
-            </div>
-            <div>
-              <dt className="text-[var(--ib-text-muted)]">Top weight</dt>
-              <dd>
-                <ShareValue value={summary.largestWeight} />
-              </dd>
-            </div>
-              </>
-            )}
-            {showMix
-              ? summary.byAssetType.slice(0, 2).map((slice) => (
-                  <div key={slice.key}>
-                    <dt className="text-[var(--ib-text-muted)]">{slice.label}</dt>
-                    <dd className="font-mono">
-                      {slice.weight == null ? "—" : `${slice.weight.toFixed(0)}%`}
-                    </dd>
-                  </div>
-                ))
-              : null}
-          </dl>
-        </div>
-
-        <div className="p-3">
-          <p className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--ib-text-muted)]">
-            Contributors
-          </p>
-          {windowedContributors ? (
-          <div className="mt-3 space-y-4">
-            <ContributorList
-              label={`Winners (${BOOK_PNL_WINDOW_LABELS[pnlWindow]})`}
-              rows={windowedContributors.winners}
-              onInspect={onInspect}
-            />
-            <ContributorList
-              label={`Losers (${BOOK_PNL_WINDOW_LABELS[pnlWindow]})`}
-              rows={windowedContributors.losers}
-              onInspect={onInspect}
-            />
-          </div>
-          ) : (
-            <p className="mt-2 text-xs text-[var(--ib-text-secondary)]">
-              Insufficient price history for {BOOK_PNL_WINDOW_LABELS[pnlWindow]} attribution.
-            </p>
-          )}
-          {summary.byStrategy.length ? (
-            <ul className="mt-3 space-y-1 border-t border-[var(--ib-border-subtle)] pt-2">
-              {summary.byStrategy.slice(0, 4).map((slice) => (
-                <li
-                  key={slice.key}
-                  className="flex items-center justify-between font-mono text-[11px] text-[var(--ib-text-secondary)]"
-                >
-                  <span>{slice.label}</span>
-                  <span className="flex items-center gap-2">
-                    <MoneyValue value={slice.value} compact />
-                    {slice.weight == null ? null : (
-                      <span className={toneClass(slice.weight)}>
-                        <ShareValue value={slice.weight} />
-                      </span>
-                    )}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </div>
+    <section aria-label="Closed-book quality" className="border-t border-[var(--ib-border-subtle)]">
+      <h3 className="px-3 pt-2 text-xs font-medium text-[var(--ib-text-secondary)]">
+        Closed-book quality
+      </h3>
+      <div className="grid grid-cols-2 min-[420px]:grid-cols-3 sm:grid-cols-5">
+        <Metric label="Hit rate">
+          {quality.count ? `${Math.round((quality.wins / quality.count) * 100)}%` : "—"}
+        </Metric>
+        <Metric label="Avg winner">
+          <SignedValue value={quality.wins ? quality.winnerPnl / quality.wins : null} compact />
+        </Metric>
+        <Metric label="Avg loser">
+          <SignedValue value={quality.losses ? quality.loserPnl / quality.losses : null} compact />
+        </Metric>
+        <Metric label="1W P&L">
+          <SignedValue value={realizedPnl("1w")} compact />
+        </Metric>
+        {ownBook ? (
+          <Metric label="1M P&L">
+            <SignedValue value={realizedPnl("1m")} compact />
+          </Metric>
+        ) : null}
       </div>
-
-      <div className="border-t border-[var(--ib-border-subtle)] p-3">
-        <PortfolioPnlChart
-          series={snapshot.series}
-          positions={snapshot.positions}
-          asOf={snapshot.asOf}
-          pnlWindow={pnlWindow}
-        />
-      </div>
-      </>
-      ) : null}
-    </Panel>
+    </section>
   );
 }

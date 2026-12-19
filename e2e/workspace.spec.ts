@@ -9,6 +9,8 @@ test.describe("research workspace interactions", () => {
   test("command search navigates by keyboard", async ({ page }) => {
     await demoLogin(page, "member");
 
+    // The streamed document can finish loading before the shell hydrates.
+    await expect(page.locator('time[title^="Desk clock"][datetime]')).toBeVisible();
     await page.keyboard.press(
       process.platform === "darwin" ? "Meta+K" : "Control+K",
     );
@@ -55,14 +57,7 @@ test.describe("research workspace interactions", () => {
 
     await commandInput.press("Enter");
     await expect(page).toHaveURL(/\/dashboard\?symbol=TSLA/);
-    await expect(
-      page
-        .locator("#primary-market-chart-panel")
-        .getByText("TSLA", {
-          exact: true,
-        })
-        .first(),
-    ).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "TSLA price chart" })).toBeVisible();
   });
 
   test("material news search is a first-class workspace", async ({ page }) => {
@@ -105,9 +100,9 @@ test.describe("research workspace interactions", () => {
     ).toBeVisible();
     await expect(
       page.getByRole("heading", { name: "Name in focus" }),
-    ).toBeVisible();
+    ).toHaveCount(0);
     await expect(
-      page.getByRole("region", { name: "Material movers" }),
+      page.getByRole("region", { name: "Daily gainers and losers" }),
     ).toBeVisible();
 
     const watchlistIwm = page
@@ -158,28 +153,22 @@ test.describe("research workspace interactions", () => {
     await expect(page).toHaveURL(/ticker=IREN/);
   });
 
-  test("member can queue a firm-wide brief without opening an unfinished report", async ({
+  test("member can queue a fixture brief via the API while the dashboard stays on market data", async ({
     page,
   }) => {
     await demoLogin(page, "member");
 
-    await page
-      .getByRole("button", { name: "Generate brief", exact: true })
-      .click();
-    const dialog = page.getByRole("dialog", { name: "Generate brief" });
-    await expect(dialog).toBeVisible();
-    await expect(dialog.getByText(/session-only fixture job/i)).toBeVisible();
-
-    await dialog.getByRole("radio", { name: "Close / Postmarket" }).check();
-    await dialog.getByRole("button", { name: "Queue firm-wide brief" }).click();
-
-    await expect(
-      dialog.getByRole("heading", { name: "Request accepted" }),
-    ).toBeVisible();
-    await expect(dialog.getByText("queued", { exact: true })).toBeVisible();
-    await expect(
-      dialog.getByRole("link", { name: "Open Research Archive" }),
-    ).toBeVisible();
+    await expect(page.getByRole("button", { name: /^generate brief$/i })).toHaveCount(0);
+    const response = await page.request.post("/api/reports", {
+      data: { edition: "close_postmarket", reason: "on_demand" },
+    });
+    expect(response.status()).toBe(200);
+    expect(await response.json()).toMatchObject({
+      id: expect.stringMatching(/^rpt-demo-ondemand-/),
+      status: "queued",
+      edition: "close_postmarket",
+      demo: true,
+    });
     await expect(page).toHaveURL(/\/dashboard$/);
   });
 
@@ -330,7 +319,13 @@ test.describe("research workspace interactions", () => {
     await dialog.getByLabel("Shares / contracts").fill("40");
     await dialog.getByLabel("Entry price").fill("95.4");
     await dialog.getByLabel("Strategy (optional)").fill("Rates overlay");
+    const created = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/api/positions" &&
+        response.request().method() === "POST",
+    );
     await dialog.getByRole("button", { name: "Add to book" }).click();
+    expect((await created).ok()).toBe(true);
     await expect(
       page.getByText("Position added to this session", { exact: false }),
     ).toBeVisible();
@@ -341,6 +336,14 @@ test.describe("research workspace interactions", () => {
     await page.getByRole("button", { name: /IEF/ }).first().click();
     const iefInspector = page.getByRole("region", { name: /IEF lot blotter/i });
     await expect(iefInspector).toBeVisible();
+    await iefInspector.getByRole("button", { name: "Edit", exact: true }).click();
+    const edit = page.getByRole("dialog");
+    await edit.getByLabel("Entry date").fill("2026-08-03");
+    await edit.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByText("Session position updated.")).toBeVisible();
+    await iefInspector.getByRole("button", { name: "Edit", exact: true }).click();
+    await expect(edit.getByLabel("Entry date")).toHaveValue("2026-08-03");
+    await edit.getByRole("button", { name: "Close position form" }).click();
     await iefInspector.getByRole("button", { name: "Close position" }).click();
     await iefInspector.getByLabel("Quantity to close").fill("10");
     await iefInspector
@@ -373,12 +376,11 @@ test.describe("research workspace interactions", () => {
     await expect(
       page.getByRole("region", { name: "Positions table", exact: true }),
     ).toContainText("+$456.00");
-    await expect(
-      page.getByRole("region", { name: "Past positions table" }),
-    ).toContainText("QQQ");
-    await expect(
-      page.getByRole("region", { name: "Past positions table" }),
-    ).toContainText("NVDA");
+    // Teammate books clamp Max to one week. The older demo fills remain on the tape.
+    await expect(page.getByRole("button", { name: "1W", exact: true, pressed: true })).toBeVisible();
+    const past = page.getByRole("region", { name: "Past positions table" });
+    await expect(past).not.toContainText("QQQ");
+    await expect(past).not.toContainText("NVDA");
     await expect(
       page.getByRole("region", { name: "Entries and exits" }),
     ).toContainText("QQQ");

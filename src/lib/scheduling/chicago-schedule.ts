@@ -347,6 +347,9 @@ export function nextEditionLabel(
     return "Premarket · 7:30 a.m. CT";
   }
   const premarket = sessionTimingFor(tradingDate, "premarket", overrides);
+  if (now.getTime() < premarket.publishAfter.getTime()) {
+    return "Premarket · 7:30 a.m. CT";
+  }
   const midday = sessionTimingFor(tradingDate, "midday", overrides);
   const close = sessionTimingFor(
     tradingDate,
@@ -366,9 +369,6 @@ export function nextEditionLabel(
       return `Close / Postmarket · ${local} CT (early close)`;
     }
     return "Close / Postmarket · 4:00 p.m. CT";
-  }
-  if (now.getTime() < premarket.publishAfter.getTime() + 24 * 60 * 60_000) {
-    return "Premarket · 7:30 a.m. CT";
   }
   return "Premarket · 7:30 a.m. CT";
 }

@@ -1,58 +1,32 @@
-import { BRAND, BRAND_COLORS } from "@/lib/brand";
-import { cn } from "@/lib/utils/cn";
+import { BRAND, SIGNUM_LETTERING_PATH, SIGNUM_SYMBOL_PATH } from "@/lib/brand";
 
-type SignumMarkProps = {
-  size?: number;
-  className?: string;
-  title?: string;
-  fill?: string;
-  accent?: string;
-  tick?: string;
-  decorative?: boolean;
-};
-
-/** Two folded signals form the S, with the same geometry at favicon scale. */
 export function SignumMark({
-  size = 32,
+  size,
+  wordmark = false,
   className,
-  title = BRAND.name,
-  fill = "var(--signum-800)",
-  accent = "var(--signum-accent)",
-  tick = "#fff",
-  decorative = false,
-}: SignumMarkProps) {
+  color = "currentColor",
+}: {
+  size: number;
+  wordmark?: boolean;
+  className?: string;
+  color?: string;
+}) {
   return (
     <svg
       width={size}
-      height={size}
-      viewBox="0 0 32 32"
-      className={cn("shrink-0", className)}
-      role={decorative ? undefined : "img"}
-      aria-hidden={decorative ? true : undefined}
-      aria-label={decorative ? undefined : title}
-    >
-      <rect width="32" height="32" rx="7" fill={fill} />
-      <path d="M5 15 13 6h14l-4 5H15l-4 4Z" fill={accent} />
-      <path d="M5 15h16l6 2H11Z" fill={tick} />
-      <path d="M27 17 19 26H5l4-5h8l4-4Z" fill={tick} />
-    </svg>
-  );
-}
-
-/** Hex-only mark for ImageResponse / environments without CSS variables. */
-export function SignumMarkStatic({
-  size = 32,
-  className,
-  title = BRAND.name,
-}: Pick<SignumMarkProps, "size" | "className" | "title">) {
-  return (
-    <SignumMark
-      size={size}
+      height={wordmark ? Math.round(size * 14 / 96) : size}
+      viewBox={wordmark ? "0 0 96 14" : "-1 -8.5 30 30"}
       className={className}
-      title={title}
-      fill={BRAND_COLORS.markFill}
-      accent={BRAND_COLORS.markAccent}
-      tick={BRAND_COLORS.markTick}
-    />
+      role="img"
+      aria-label={BRAND.name}
+      fill="none"
+      stroke={color}
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d={SIGNUM_SYMBOL_PATH} />
+      {wordmark ? <path d={SIGNUM_LETTERING_PATH} /> : null}
+    </svg>
   );
 }
