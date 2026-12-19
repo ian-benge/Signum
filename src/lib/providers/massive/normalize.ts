@@ -82,6 +82,7 @@ export const MassiveSnapshotsResponseSchema = z.object({
 export const MassiveAggsResponseSchema = z.object({
   status: z.string().optional(),
   ticker: z.string().optional(),
+  adjusted: z.boolean().optional(),
   resultsCount: z.number().optional(),
   results: z.array(AggBarSchema).optional(),
 });

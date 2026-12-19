@@ -474,18 +474,19 @@ function finnhubSlot(provider: FinnhubMarketDataProvider): Slot {
 function pickProvider(
   env: Env,
   id: string,
+  fetchImpl?: typeof fetch,
 ): (CapabilityKeyedProvider & { legacy?: MarketDataProvider }) | null {
   if (id === "alpaca") {
-    const p = AlpacaMarketDataProvider.fromEnv(env);
+    const p = AlpacaMarketDataProvider.fromEnv(env, fetchImpl);
     return p ? alpacaSlot(p) : null;
   }
   if (id === "massive") {
-    const p = MassiveMarketDataProvider.fromEnv(env);
+    const p = MassiveMarketDataProvider.fromEnv(env, fetchImpl);
     return p ? massiveSlot(p) : null;
   }
   if (id === "finnhub" && env.FINNHUB_API_KEY) {
     return finnhubSlot(
-      new FinnhubMarketDataProvider({ apiKey: env.FINNHUB_API_KEY }),
+      new FinnhubMarketDataProvider({ apiKey: env.FINNHUB_API_KEY, fetchImpl }),
     );
   }
   return null;
@@ -495,13 +496,14 @@ function pickProvider(
 export function createMarketDataRouter(
   env: Env,
   onHealthEvent?: (event: ProviderHealthEvent) => void,
+  fetchImpl?: typeof fetch,
 ): MarketDataRouter | null {
   const primaryId = env.MARKET_DATA_PRIMARY;
   const fallbackId =
     env.MARKET_DATA_FALLBACK === "none" ? null : env.MARKET_DATA_FALLBACK;
 
-  const primary = pickProvider(env, primaryId);
-  const fallback = fallbackId ? pickProvider(env, fallbackId) : null;
+  const primary = pickProvider(env, primaryId, fetchImpl);
+  const fallback = fallbackId ? pickProvider(env, fallbackId, fetchImpl) : null;
 
   if (!primary && !fallback) return null;
 

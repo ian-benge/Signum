@@ -248,15 +248,28 @@ export class MassiveMarketDataProvider implements MarketDataProvider {
         adjusted: req.adjusted === false ? "false" : "true",
         sort: "asc",
         limit: req.limit != null ? String(req.limit) : "50000",
-        include_extended_hours: "true",
+        include_extended_hours: req.regularOnly ? "false" : "true",
       },
     );
     const parsed = MassiveAggsResponseSchema.parse(raw);
+    if (parsed.ticker !== undefined && parsed.ticker.toUpperCase() !== symbol) {
+      throw new Error("Massive bar response symbol mismatch");
+    }
+    if (parsed.adjusted !== undefined && parsed.adjusted !== (req.adjusted !== false)) {
+      throw new Error("Massive bar response adjustment mismatch");
+    }
+    if (parsed.results?.some((bar) => bar.t == null || bar.t <= 0)) {
+      throw new Error("Missing Massive bar timestamp");
+    }
     const ctx = this.ctx(retrievalTimestamp);
     const bars = (parsed.results ?? []).map((b) =>
       normalizeMassiveAggBar(symbol, b, req.interval, ctx),
     );
-    return { ...this.batchMeta(retrievalTimestamp), bars };
+    return {
+      ...this.batchMeta(retrievalTimestamp),
+      ...(req.regularOnly && parsed.adjusted !== undefined && { adjusted: parsed.adjusted }),
+      bars,
+    };
   }
 
   async fetchMovers(request: MoversRequest): Promise<NormalizedMoverBatch> {

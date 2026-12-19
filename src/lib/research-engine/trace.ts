@@ -7,7 +7,8 @@ export function traceEvent(node: string, update: Partial<Research>) {
   if (followUpFindings) evidenceIds.push(...followUpFindings.map((article) => article.id));
   const observation = quant?.observation ?? hypothesis?.observation;
   const candidate = catalyst?.candidate ?? hypothesis?.candidate;
-  if (observation) evidenceIds.push(...observation.evidenceIds);
+  if (quant?.measurements) evidenceIds.push(...quant.measurements.map((item) => item.id));
+  else if (observation) evidenceIds.push(...observation.evidenceIds);
   if (candidate) evidenceIds.push(candidate.evidenceId);
   const status =
     verdict?.status ?? update.terminationReason ?? update.researchDecision ?? "completed";

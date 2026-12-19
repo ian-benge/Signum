@@ -3,11 +3,16 @@ import { mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { researchSettings } from "./research-env";
+
+// On a cold parallel run, TypeScript CLI startup can exceed Vitest's default.
+// Let the child process's own 20-second deadline report a hung command first.
+vi.setConfig({ testTimeout: 25_000 });
 
 const fixtureKey = "fixture-research-credential";
 const cli = fileURLToPath(new URL("./research-demo.ts", import.meta.url));
+const tsconfig = fileURLToPath(new URL("../tsconfig.json", import.meta.url));
 let directory: string;
 let envFile: string;
 
@@ -69,7 +74,7 @@ function run(
       cwd: directory,
       encoding: "utf8",
       timeout: 20000,
-      env: { ...env, NODE_ENV: mode, SIGNUM_RESEARCH_LIVE: optIn },
+      env: { ...env, TSX_TSCONFIG_PATH: tsconfig, NODE_ENV: mode, SIGNUM_RESEARCH_LIVE: optIn },
     },
   );
   if (result.error) throw result.error;
@@ -108,6 +113,13 @@ it("uses the mock path with a live flag in the shell but no live CLI switch", ()
   const result = run("--model", "1");
   expect(result.status).toBe(0);
   expect(result.stdout).toContain('"provider":"mock"');
+});
+
+it("does not turn misplaced market switches into paid synthetic research", () => {
+  const result = run("--live", "1", ["--market", "--symbol", "NVDA"], "development");
+  expect(result.status).toBe(1);
+  expect(result.stdout).toBe("");
+  expect(result.stderr).toContain("Use --market");
 });
 
 it("loads the local key for an opted-in live run against stubbed fetch", () => {

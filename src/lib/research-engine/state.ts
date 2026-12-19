@@ -2,6 +2,8 @@ import { StateSchema } from "@langchain/langgraph";
 import { z } from "zod";
 import type { AgentRun } from "./harness";
 import type { ModelReview } from "./claims";
+import { marketBars, MarketEvidenceSchema } from "./market";
+import { MarketMeasurementSchema } from "./market-quant";
 
 // UTC with millisecond precision keeps cutoff comparisons exact in JavaScript.
 const utc = z.iso.datetime({ precision: 3 });
@@ -28,6 +30,7 @@ export const SnapshotSchema = z
     previousClose: price.nullable(),
     latest: price.nullable(),
     article: ArticleSchema.nullable(),
+    market: MarketEvidenceSchema.optional(),
   })
   .readonly();
 
@@ -45,7 +48,10 @@ const candidate = z.object({
 export const ResearchState = new StateSchema({
   ...RunSchema.shape,
   snapshot: SnapshotSchema,
-  quant: z.object({ observation: observation.nullable() }),
+  quant: z.object({
+    observation: observation.nullable(),
+    measurements: z.array(MarketMeasurementSchema).optional(),
+  }),
   catalyst: z.object({ candidate: candidate.nullable() }),
   researchAttempts: z.union([z.literal(0), z.literal(1)]),
   maxResearchAttempts: z.literal(1),
@@ -57,6 +63,7 @@ export const ResearchState = new StateSchema({
       "snapshot_match",
       "follow_up_match",
       "missing_prices",
+      "catalyst_unavailable",
       "budget_exhausted",
       "model_complete",
       "abstained",
@@ -81,6 +88,7 @@ export const ResearchState = new StateSchema({
       "plausible_reaction",
       "missing_prices",
       "no_supported_reaction",
+      "verified_market_observations",
       "unsupported_claim",
     ]),
   }),
@@ -92,5 +100,8 @@ export type Snapshot = z.infer<typeof SnapshotSchema>;
 export type Run = z.infer<typeof RunSchema>;
 
 export function snapshotIds(snapshot: Snapshot) {
-  return Object.values(snapshot).flatMap((item) => (item ? [item.id] : []));
+  if (snapshot.market) return marketBars(snapshot.market).map((bar) => bar.id);
+  return [snapshot.previousClose, snapshot.latest, snapshot.article].flatMap((item) =>
+    item ? [item.id] : [],
+  );
 }

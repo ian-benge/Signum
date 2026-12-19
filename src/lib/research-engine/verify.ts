@@ -1,6 +1,7 @@
 import { inPriceWindow, isEligible } from "./evidence";
 import type { Research } from "./state";
 import { reviewModel } from "./claims";
+import { verifyMarketQuant } from "./market-verification";
 
 // "Supported" below concerns the deterministic possible reaction only.
 // Even completely grounded observations cannot verify a forward prediction.
@@ -16,10 +17,9 @@ export function verify({
   snapshot,
   followUpFindings,
   hypothesis,
-}: Pick<Research, "symbol" | "cutoff" | "snapshot" | "followUpFindings" | "hypothesis">): Pick<
-  Research,
-  "verdict"
-> {
+  quant,
+}: Pick<Research, "symbol" | "cutoff" | "snapshot" | "followUpFindings" | "hypothesis"> &
+  Partial<Pick<Research, "quant">>): Pick<Research, "verdict"> {
   const { previousClose, latest, article } = snapshot;
   const { observation, candidate, inference } = hypothesis;
   const checkedIds: string[] = [];
@@ -28,12 +28,17 @@ export function verify({
   } as const;
 
   const run = { symbol, cutoff };
+  if (snapshot.market) {
+    const ids = quant && verifyMarketQuant({ symbol, cutoff, snapshot, quant, followUpFindings });
+    if (!ids || candidate || inference || hypothesis.cause !== "unknown") return rejected;
+    checkedIds.push(...ids);
+  }
   const seen = new Set<string>();
-  for (const item of [...Object.values(snapshot), ...followUpFindings]) {
+  for (const item of [previousClose, latest, article, ...followUpFindings]) {
     if (!item) continue;
     if (!isEligible(run, item) || seen.has(item.id)) return rejected;
     seen.add(item.id);
-    checkedIds.push(item.id);
+    if (!snapshot.market) checkedIds.push(item.id);
   }
   // Validate even uncited findings. Synthesis may select just one of several matches.
   if (
@@ -65,7 +70,13 @@ export function verify({
       return rejected;
   }
   if (!inference)
-    return { verdict: { checkedIds, status: "unresolved", reason: "no_supported_reaction" } };
+    return {
+      verdict: {
+        checkedIds,
+        status: "unresolved",
+        reason: snapshot.market ? "verified_market_observations" : "no_supported_reaction",
+      },
+    };
   if (!candidate || returnPct <= 0) return rejected;
 
   // "Supported" applies only to the plausibility of a reaction. Causality stays unknown.

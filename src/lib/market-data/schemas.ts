@@ -250,6 +250,8 @@ export const NormalizedQuoteBatchSchema = batchMeta().extend({
 export type NormalizedQuoteBatch = z.infer<typeof NormalizedQuoteBatchSchema>;
 
 export const NormalizedBarBatchSchema = batchMeta().extend({
+  /** Explicit adjustment confirmation, when returned by the provider. */
+  adjusted: z.boolean().optional(),
   bars: z.array(NormalizedBarObservationSchema),
 });
 export type NormalizedBarBatch = z.infer<typeof NormalizedBarBatchSchema>;
@@ -295,6 +297,8 @@ export const BarsRequestSchema = z.object({
   limit: z.number().int().positive().optional(),
   surface: ProductSurfaceSchema.default("dashboard_display"),
   adjusted: z.boolean().optional(),
+  /** Request regular hours where supported. Callers still validate bar times. */
+  regularOnly: z.boolean().optional(),
 });
 export type BarsRequest = z.input<typeof BarsRequestSchema>;
 

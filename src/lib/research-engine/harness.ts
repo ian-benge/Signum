@@ -11,6 +11,8 @@ import {
 import {
   claimIssue,
   factsFor,
+  marketFacts,
+  marketResponse,
   responses,
   separateFacts,
   type Abstention,
@@ -26,6 +28,9 @@ import {
   type ModelProvider,
 } from "./model";
 import type { Research } from "./state";
+import { marketBars } from "./market";
+import { modelMeasurements } from "./market-policy";
+import { verifyMarketQuant } from "./market-verification";
 import { schemaIssue, type ValidationIssue } from "./validation";
 import {
   readTool,
@@ -58,7 +63,7 @@ const call = z.strictObject({
   call: z.strictObject({ name: z.string(), arguments: z.unknown() }),
 });
 
-export function createHarness(options: ResearchOptions, readers: ToolReaders) {
+export function createHarness(options: ResearchOptions, readers?: ToolReaders) {
   const provider = options.provider ?? mockProvider();
   const development = process.env.NODE_ENV === "development";
   const comparison = development && options.comparison && process.env.SIGNUM_RESEARCH_LIVE === "1";
@@ -78,6 +83,7 @@ export function createHarness(options: ResearchOptions, readers: ToolReaders) {
   }
 
   function available(state: Research, task: Agent) {
+    if (!readers || state.snapshot.market) return [];
     return state.researchAttempts < Math.min(limits.maxToolCalls, state.maxResearchAttempts)
       ? [...allow[task]]
       : [];
@@ -85,31 +91,71 @@ export function createHarness(options: ResearchOptions, readers: ToolReaders) {
 
   async function consult(state: Research, task: Agent) {
     const agent = structuredClone(state.agent!);
+    const { market, previousClose, latest, article } = state.snapshot;
+    if (
+      market &&
+      (!market.aiAllowed ||
+        task !== "synthesis" ||
+        agent.assessment ||
+        agent.lookup ||
+        agent.supplements.length ||
+        !verifyMarketQuant(state))
+    )
+      return { agent: { ...agent, failure: "ineligible_market_input" } };
     const tools = available(state, task);
-    const facts = factsFor(state, agent.supplements);
+    // Facts, metadata and timeline must describe exactly the same projection.
+    // The local verifier still checks all measurements, even those withheld.
+    const measurements = market ? modelMeasurements(state.quant.measurements ?? []) : [];
+    const facts = market ? marketFacts(measurements) : factsFor(state, agent.supplements);
     const ids = new Set(facts.flatMap((fact) => fact.evidenceIds));
     const evidence = [
-      ...Object.values(state.snapshot),
+      previousClose,
+      latest,
+      article,
       ...state.followUpFindings,
       ...agent.supplements,
     ];
+    const receipts = new Map(market && marketBars(market).map((bar) => [bar.id, bar.receivedAt]));
     const request = modelRequest(task, models[task], limits.maxOutputTokens, tools, {
       symbol: state.symbol,
       cutoff: state.cutoff,
       ...separateFacts(facts),
+      ...(market && {
+        market: {
+          session: market.session,
+          catalyst: "unavailable" as const,
+          limitations: [...market.limitations],
+          metrics: measurements.map(({ kind, unit, method, startAt, endAt }) => ({
+            kind,
+            unit,
+            method,
+            startAt,
+            endAt,
+          })),
+        },
+      }),
       // Keep publication/observation and first availability separate. Never
       // spread a raw article or filing into a model request.
-      timeline: evidence.flatMap((item) =>
-        item?.availableAt && ids.has(item.id)
-          ? [
-              {
-                id: item.id,
-                eventAt: "publishedAt" in item ? item.publishedAt : item.observedAt,
-                availableAt: item.availableAt,
-              },
-            ]
-          : [],
-      ),
+      timeline: market
+        ? measurements.map(({ id, endAt, evidenceIds }) => ({
+            id,
+            eventAt: endAt,
+            availableAt: evidenceIds
+              .map((id) => receipts.get(id)!)
+              .sort()
+              .at(-1)!,
+          }))
+        : evidence.flatMap((item) =>
+            item?.availableAt && ids.has(item.id)
+              ? [
+                  {
+                    id: item.id,
+                    eventAt: "publishedAt" in item ? item.publishedAt : item.observedAt,
+                    availableAt: item.availableAt,
+                  },
+                ]
+              : [],
+          ),
       toolResult: agent.lookup
         ? {
             name: agent.lookup,
@@ -151,7 +197,7 @@ export function createHarness(options: ResearchOptions, readers: ToolReaders) {
       }
       agent.pending = tool.data;
     } else {
-      const response = responses[task].safeParse(outcome.data);
+      const response = (market ? marketResponse : responses[task]).safeParse(outcome.data);
       if (!response.success) {
         report?.({ agent: task, ...schemaIssue(response.error) });
         return { agent: { ...agent, failure: "invalid_output" } };
@@ -175,7 +221,7 @@ export function createHarness(options: ResearchOptions, readers: ToolReaders) {
     const name = agent.pending;
     delete agent.pending;
     const task = agent.assessment ? "synthesis" : "catalyst";
-    if (!name || !available(state, task).includes(name)) {
+    if (!readers || !name || !available(state, task).includes(name)) {
       return { agent: { ...agent, failure: "unauthorized_tool" } };
     }
     agent.lookup = name;
@@ -213,7 +259,7 @@ export function superviseAgents(
     ? "synthesize"
     : agent.pending
       ? "follow_up"
-      : agent.assessment
+      : agent.assessment || state.snapshot.market
         ? "consult_synthesis"
         : "consult_catalyst";
   return { researchDecision, missingEvidence: baseline.missingEvidence, terminationReason };

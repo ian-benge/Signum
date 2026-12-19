@@ -6,7 +6,7 @@ import { openAIProvider } from "../src/lib/research-engine/openai";
 import { traceEvent } from "../src/lib/research-engine/trace";
 import { researchSettings } from "./research-env";
 
-// Only for the fixed synthetic CLI fixtures, after verification. Omit arbitrary
+// Only for permitted development previews after verification. Omit arbitrary
 // provider fields, reasoning items, rejected answers, and credential-like text.
 function excerpt(value: string) {
   const text = value
@@ -22,7 +22,7 @@ function excerpt(value: string) {
   return text.length <= 240 ? text : text.slice(0, 237) + "...";
 }
 
-function preview(agent: AgentRun) {
+export function preview(agent: AgentRun) {
   const { assessment, result } = agent;
   if (assessment) {
     console.log(

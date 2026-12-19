@@ -259,6 +259,9 @@ export class AlpacaMarketDataProvider implements MarketDataProvider {
       },
     );
     const parsed = AlpacaBarsResponseSchema.parse(raw);
+    if (parsed.symbol !== undefined && parsed.symbol.toUpperCase() !== symbol) {
+      throw new Error("Alpaca bar response symbol mismatch");
+    }
     const ctx = this.ctx(retrievalTimestamp);
     const bars = (parsed.bars ?? [])
       .map((b) => normalizeAlpacaBar(symbol, b, req.interval, ctx))

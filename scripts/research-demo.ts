@@ -8,14 +8,30 @@ import { researchSettings } from "./research-env";
 async function main() {
   // Keep the CLI local even if the shell normally enables hosted tracing.
   process.env.LANGSMITH_TRACING = "false";
+  process.env.LANGSMITH_TRACING_V2 = "false";
   process.env.LANGCHAIN_TRACING_V2 = "false";
+  process.env.LANGCHAIN_VERBOSE = "false";
   delete process.env.LANGCHAIN_TRACING;
 
-  const missingNews = { ...exampleSnapshot, article: null };
-  const scenario = process.argv[2] ?? "--existing";
-  if (scenario === "--live") {
-    return runValidation(process.argv.slice(3));
+  const args = process.argv.slice(2);
+  const scenario = args[0] ?? "--existing";
+  if (scenario === "--market") {
+    const { runMarket } = await import("./research-market");
+    return runMarket(args.slice(1));
   }
+  // Never turn a misplaced market switch into a paid synthetic run.
+  if (args.some((arg) => /^--(?:market|symbol|summary)(?:=|$)/.test(arg))) {
+    console.error("Use --market --symbol TICKER [--live] [--summary].");
+    process.exitCode = 1;
+    return;
+  }
+  if (scenario === "--live") {
+    if (args.slice(1).some((arg) => !["--compare", "--diagnostics", "--explain"].includes(arg))) {
+      throw new Error("Unknown live scenario");
+    }
+    return runValidation(args.slice(1));
+  }
+  const missingNews = { ...exampleSnapshot, article: null };
   // This teaching view can only display the fixed local mock exchange.
   const offline = process.argv.includes("--explain")
     ? {

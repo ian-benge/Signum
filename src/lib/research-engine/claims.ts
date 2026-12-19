@@ -4,14 +4,20 @@ import { proseIssue, type ValidationIssue } from "./validation";
 import { inPriceWindow, isEligible } from "./evidence";
 import { source, type Research } from "./state";
 import { eligibleSupplement, ToolInput, type Supplement } from "./tools";
+import { marketKinds, marketMeasurements } from "./market-quant";
+import { marketModelKinds, modelMeasurements, type ModelMeasurement } from "./market-policy";
 
 const prose = z.string().trim().min(1).max(400);
 const list = z.array(prose).max(6);
 const citations = z.array(source.id).min(1).max(12);
-const measurement = z.strictObject({
+export const fixtureMeasurement = z.strictObject({
   kind: z.enum(["return_pct", "prior_session_return_pct", "automation_sector_return_pct"]),
   value: z.number(),
   evidenceIds: citations,
+});
+const marketMeasurement = fixtureMeasurement.extend({ kind: z.enum(marketModelKinds) });
+const measurement = fixtureMeasurement.extend({
+  kind: z.enum([...marketKinds, "prior_session_return_pct", "automation_sector_return_pct"]),
 });
 const factualClaim = z.strictObject({
   kind: z.enum(["contract_award", "disclosed_supplier", "briefing_scheduled"]),
@@ -36,7 +42,7 @@ export function separateFacts(facts: Fact[]) {
 const abstention = z.strictObject({ kind: z.literal("abstain"), missingInformation: list.min(1) });
 const assessment = z.strictObject({
   kind: z.literal("assessment"),
-  observations: z.array(measurement).max(3),
+  observations: z.array(fixtureMeasurement).max(3),
   factualClaims: z.array(factualClaim).max(8),
   interpretation: prose,
   competingExplanations: list.min(1),
@@ -65,13 +71,37 @@ const proposal = z.strictObject({
 // OpenAI strict mode expects one object at the root. Put alternatives inside it.
 export const responses = {
   catalyst: z.strictObject({ result: z.union([assessment, abstention]) }),
-  synthesis: z.strictObject({ result: z.union([proposal, abstention]) }),
+  synthesis: z.strictObject({
+    result: z.union([
+      proposal.extend({ observations: z.array(fixtureMeasurement).min(1).max(3) }),
+      abstention,
+    ]),
+  }),
 };
+export const marketResponse = z.strictObject({
+  result: z.union([
+    proposal.extend({
+      observations: z.array(marketMeasurement).min(2).max(3),
+      factualClaims: z.array(factualClaim).max(0),
+    }),
+    abstention,
+  ]),
+});
 export type Assessment = z.infer<typeof assessment>;
 export type Proposal = z.infer<typeof proposal>;
 export type Abstention = z.infer<typeof abstention>;
 
 type Evidence = Pick<Research, "symbol" | "cutoff" | "snapshot" | "followUpFindings">;
+
+// Each compact citation resolves to a fully attributed Quant measurement.
+// Preserve full precision in state, round only the model's copy to six decimals.
+export function marketFacts(measurements: readonly ModelMeasurement[]): Fact[] {
+  return measurements.map(({ kind, value, id }) => ({
+    kind,
+    value: Number(value.toFixed(6)),
+    evidenceIds: [id],
+  }));
+}
 
 // Project only trusted structured tags. Headlines, document bodies, raw tool
 // output and portfolio fields have no route into the prompt or the fact table.
@@ -85,6 +115,10 @@ export function factsFor(state: Evidence, supplements: readonly Supplement[]): F
     !isEligible(state, latest)
   )
     return [];
+  if (state.snapshot.market) {
+    if (!state.snapshot.market.aiAllowed) return [];
+    return marketFacts(modelMeasurements(marketMeasurements(state.snapshot.market)));
+  }
   const facts: Fact[] = [
     {
       kind: "return_pct",
@@ -159,6 +193,13 @@ export function claimIssue(
     return issue("inference.evidenceIds", "unsupported_citation", "[citation set mismatch]");
   }
   const symbols = new Set([state.symbol]);
+  if (
+    state.snapshot.market &&
+    answer.observations.some(
+      (item) => item.kind === "spy_return_pct" || item.kind === "relative_to_spy_pp",
+    )
+  )
+    symbols.add("SPY");
   for (const item of answer.factualClaims) {
     if (item.kind === "disclosed_supplier" && item.value) symbols.add(item.value);
   }
@@ -188,9 +229,12 @@ export function reviewModel(state: Research, verdict: Research["verdict"]): Mode
     requiresReview: [],
   });
   if (verdict.status === "rejected") return reject("invalid_baseline");
+  if (state.snapshot.market && (agent.assessment || agent.lookup || agent.supplements.length))
+    return reject("invalid_tool_evidence");
+  const schema = state.snapshot.market ? marketResponse : responses.synthesis;
   if (
     (agent.assessment && !assessment.safeParse(agent.assessment).success) ||
-    (agent.result && !responses.synthesis.safeParse({ result: agent.result }).success)
+    (agent.result && !schema.safeParse({ result: agent.result }).success)
   ) {
     return reject("invalid_output");
   }
@@ -221,7 +265,7 @@ export function reviewModel(state: Research, verdict: Research["verdict"]): Mode
     reason: "observations_matched",
     checkedIds,
     requiresReview: [
-      "catalyst_interpretation",
+      ...(state.snapshot.market ? [] : ["catalyst_interpretation"]),
       "title",
       "category",
       "inference",

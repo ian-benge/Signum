@@ -1,19 +1,45 @@
 import { inPriceWindow, isEligible } from "./evidence";
+import { percentChange } from "../domain/market-math";
+import { marketMarks, type MarketBar, type MarketEvidence } from "./market";
+import { marketMeasurements } from "./market-quant";
 import { snapshotIds, type Research, type Run, type Snapshot } from "./state";
+
+export function marketSnapshot(market: MarketEvidence): Snapshot {
+  const { previous, latest } = marketMarks(market, market.issuer);
+  const price = (bar: MarketBar | null) =>
+    bar &&
+    Object.freeze({
+      id: bar.id,
+      symbol: bar.symbol,
+      observedAt: bar.endAt,
+      availableAt: bar.receivedAt,
+      price: bar.close,
+    });
+  return Object.freeze({
+    market,
+    previousClose: price(previous),
+    latest: price(latest),
+    article: null,
+  });
+}
 
 // The raw fixture stays outside the graph. Only eligible versions enter state.
 export function loadSnapshot(
   run: Run,
   fixture: Snapshot,
 ): Pick<Research, "snapshot" | "researchAttempts" | "maxResearchAttempts" | "followUpFindings"> {
-  function eligible<T extends NonNullable<Snapshot[keyof Snapshot]>>(item: T | null) {
+  function eligible<T extends NonNullable<Snapshot["previousClose" | "article"]>>(item: T | null) {
     return item && isEligible(run, item) ? item : null;
   }
 
+  const { market } = fixture;
+  if (market && (market.cutoff !== run.cutoff || market.symbol !== run.symbol))
+    throw new Error("Market capture is locked to its symbol and cutoff");
   const snapshot = Object.freeze({
     previousClose: eligible(fixture.previousClose),
     latest: eligible(fixture.latest),
     article: eligible(fixture.article),
+    ...(market && { market }),
   });
   const ids = snapshotIds(snapshot);
   if (new Set(ids).size !== ids.length) throw new Error("Ambiguous evidence IDs");
@@ -24,16 +50,19 @@ export function loadSnapshot(
 export async function quant({
   snapshot,
 }: Pick<Research, "snapshot">): Promise<Pick<Research, "quant">> {
-  const { previousClose, latest } = snapshot;
-  if (!previousClose || !latest || previousClose.observedAt >= latest.observedAt) {
-    return { quant: { observation: null } };
-  }
+  const { previousClose, latest, market } = snapshot;
+  const change = percentChange(latest?.price, previousClose?.price);
   return {
     quant: {
-      observation: {
-        returnPct: ((latest.price - previousClose.price) / previousClose.price) * 100,
-        evidenceIds: [previousClose.id, latest.id],
-      },
+      observation:
+        previousClose &&
+        latest &&
+        previousClose.observedAt < latest.observedAt &&
+        change != null &&
+        Number.isFinite(change)
+          ? { returnPct: change, evidenceIds: [previousClose.id, latest.id] }
+          : null,
+      ...(market && { measurements: marketMeasurements(market) }),
     },
   };
 }
@@ -67,6 +96,13 @@ export function supervise(
       researchDecision: "synthesize",
       missingEvidence: "prices",
       terminationReason: "missing_prices",
+    };
+  }
+  if (state.snapshot.market) {
+    return {
+      researchDecision: "synthesize",
+      missingEvidence: "news",
+      terminationReason: "catalyst_unavailable",
     };
   }
   // Check for a match BEFORE checking the budget. The last attempt can succeed.
