@@ -53,9 +53,15 @@ export const ResearchState = new StateSchema({
     measurements: z.array(MarketMeasurementSchema).optional(),
   }),
   catalyst: z.object({ candidate: candidate.nullable() }),
-  researchAttempts: z.union([z.literal(0), z.literal(1)]),
-  maxResearchAttempts: z.literal(1),
-  researchDecision: z.enum(["follow_up", "synthesize", "consult_catalyst", "consult_synthesis"]),
+  researchAttempts: z.int().min(0).max(4),
+  maxResearchAttempts: z.int().min(0).max(4),
+  researchDecision: z.enum([
+    "follow_up",
+    "synthesize",
+    "consult_catalyst",
+    "consult_synthesis",
+    "consult_technical",
+  ]),
   missingEvidence: z.enum(["prices", "news"]).nullable(),
   followUpFindings: z.array(ArticleSchema).readonly(),
   terminationReason: z

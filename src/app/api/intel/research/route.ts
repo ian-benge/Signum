@@ -40,9 +40,10 @@ const schema = z.discriminatedUnion("action", [
       .array(
         z.strictObject({
           url,
-          title: z.string().min(1).max(400),
-          summary: z.string().max(900),
-          publisher: z.string().max(120),
+          // Accept older clients, but never forward their prose to research.
+          title: z.string().min(1).max(400).optional(),
+          summary: z.string().max(900).optional(),
+          publisher: z.string().max(120).optional(),
           publishedAt: z.iso.datetime(),
           subjects: z.array(symbol).min(1).max(3),
         }),
@@ -115,8 +116,15 @@ export async function POST(request: Request) {
     if (tickers.length !== requested.size)
       return jsonError("Holdings changed. Refresh and try again.", 409);
     const coverage = new Set(holdingsNewsTickers(tickers));
-    const articles = input.articles.filter((a) =>
-      a.subjects.some((ticker) => coverage.has(ticker)),
+    const articles = input.articles.flatMap(
+      ({ url, publishedAt, subjects }) => {
+        const eligibleSubjects = subjects.filter((ticker) =>
+          coverage.has(ticker),
+        );
+        return eligibleSubjects.length
+          ? [{ url, publishedAt, subjects: eligibleSubjects }]
+          : [];
+      },
     );
     const recent = Date.now() - Date.parse(book.asOf);
     const fresh = !book.stale && recent >= -60_000 && recent < 30 * 60_000;

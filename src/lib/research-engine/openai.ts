@@ -1,6 +1,11 @@
 import { z } from "zod";
+import { assertResearchRequest } from "./harness";
+import { credentialFingerprint } from "./market-source";
 import { modelIds, type ModelProvider, type ModelRequest } from "./model";
 import { ToolInput, toolDescriptions } from "./tools";
+import { technicalDescriptions } from "./technical";
+
+const descriptions = { ...toolDescriptions, ...technicalDescriptions };
 
 // Both the token counter and generation must see the same instructions,
 // strict response schema, user evidence and permitted function definitions.
@@ -14,7 +19,7 @@ function inputFor(request: ModelRequest) {
     tools: request.tools.map((name) => ({
       type: "function",
       name,
-      description: toolDescriptions[name],
+      description: descriptions[name],
       parameters: z.toJSONSchema(ToolInput),
       strict: true,
     })),
@@ -66,11 +71,19 @@ function decode(response: z.infer<typeof envelope>): unknown {
   return null;
 }
 
+// A transport name is not an identity. Only a frozen instance with these
+// two guarded HTTP methods may receive a live research request.
+const transports = new WeakSet<ModelProvider>();
+export function isOpenAIProvider(provider: ModelProvider) {
+  return transports.has(provider);
+}
+
 export function openAIProvider(
   key: string,
   onHttpError?: (error: { stage: "preflight" | "generation"; status: number }) => void,
 ): ModelProvider {
   if (!key.trim()) throw new Error("A dedicated research API key is required");
+  const fingerprint = credentialFingerprint("openai", key);
   async function post(path: string, body: object, signal: AbortSignal): Promise<unknown> {
     const response = await fetch("https://api.openai.com/v1/responses" + path, {
       method: "POST",
@@ -89,12 +102,22 @@ export function openAIProvider(
     return response.json();
   }
 
-  return {
+  const provider: ModelProvider = {
     name: "openai",
+    maySend(request) {
+      try {
+        assertResearchRequest(request, fingerprint);
+        return true;
+      } catch {
+        return false;
+      }
+    },
     async countInput(request, signal) {
+      assertResearchRequest(request, fingerprint);
       return count.parse(await post("/input_tokens", inputFor(request), signal)).input_tokens;
     },
     async generate(request, signal) {
+      assertResearchRequest(request, fingerprint);
       const response = envelope.parse(
         await post(
           "",
@@ -119,4 +142,6 @@ export function openAIProvider(
       };
     },
   };
+  transports.add(provider);
+  return Object.freeze(provider);
 }

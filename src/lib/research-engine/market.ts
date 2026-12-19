@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { Env } from "../env";
+import { dependenciesAllowed, surfaceAllows, type SourceRights } from "../ai/evidence-policy";
 import { assertSurfaceAllowed, licenseConfigFromEnv } from "../market-data/licensing";
 import {
   NormalizedBarBatchSchema,
@@ -9,35 +10,44 @@ import {
   type LatencyClass,
 } from "../market-data/schemas";
 import { inferScannerSession, nyWallClock, scannerSessionBounds } from "../scanner/session";
-import type { MarketRead } from "./market-source";
-import { hasReviewedOpenAIGrant } from "./market-policy";
+import {
+  massiveEodDate,
+  massiveOvernightStart,
+  sourceAccount,
+  type MarketRead,
+} from "./market-source";
+import { hasReviewedOpenAIGrant, modelMeasurements } from "./market-policy";
+import type { MarketMeasurement } from "./market-quant";
+import { archiveVersion, isArchiveSymbol, readArchiveSeries } from "./equity-archive";
+import { assertLocalExecution } from "./execution";
 
-export type MarketBar = Readonly<{
-  id: string;
-  symbol: string;
-  instrumentId: string;
-  provider: "alpaca" | "massive";
-  feed: FeedCoverage;
-  latency: LatencyClass;
-  usedFallback: boolean;
-  licenseScopeId: string;
-  // Signum surface checks only. External processing also needs a reviewed grant.
-  aiAllowed: boolean;
-  adjustment: "split";
-  currency: "USD";
-  interval: "1d" | "5m";
-  providerTimestamp: string;
-  publishedAt: null;
-  requestedAt: string;
-  receivedAt: string;
-  startAt: string;
-  endAt: string;
-  open: number;
-  high: number;
-  low: number;
-  close: number;
-  volume: number | null;
-}>;
+export type MarketBar = SourceRights &
+  Readonly<{
+    id: string;
+    symbol: string;
+    instrumentId: string;
+    provider: "alpaca" | "massive" | "synthetic" | "kaggle";
+    feed: FeedCoverage;
+    latency: LatencyClass;
+    usedFallback: boolean;
+    licenseScopeId: string;
+    // Signum surface checks only. External processing also needs a reviewed grant.
+    aiAllowed: boolean;
+    adjustment: "split" | "split_dividend";
+    currency: "USD";
+    interval: "1d" | "5m";
+    providerTimestamp: string;
+    publishedAt: null;
+    requestedAt: string;
+    receivedAt: string;
+    startAt: string;
+    endAt: string;
+    open: number;
+    high: number;
+    low: number;
+    close: number;
+    volume: number | null;
+  }>;
 export type MarketSeries = Readonly<{
   daily: readonly MarketBar[];
   intraday: readonly MarketBar[];
@@ -46,7 +56,7 @@ export type MarketEvidence = Readonly<{
   symbol: string;
   cutoff: string;
   createdAt: string;
-  eligibility: "current_only";
+  eligibility: "current_only" | "historical_sample";
   session: ExtendedMarketSession;
   issuer: MarketSeries;
   benchmark: MarketSeries | null;
@@ -58,38 +68,182 @@ export type MarketSource = (symbol: string) => Promise<MarketRead[]>;
 // A serialized object cannot grant itself AI rights. Only the adapter can issue
 // this deeply frozen, invocation-local capability. Nothing is persisted.
 const captures = new WeakSet<MarketEvidence>();
+// Keep credential bindings outside the state, trace and content IDs.
+const accounts = new WeakMap<MarketBar, string>();
+const processors = new WeakMap<MarketEvidence, string>();
+export function boundProcessor(market: MarketEvidence) {
+  return processors.get(market);
+}
+
+function permitted(bar: MarketBar, market: MarketEvidence) {
+  if (bar.provider === "synthetic") return fictionalCaptures.has(market);
+  if (bar.provider === "kaggle") {
+    return (
+      archiveCaptures.has(market) &&
+      bar.adjustment === "split_dividend" &&
+      hasReviewedOpenAIGrant(bar, archiveVersion(bar), processors.get(market))
+    );
+  }
+  return bar.aiAllowed && hasReviewedOpenAIGrant(bar, accounts.get(bar), processors.get(market));
+}
+
+export function authorizedMeasurements(
+  market: MarketEvidence,
+  measurements: readonly MarketMeasurement[],
+) {
+  if (!captures.has(market) || !market.aiAllowed) return [];
+  const index = new Map(marketBars(market).map((bar) => [bar.id, bar]));
+  const selected = modelMeasurements(measurements, archiveCaptures.has(market)).filter((item) =>
+    dependenciesAllowed(item.evidenceIds, index, (bar) => permitted(bar, market)),
+  );
+  return selected.some((item) => item.kind === "return_pct") ? selected : [];
+}
+
 export const MarketEvidenceSchema = z.custom<MarketEvidence>((value) =>
   captures.has(value as MarketEvidence),
 );
+
+// A reviewed, content-bound public license needs no vendor account mapping.
+// This capability cannot be created with injected bars, CLI switches or copies.
+const archiveCaptures = new WeakSet<MarketEvidence>();
+export async function captureEquityArchive(symbol: string, processorFingerprint?: string) {
+  assertLocalExecution(!!processorFingerprint);
+  if (!isArchiveSymbol(symbol)) throw new Error("Unsupported archive symbol");
+  const signal = AbortSignal.timeout(20_000);
+  const [issuer, benchmark] = await Promise.all([
+    readArchiveSeries(symbol, signal),
+    symbol === "SPY" ? null : readArchiveSeries("SPY", signal).catch(() => null),
+  ]);
+  const cutoff = new Date().toISOString();
+  const data = {
+    symbol,
+    cutoff,
+    createdAt: cutoff,
+    eligibility: "historical_sample" as const,
+    session: "closed" as const,
+    issuer,
+    benchmark,
+    limitations: Object.freeze([
+      "historical_sample_only",
+      "not_point_in_time",
+      "publication_unknown",
+      "split_and_dividend_adjusted",
+      "volume_coverage_and_adjustment_unknown",
+      ...(symbol !== "SPY" && !benchmark ? ["benchmark_unavailable"] : []),
+    ]),
+    aiAllowed: false,
+  };
+  if (processorFingerprint) processors.set(data, processorFingerprint);
+  archiveCaptures.add(data);
+  data.aiAllowed =
+    issuer.daily.length >= 2 && issuer.daily.slice(-2).every((bar) => permitted(bar, data));
+  captures.add(data);
+  return Object.freeze(data);
+}
+
+// A fixed, credential-free example for exercising the market contract.
+// It accepts no quotes, ticker, source, fixture file or caller-defined rows.
+// Real capture rejects this provider, even if its symbol happens to be QFLX.
+const fictionalCaptures = new WeakSet<MarketEvidence>();
+export function fictionalMarket(processorFingerprint: string): MarketEvidence {
+  const cutoff = "2026-12-18T22:00:00.000Z";
+  function series(symbol: "QFLX" | "SPY", last: number): MarketSeries {
+    const daily = [17, 18].map((day): MarketBar => {
+      const date = "2026-12-" + day;
+      const label = date + "T05:00:00.000Z";
+      return Object.freeze({
+        id: "fictional-" + symbol + "-" + day,
+        symbol,
+        instrumentId: "synthetic:" + symbol,
+        provider: "synthetic",
+        feed: "unknown",
+        latency: "mock",
+        usedFallback: false,
+        licenseScopeId: "synthetic",
+        acknowledged: false,
+        permittedSurfaces: Object.freeze(["server_calculations"] as const),
+        aiAllowed: true,
+        adjustment: "split",
+        currency: "USD",
+        interval: "1d",
+        providerTimestamp: label,
+        publishedAt: null,
+        requestedAt: cutoff,
+        receivedAt: cutoff,
+        startAt: date + "T14:30:00.000Z",
+        endAt: date + "T21:00:00.000Z",
+        open: day === 17 ? 99 : 101,
+        high: 110,
+        low: 90,
+        close: day === 17 ? 100 : last,
+        volume: null,
+      });
+    });
+    return Object.freeze({ daily: Object.freeze(daily), intraday: Object.freeze([]) });
+  }
+  const market: MarketEvidence = Object.freeze({
+    symbol: "QFLX",
+    cutoff,
+    createdAt: cutoff,
+    eligibility: "current_only",
+    session: "afterhours",
+    issuer: series("QFLX", 104),
+    benchmark: series("SPY", 101),
+    limitations: Object.freeze(["fictional_prices", "short_history"]),
+    aiAllowed: true,
+  });
+  fictionalCaptures.add(market);
+  captures.add(market);
+  processors.set(market, processorFingerprint);
+  return market;
+}
 
 const utc = z.iso.datetime({ precision: 3 });
 const providerTime = z.iso.datetime({ offset: true });
 const step = 300_000;
 const day = 86_400_000;
+// Reuse the existing 65-calendar-day read. This leaves room for holidays,
+// early closes and the two non-overlapping 5 + 20 session volume windows.
+const historySessions = 40;
 const iso = (ms: number) => new Date(ms).toISOString();
 
-// Provider daily labels are midnight New York, not midnight Chicago. Use the
-// exchange calendar for session endpoints and for detecting holes in history.
-function calendar(now: Date) {
+// The price window follows the regular US session. Massive's daily custom
+// bars changed their label from midnight to 21:00 ET on the preceding date.
+// https://massive.com/knowledge-base/article/what-timezone-are-massives-timestamps-in
+function calendar(now: Date, includeMassive: boolean) {
   const { sessionDate } = scannerSessionBounds(now);
   const noon = Date.parse(sessionDate + "T17:00:00Z");
   const completed = [];
+  const eodDate = includeMassive ? massiveEodDate(now) : null;
   const session = inferScannerSession(now);
   const open = nyWallClock(now, "0930").getTime();
-  for (let i = 0; i < 40 && completed.length < 22; i++) {
+  // A regular close can precede today's EOD release. Keep one extra session.
+  for (let i = 0; i < 65 && completed.length < historySessions + Number(includeMassive); i++) {
     const date = new Date(noon - i * day);
     const bounds = scannerSessionBounds(date);
     if (bounds.sessionDate < "2024-01-01" || bounds.sessionDate > "2027-12-31") break;
     if (!bounds.isTradingDay) continue;
     const end = nyWallClock(date, bounds.regularCloseHm).getTime();
-    if (end <= now.getTime())
+    if (end <= now.getTime()) {
+      const midnight = nyWallClock(date, "0000").getTime();
       completed.push({
-        midnight: nyWallClock(date, "0000").getTime(),
+        date: bounds.sessionDate,
+        midnight,
+        massiveLabel:
+          bounds.sessionDate >= massiveOvernightStart ? midnight - 3 * 3_600_000 : midnight,
+        releasedAt: includeMassive ? nyWallClock(date, "2015").getTime() : null,
         start: nyWallClock(date, "0930").getTime(),
         end,
       });
+    }
   }
-  return { completed, session, open, through: Math.floor(now.getTime() / step) * step };
+  return {
+    completed: completed.slice(0, historySessions),
+    eod: eodDate ? completed.filter((w) => w.date <= eodDate).slice(0, historySessions) : [],
+    session,
+    open,
+    through: Math.floor(now.getTime() / step) * step,
+  };
 }
 
 export function marketBars(market: MarketEvidence) {
@@ -102,7 +256,7 @@ export function marketBars(market: MarketEvidence) {
 }
 
 export function marketMarks(market: MarketEvidence, series: MarketSeries) {
-  const regular = market.session === "regular";
+  const regular = market.session === "regular" && series.daily.at(-1)?.latency !== "eod";
   return {
     previous: series.daily.at(regular ? -1 : -2) ?? null,
     latest: (regular ? series.intraday : series.daily).at(-1) ?? null,
@@ -116,6 +270,7 @@ export async function captureMarket(
   env: Env,
   source: MarketSource,
   now: () => Date = () => new Date(),
+  processorFingerprint?: string,
 ): Promise<MarketEvidence> {
   z.string()
     .regex(/^[A-Z]{1,8}$/)
@@ -125,10 +280,12 @@ export async function captureMarket(
   const reads = await source(symbol);
   const asOf = now();
   const cutoff = asOf.toISOString();
-  const clock = calendar(asOf);
+  const clock = calendar(
+    asOf,
+    reads.some((read) => read.batch?.providerName === "massive"),
+  );
   const gaps = new Set(["current_only", "publication_unknown", "price_return_excludes_dividends"]);
   if (!clock.completed.length) gaps.add("calendar_unavailable");
-  const canSend = license.acknowledged && license.permittedSurfaces.includes("ai_analysis_input");
 
   function collect(ticker: string, interval: MarketRead["interval"]): MarketBar[] {
     const gap = (reason: string): MarketBar[] => {
@@ -167,11 +324,11 @@ export async function captureMarket(
       (provider === "massive" && batch.adjusted !== true) ||
       (provider !== "alpaca" && provider !== "massive") ||
       (provider !== env.MARKET_DATA_PRIMARY && provider !== env.MARKET_DATA_FALLBACK) ||
-      (provider === "alpaca"
-        ? feed !== env.ALPACA_STOCK_FEED
-        : !["full_market", "delayed_15m"].includes(feed)) ||
-      !["realtime", "delayed_15m"].includes(latency) ||
-      (interval === "5m" && (latency !== "realtime" || feed === "delayed_15m")) ||
+      (provider === "massive"
+        ? interval !== "1d" || feed !== "eod" || latency !== "eod"
+        : feed !== env.ALPACA_STOCK_FEED ||
+          !["realtime", "delayed_15m"].includes(latency) ||
+          (interval === "5m" && latency !== "realtime")) ||
       licenseScopeId !== provider + ":" + license.scope ||
       !batch.permittedSurfaces.includes("server_calculations") ||
       !providerTime.safeParse(batch.retrievalTimestamp).success ||
@@ -181,15 +338,15 @@ export async function captureMarket(
     const usedFallback = !!batch.usedFallback || provider !== env.MARKET_DATA_PRIMARY;
     if (usedFallback) gap("fallback");
     if (feed === "iex") gaps.add("iex_single_venue");
-    if (provider === "massive") gaps.add("massive_plan_coverage_unverified");
-    // Massive's default latency label does not prove a realtime subscription.
-    // Never treat a partial delayed candle as the just-completed session.
-    const delay =
-      latency === "delayed_15m" ||
-      feed === "delayed_15m" ||
-      (provider === "massive" && interval === "1d")
-        ? 15 * 60_000
-        : 0;
+    const massive = provider === "massive";
+    const expected = massive ? clock.eod : clock.completed;
+    if (massive) {
+      gaps.add("massive_plan_coverage_unverified");
+      gaps.add("massive_released_eod_only");
+      gaps.add("massive_volume_includes_extended_hours");
+      if (expected[0]?.date !== clock.completed[0]?.date) gap("awaiting_eod_release");
+    }
+    const delay = latency === "delayed_15m" ? 15 * 60_000 : 0;
     const requested = Math.min(Date.parse(requestedAt), Date.parse(batch.retrievalTimestamp));
     const byEnd = new Map<number, MarketBar>();
     const duplicate = new Set<number>();
@@ -230,15 +387,18 @@ export async function captureMarket(
       const label = Date.parse(row.barStart);
       const daily = interval === "1d";
       const window = daily
-        ? clock.completed.find((w) => w.midnight === label || w.start === label)
-        : { start: label, end: label + step };
+        ? expected.find((w) =>
+            massive ? w.massiveLabel === label : w.midnight === label || w.start === label,
+          )
+        : { start: label, end: label + step, releasedAt: null };
       // Ignore out-of-window history, unfinished daily candles, pre/post and
       // off-grid prints. An in-flight request cannot prove a just-closed bar.
       if (!window || (!daily && (label < clock.open || label % step || window.end > clock.through)))
         continue;
       const { start, end } = window;
       if (
-        end + delay > Math.min(requested, Date.parse(row.retrievalTimestamp)) ||
+        (massive ? window.releasedAt! : end + delay) >
+          Math.min(requested, Date.parse(row.retrievalTimestamp)) ||
         (row.barEnd != null &&
           (!providerTime.safeParse(row.barEnd).success || Date.parse(row.barEnd) !== end))
       ) {
@@ -251,21 +411,29 @@ export async function captureMarket(
         gap("duplicate_bar");
         continue;
       }
-      const bar = {
+      const rights = {
         symbol: ticker,
-        instrumentId,
         provider,
         feed,
         latency,
-        usedFallback,
+        interval,
         licenseScopeId,
-        aiAllowed:
-          canSend &&
-          batch.permittedSurfaces.includes("ai_analysis_input") &&
-          row.permittedSurfaces.includes("ai_analysis_input"),
+        acknowledged: license.acknowledged,
+        permittedSurfaces: Object.freeze(
+          license.permittedSurfaces.filter(
+            (surface) =>
+              batch.permittedSurfaces.includes(surface) && row.permittedSurfaces.includes(surface),
+          ),
+        ),
+      } as const;
+      if (!surfaceAllows(rights, "local_quant")) continue;
+      const bar = {
+        ...rights,
+        instrumentId,
+        usedFallback,
+        aiAllowed: env.NODE_ENV !== "production" && surfaceAllows(rights, "personal_inference"),
         adjustment: "split",
         currency: "USD",
-        interval,
         providerTimestamp: iso(label),
         publishedAt: null,
         requestedAt,
@@ -280,7 +448,10 @@ export async function captureMarket(
       } as const;
       const id =
         "bar-" + createHash("sha256").update(JSON.stringify(bar)).digest("hex").slice(0, 20);
-      byEnd.set(end, Object.freeze({ ...bar, id }));
+      const frozen = Object.freeze({ ...bar, id });
+      const account = sourceAccount(read);
+      if (account) accounts.set(frozen, account);
+      byEnd.set(end, frozen);
     }
     if (interval === "5m") {
       if (!clock.completed.length || !byEnd.has(clock.through)) return gap("stale_or_missing_mark");
@@ -288,18 +459,30 @@ export async function captureMarket(
       return [...byEnd.values()].sort((a, b) => a.startAt.localeCompare(b.startAt));
     }
     const contiguous = [];
-    for (const window of clock.completed) {
+    for (const window of expected) {
       const bar = byEnd.get(window.end);
       if (!bar) break;
       contiguous.push(bar);
     }
     if (contiguous.length < 22) gap("history_gap");
+    if (
+      massive &&
+      contiguous.length &&
+      contiguous[0].endAt.slice(0, 10) >= massiveOvernightStart &&
+      contiguous.at(-1)!.endAt.slice(0, 10) < massiveOvernightStart
+    )
+      gap("volume_session_definition_changed");
     return contiguous.reverse();
   }
 
   function series(ticker: string): MarketSeries {
     const daily = collect(ticker, "1d");
-    let intraday = clock.session === "regular" ? collect(ticker, "5m") : [];
+    let intraday =
+      clock.session === "regular" &&
+      daily.at(-1)?.latency !== "eod" &&
+      env.MARKET_DATA_PRIMARY !== "massive"
+        ? collect(ticker, "5m")
+        : [];
     const mark = intraday.at(-1);
     const previous = daily.at(-1);
     if (mark && previous && (mark.provider !== previous.provider || mark.feed !== previous.feed)) {
@@ -311,7 +494,8 @@ export async function captureMarket(
 
   const issuer = series(symbol);
   const benchmark = symbol === "SPY" ? null : series("SPY");
-  const current = clock.session === "regular" ? "intraday" : "daily";
+  const current =
+    clock.session === "regular" && issuer.daily.at(-1)?.latency !== "eod" ? "intraday" : "daily";
   const mark = issuer[current].at(-1);
   const spy = benchmark?.[current].at(-1);
   if (
@@ -339,11 +523,11 @@ export async function captureMarket(
     aiAllowed: false,
   };
   if (data.createdAt < cutoff) throw new Error("Research clock moved backwards");
-  const bars = marketBars(data);
-  // Include the benchmark and any fallback. Never infer processor rights
-  // from the product scope stamped on a row by our own normalizer.
-  data.aiAllowed =
-    bars.length > 0 && bars.every((bar) => bar.aiAllowed && hasReviewedOpenAIGrant(bar));
+  if (processorFingerprint) processors.set(data, processorFingerprint);
+  // The issuer return is mandatory. Optional observations, including SPY,
+  // are authorized individually against their original input versions.
+  const { previous, latest } = marketMarks(data, issuer);
+  data.aiAllowed = !!previous && !!latest && permitted(previous, data) && permitted(latest, data);
   captures.add(data);
   return Object.freeze(data);
 }

@@ -2,15 +2,34 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { envSchema } from "@/lib/env";
 import { createMarketDataRouter, type MarketDataRouter } from "@/lib/market-data/router";
 import { getUsageStore, resetUsageStore } from "@/lib/market-data/usage";
-import { createMarketSource } from "./market-source";
+import { createMarketSource, sourceAccount } from "./market-source";
 
 const closed = "2026-12-18T21:00:00.000Z";
 const regular = "2026-12-18T16:00:00.000Z";
 const env = envSchema.parse({ NODE_ENV: "test" });
-const alpaca = { ...env, ALPACA_DATA_KEY_ID: "fixture", ALPACA_DATA_SECRET_KEY: "fixture" };
-const massive = { ...env, MARKET_DATA_PRIMARY: "massive" as const, MASSIVE_API_KEY: "fixture" };
-const finnhub = { ...env, MARKET_DATA_PRIMARY: "finnhub" as const, FINNHUB_API_KEY: "fixture" };
-const dayBar = { o: 99, h: 103, l: 98, c: 102, v: 1000, t: Date.parse("2026-12-17T05:00:00Z") };
+const alpaca = {
+  ...env,
+  ALPACA_DATA_KEY_ID: "fixture",
+  ALPACA_DATA_SECRET_KEY: "fixture",
+};
+const massive = {
+  ...env,
+  MARKET_DATA_PRIMARY: "massive" as const,
+  MASSIVE_API_KEY: "fixture",
+};
+const finnhub = {
+  ...env,
+  MARKET_DATA_PRIMARY: "finnhub" as const,
+  FINNHUB_API_KEY: "fixture",
+};
+const dayBar = {
+  o: 99,
+  h: 103,
+  l: 98,
+  c: 102,
+  v: 1000,
+  t: Date.parse("2026-12-17T05:00:00Z"),
+};
 
 function stubBars() {
   return vi.fn<MarketDataRouter["fetchBars"]>().mockResolvedValue({
@@ -49,8 +68,20 @@ describe("market bar acquisition", () => {
     };
     expect(fetchBars.mock.calls.map(([request]) => request)).toEqual(
       ["JPM", "SPY"].flatMap((symbol) => [
-        { ...common, symbol, interval: "1d", start: "2026-10-14T16:00:00.000Z", limit: 100 },
-        { ...common, symbol, interval: "5m", start: "2026-12-18T14:30:00.000Z", limit: 1_440 },
+        {
+          ...common,
+          symbol,
+          interval: "1d",
+          start: "2026-10-14T16:00:00.000Z",
+          limit: 100,
+        },
+        {
+          ...common,
+          symbol,
+          interval: "5m",
+          start: "2026-12-18T14:30:00.000Z",
+          limit: 1_440,
+        },
       ]),
     );
     expect(reads).toHaveLength(4);
@@ -100,7 +131,10 @@ describe("market bar acquisition", () => {
         MARKET_DATA_PRIMARY: "mock" as const,
         MARKET_DATA_FALLBACK: "massive" as const,
       },
-      { ...alpaca, ALPACA_DATA_BASE_URL: "https://data.alpaca.markets.invalid" },
+      {
+        ...alpaca,
+        ALPACA_DATA_BASE_URL: "https://data.alpaca.markets.invalid",
+      },
       { ...alpaca, ALPACA_DATA_BASE_URL: "http://data.alpaca.markets" },
       { ...massive, MASSIVE_API_BASE_URL: "https://api.massive.com/path" },
       {
@@ -129,7 +163,12 @@ describe("market bar acquisition", () => {
     const source = createMarketSource(env, router);
     const [first, second] = await Promise.all([source("AAPL"), source("XOM")]);
     expect(first).toMatchObject([
-      { symbol: "AAPL", batch: null, failure: "provider_error", adjustment: "unknown" },
+      {
+        symbol: "AAPL",
+        batch: null,
+        failure: "provider_error",
+        adjustment: "unknown",
+      },
       { symbol: "SPY", batch: { providerName: "alpaca" } },
     ]);
     expect(second.map((read) => read.symbol)).toEqual(["XOM", "SPY"]);
@@ -154,6 +193,53 @@ describe("market bar acquisition", () => {
 });
 
 describe("Signum market router with stubbed HTTP", () => {
+  it.each([
+    [regular, "2026-12-17"],
+    ["2026-12-19T01:14:59.999Z", "2026-12-17"],
+    ["2026-12-19T01:15:00.000Z", "2026-12-18"],
+    ["2026-12-21T15:00:00.000Z", "2026-12-18"],
+    ["2026-11-27T22:00:00.000Z", "2026-11-25"],
+    ["2026-07-03T00:14:59.999Z", "2026-07-01"],
+    ["2026-07-03T00:15:00.000Z", "2026-07-02"],
+    ["2026-07-06T14:00:00.000Z", "2026-07-02"],
+  ])("requests only released Massive EOD bars at %s", async (instant, through) => {
+    vi.setSystemTime(new Date(instant));
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const path = new URL(String(input)).pathname;
+      const ticker = path.split("/")[4];
+      return Response.json({ ticker, adjusted: true, results: [dayBar] });
+    });
+    const reads = await createMarketSource(massive)("NVDA");
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(reads.map((r) => r.symbol)).toEqual(["NVDA", "SPY"]);
+    for (const [i, read] of reads.entries()) {
+      expect(new URL(String(vi.mocked(fetch).mock.calls[i][0])).pathname).toMatch(
+        new RegExp("/" + read.symbol + "/range/1/day/[^/]+/" + through + "$"),
+      );
+      expect(read).toMatchObject({
+        interval: "1d",
+        requestedAt: instant,
+        batch: {
+          feedCoverage: "eod",
+          latencyClass: "eod",
+          bars: [{ feedCoverage: "eod", latencyClass: "eod" }],
+        },
+      });
+      expect(Object.isFrozen(read.batch?.bars[0])).toBe(true);
+    }
+  });
+
+  it("caps concurrent Massive attempts at the Basic rate without changing dashboard limits", async () => {
+    getUsageStore().record({ providerKey: "massive", requests: 4 });
+    vi.mocked(fetch).mockResolvedValueOnce(
+      Response.json({ ticker: "NVDA", adjusted: true, results: [] }),
+    );
+    const [, benchmark] = await createMarketSource(massive)("NVDA");
+    expect(benchmark.failure).toBe("unavailable");
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(getUsageStore().getSnapshot("massive").limits.requestsPerMinute).toBe(60);
+  });
+
   it.each(["real router", "injected reader"])(
     "reserves the last slot across concurrent reads using the %s",
     async (kind) => {
@@ -236,19 +322,34 @@ describe("Signum market router with stubbed HTTP", () => {
 
   it("keeps Alpaca feed provenance and sends only an adjusted, uncached data request", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(
-      Response.json({ symbol: "SPY", bars: [{ ...dayBar, t: new Date(dayBar.t).toISOString() }] }),
+      Response.json({
+        symbol: "SPY",
+        bars: [{ ...dayBar, t: new Date(dayBar.t).toISOString() }],
+      }),
     );
     const [read] = await createMarketSource(alpaca)("SPY");
+    expect(sourceAccount(read)).toBeDefined();
+    expect(sourceAccount({ ...read })).toBeUndefined();
+    expect(Object.isFrozen(read.batch?.bars[0])).toBe(true);
+    expect(Object.isFrozen(read.batch?.bars[0].permittedSurfaces)).toBe(true);
     expect(read).toMatchObject({
       adjustment: "split",
-      batch: { providerName: "alpaca", feedCoverage: "iex", bars: [{ ticker: "SPY", close: 102 }] },
+      batch: {
+        providerName: "alpaca",
+        feedCoverage: "iex",
+        bars: [{ ticker: "SPY", close: 102 }],
+      },
     });
     expect(fetch).toHaveBeenCalledOnce();
     const [input, init] = vi.mocked(fetch).mock.calls[0]!;
     const url = new URL(String(input));
     expect(url.origin + url.pathname).toBe("https://data.alpaca.markets/v2/stocks/SPY/bars");
     expect(url.searchParams.get("adjustment")).toBe("split");
-    expect(init).toMatchObject({ method: "GET", cache: "no-store", redirect: "error" });
+    expect(init).toMatchObject({
+      method: "GET",
+      cache: "no-store",
+      redirect: "error",
+    });
   });
 
   it.each(["denied", "wrong symbol", "absent"])(
@@ -272,11 +373,14 @@ describe("Signum market router with stubbed HTTP", () => {
         adjustment: "split",
         batch: {
           providerName: "massive",
+          feedCoverage: "eod",
+          latencyClass: "eod",
           usedFallback: true,
           bars: [{ ticker: "SPY", close: 102 }],
         },
       });
       const [input, init] = vi.mocked(fetch).mock.calls.at(-1)!;
+      expect(new URL(String(input)).pathname.endsWith("/2026-12-17")).toBe(true);
       expect(new URL(String(input)).searchParams.get("adjusted")).toBe("true");
       expect(new URL(String(input)).searchParams.get("include_extended_hours")).toBe("false");
       expect(init).toMatchObject({ cache: "no-store", redirect: "error" });
@@ -299,7 +403,10 @@ describe("Signum market router with stubbed HTTP", () => {
       Response.json({ ticker: "SPY", results: [dayBar] }),
     );
     expect(await createMarketSource(massive)("SPY")).toMatchObject([{ adjustment: "unknown" }]);
-    await createMarketDataRouter(massive)!.fetchBars({ symbol: "SPY", interval: "1d" });
+    await createMarketDataRouter(massive)!.fetchBars({
+      symbol: "SPY",
+      interval: "1d",
+    });
     expect(
       vi
         .mocked(fetch)

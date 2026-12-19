@@ -19,6 +19,7 @@ const { generate, loadBrief, saveBrief, recordUsage } = vi.hoisted(() => ({
 vi.mock("@/lib/api/http", () => ({ fixturesEnabled: () => false }));
 vi.mock("@/lib/ai/orchestration", () => ({
   AiOrchestration: class {
+    canProcess = () => true;
     generateStructured = generate;
   },
 }));
@@ -98,7 +99,12 @@ describe("scoped Desk Intel generation", () => {
     expect(baseline.method).toBe("rules");
     expect(loadBrief).toHaveBeenCalledTimes(1);
     expect(saveBrief).toHaveBeenCalledTimes(1);
-    await getSessionBrief(user, { pack, env, forceRefresh: true, forceModel: true });
+    await getSessionBrief(user, {
+      pack,
+      env,
+      forceRefresh: true,
+      forceModel: true,
+    });
     expect(generate).not.toHaveBeenCalled();
     expect(saveBrief).toHaveBeenCalledTimes(2);
     expect(loadBrief).toHaveBeenCalledTimes(1);

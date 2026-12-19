@@ -86,14 +86,25 @@ export function licenseConfigFromEnv(
   env: Pick<
     Env,
     "MARKET_DATA_LICENSE_SCOPE" | "MARKET_DATA_LICENSE_ACKNOWLEDGED"
-  >,
+  > &
+    Partial<Pick<Env, "NODE_ENV">>,
   providerKey = "market_data",
 ): LicenseConfig {
   const scope = LicenseScopeSchema.parse(env.MARKET_DATA_LICENSE_SCOPE);
+  const permittedSurfaces = defaultSurfacesForScope(scope);
+  // A separate candidate surface for an acknowledged solo developer. It
+  // never enables shared AI and still needs a reviewed processor grant.
+  if (
+    scope === "single_user_development" &&
+    env.NODE_ENV === "development" &&
+    env.MARKET_DATA_LICENSE_ACKNOWLEDGED === true
+  ) {
+    permittedSurfaces.push("personal_research_input");
+  }
   return {
     scope,
     acknowledged: env.MARKET_DATA_LICENSE_ACKNOWLEDGED === true,
-    permittedSurfaces: defaultSurfacesForScope(scope),
+    permittedSurfaces,
     licenseScopeId: `${providerKey}:${scope}`,
   };
 }
@@ -144,7 +155,9 @@ export function assertSharedProductionAuthorized(
 }
 
 /** In production, never silently use mocks for market data. */
-export function assertNoProductionMarketDataMocks(env: Pick<Env, "NODE_ENV">): void {
+export function assertNoProductionMarketDataMocks(
+  env: Pick<Env, "NODE_ENV">,
+): void {
   if (env.NODE_ENV === "production") {
     throw new EntitlementError(
       "license_scope",

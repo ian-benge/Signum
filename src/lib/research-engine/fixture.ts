@@ -35,3 +35,11 @@ export const followUpArticle = {
   availableAt: exampleRun.cutoff,
   headline: "Quillflux Robotics announces a new distribution center contract",
 };
+
+// These constants also define the only fictional inputs allowed on paid runs.
+Object.freeze(exampleRun);
+Object.freeze(exampleSnapshot.previousClose);
+Object.freeze(exampleSnapshot.latest);
+Object.freeze(exampleSnapshot.article);
+Object.freeze(exampleSnapshot);
+Object.freeze(followUpArticle);

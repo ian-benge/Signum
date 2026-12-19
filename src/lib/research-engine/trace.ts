@@ -27,11 +27,14 @@ export function traceEvent(node: string, update: Partial<Research>) {
       node,
       evidenceIds: [...evidenceIds, ...agent.supplements.map((item) => item.id)],
       status: agent.failure ?? status,
-      tool: agent.lookup,
+      tool: agent.technical?.reads.at(-1) ?? agent.lookup,
       attempts: update.researchAttempts,
     };
   }
-  if (agent && (node === "CatalystModel" || node === "SynthesisModel")) {
+  if (
+    agent &&
+    (node === "CatalystModel" || node === "TechnicalModel" || node === "SynthesisModel")
+  ) {
     const { attempts, modelCalls, inputTokens, outputTokens, estimatedNanoUsd, reservedNanoUsd } =
       agent.budget;
     return {
@@ -41,10 +44,10 @@ export function traceEvent(node: string, update: Partial<Research>) {
         agent.failure ??
         (agent.rejected
           ? "rejected"
-          : agent.pending
+          : agent.pending || agent.technical?.pending
             ? "requested"
             : (agent.result?.kind ?? "assessment")),
-      tool: agent.pending,
+      tool: agent.technical?.pending ?? agent.pending,
       modelCalls,
       inputTokens,
       outputTokens,

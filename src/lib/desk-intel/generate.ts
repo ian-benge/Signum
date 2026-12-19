@@ -1,18 +1,14 @@
-import { createHash } from "node:crypto";
+﻿import { createHash } from "node:crypto";
 import type { z } from "zod";
-import { AiOrchestration } from "@/lib/ai/orchestration";
-import type { Env } from "@/lib/env";
-import { getEnv } from "@/lib/env";
+import { projectSharedPrompt } from "@/lib/ai/evidence-policy";
+import { AiDispatchError, AiOrchestration } from "@/lib/ai/orchestration";
+import { getEnv, type Env } from "@/lib/env";
 import { fixturesEnabled } from "@/lib/api/http";
-import type { AiStructuredRequest } from "@/lib/providers/types";
-import { evidenceHash, modelEvidenceView } from "./evidence";
-import {
-  groundAskAnswer,
-  groundBookRisk,
-  groundMoveNarrative,
-  groundNewsDigest,
-  groundQueryInterpret,
-} from "./grounding";
+import { parseNewsQuery } from "@/lib/intelligence/search-parse";
+import { THEMES } from "@/lib/intelligence/themes";
+import { EVENT_TYPES } from "@/lib/intelligence/types";
+import { evidenceHash } from "./evidence";
+import { groundQueryInterpret } from "./grounding";
 import {
   compileAskAnswer,
   compileBookRisk,
@@ -28,22 +24,20 @@ import {
   strongGatewayModel,
 } from "./models";
 import {
-  ASK_INSTRUCTIONS,
   BOOK_RISK_INSTRUCTIONS,
   DESK_INTEL_PROMPT_VERSIONS,
   GROUNDED_SYSTEM,
-  MOVE_NARRATIVE_INSTRUCTIONS,
-  NEWS_DIGEST_INSTRUCTIONS,
+  RESEARCH_INSTRUCTIONS,
   QUERY_PARSE_INSTRUCTIONS,
 } from "./prompts";
-import { sanitizeQuestion, wrapEvidenceBlock, looksLikeInjection } from "./sanitize";
 import {
-  AskAnswerSchema,
-  BookRiskSchema,
-  MoveNarrativeSchema,
-  NewsDigestSchema,
-  QueryInterpretSchema,
-} from "./schemas";
+  eventConcepts,
+  queryConcepts,
+  ResearchNoteSchema,
+  RiskQuestionsSchema,
+  SearchIntentSchema,
+} from "./editorial";
+import { sanitizeQuestion, looksLikeInjection } from "./sanitize";
 import type {
   AskAnswer,
   BookRisk,
@@ -69,10 +63,7 @@ export type GenerateOptions = {
   subject?: string;
 };
 
-function modelUsage(modeled: {
-  inputTokens?: number;
-  outputTokens?: number;
-}) {
+function modelUsage(modeled: { inputTokens?: number; outputTokens?: number }) {
   return {
     inputTokens: modeled.inputTokens ?? null,
     outputTokens: modeled.outputTokens ?? null,
@@ -122,21 +113,6 @@ function shouldCallModel(env: Env, options: GenerateOptions): boolean {
 
 type ModelKind = Exclude<DeskIntelKind, "session_brief">;
 
-function promptFor(kind: ModelKind): string {
-  switch (kind) {
-    case "move_narrative":
-      return MOVE_NARRATIVE_INSTRUCTIONS;
-    case "book_risk":
-      return BOOK_RISK_INSTRUCTIONS;
-    case "news_digest":
-      return NEWS_DIGEST_INSTRUCTIONS;
-    case "grounded_ask":
-      return ASK_INSTRUCTIONS;
-    case "query_parse":
-      return QUERY_PARSE_INSTRUCTIONS;
-  }
-}
-
 function envelope<T>(input: {
   kind: DeskIntelKind;
   subject: string;
@@ -169,56 +145,67 @@ function envelope<T>(input: {
   };
 }
 
-async function runModel<T>(input: {
-  env: Env;
-  kind: ModelKind;
+const failureMessages = {
+  processing_restriction:
+    "External processing is restricted. Showing deterministic analysis.",
+  provider_failure:
+    "The AI provider is unavailable. Showing deterministic analysis.",
+  model_failure:
+    "The model response failed validation. Showing deterministic analysis.",
+};
+
+type Projection<T> = {
   schema: z.ZodType<T>;
-  pack: EvidencePack;
-  baseline: T;
-  extraUser?: string;
-  orchestration?: AiOrchestration;
-}): Promise<{
-  data: T;
-  model: string;
-  providerName: string;
-  inputTokens?: number;
-  outputTokens?: number;
-} | null> {
+  instructions: string;
+  concepts: object;
+  fixture: T;
+};
+
+async function runModel<T>(
+  kind: ModelKind,
+  options: GenerateOptions,
+  projection: Projection<T>,
+  warnings: DeskIntelWarning[],
+) {
+  const env = options.env ?? getEnv();
   const orch =
-    input.orchestration ??
+    options.orchestration ??
     new AiOrchestration({
-      env: input.env,
-      useMock: input.env.NODE_ENV === "test",
+      env,
+      useMock: env.NODE_ENV === "test",
       timeoutMs: 15_000,
       maxAttemptsPerProvider: 1,
     });
-  const model = gatewayConfigured(input.env)
-    ? FAST_TASKS.has(input.kind)
-      ? fastGatewayModel(input.env)
-      : strongGatewayModel(input.env)
+  if (!orch.canProcess(kind, "desk_public")) {
+    warnings.push({
+      code: "processing_restriction",
+      message: failureMessages.processing_restriction,
+    });
+    return null;
+  }
+  const model = gatewayConfigured(env)
+    ? FAST_TASKS.has(kind)
+      ? fastGatewayModel(env)
+      : strongGatewayModel(env)
     : undefined;
-  const userPrompt = [
-    promptFor(input.kind),
-    input.extraUser ? `QUESTION:\n${sanitizeQuestion(input.extraUser)}` : "",
-    "DETERMINISTIC_BASELINE_JSON:",
-    JSON.stringify(input.baseline),
-    wrapEvidenceBlock(modelEvidenceView(input.pack)),
-  ]
-    .filter(Boolean)
-    .join("\n\n");
-  const request: AiStructuredRequest<T> = {
-    task: input.kind,
-    systemPrompt: GROUNDED_SYSTEM,
-    userPrompt,
-    schema: input.schema,
-    promptVersion: DESK_INTEL_PROMPT_VERSIONS[input.kind],
-    temperature: 0.1,
-    maxTokens: FAST_TASKS.has(input.kind) ? 1_800 : 3_200,
-    model,
-    fixture: input.baseline,
-  };
   try {
-    const result = await orch.generateStructured(request);
+    const result = await orch.generateStructured(
+      projectSharedPrompt({
+        task: kind,
+        evidence: "desk_public",
+        systemPrompt: GROUNDED_SYSTEM,
+        userPrompt: [
+          projection.instructions,
+          JSON.stringify(projection.concepts),
+        ].join("\n"),
+        schema: projection.schema,
+        promptVersion: DESK_INTEL_PROMPT_VERSIONS[kind],
+        temperature: 0.1,
+        maxTokens: 1200,
+        model,
+        fixture: projection.fixture,
+      }),
+    );
     const usage = result.usageEvents.find((event) => event.ok);
     markOverlayOk();
     return {
@@ -229,8 +216,10 @@ async function runModel<T>(input: {
       outputTokens: usage?.outputTokens,
     };
   } catch (error) {
-    markOverlayFailed();
-    console.error(`[desk-intel] ${input.kind} model failed`, error);
+    const code =
+      error instanceof AiDispatchError ? error.reason : "provider_failure";
+    if (code === "provider_failure") markOverlayFailed();
+    warnings.push({ code, message: failureMessages[code] });
     return null;
   }
 }
@@ -251,218 +240,158 @@ export async function generateSessionBrief(
   });
 }
 
+// All factual fields are compiled locally. A remote note may add a conditional
+// explanation or a question, but cannot change a citation, metric or rating.
+async function annotate<T, U>(
+  kind: Exclude<ModelKind, "query_parse">,
+  subject: string,
+  pack: EvidencePack,
+  options: GenerateOptions,
+  rules: T,
+  projection: Projection<U>,
+  apply: (note: U) => T,
+  skip?: DeskIntelWarning,
+): Promise<DeskIntelEnvelope<T>> {
+  const warnings: DeskIntelWarning[] = [];
+  const enabled = shouldCallModel(options.env ?? getEnv(), options);
+  if (skip && (enabled || skip.code === "prompt_injection_blocked"))
+    warnings.push(skip);
+  const result =
+    enabled && !skip
+      ? await runModel(kind, options, projection, warnings)
+      : null;
+  return envelope({
+    kind,
+    subject,
+    method: result ? "model" : "rules",
+    model: result?.model ?? null,
+    providerName: result?.providerName ?? null,
+    promptVersion: DESK_INTEL_PROMPT_VERSIONS[kind],
+    pack,
+    warnings,
+    data: result ? apply(result.data) : rules,
+    ...modelUsage(result ?? {}),
+  });
+}
+
+function researchNote(
+  task: "move" | "digest" | "question",
+  pack: EvidencePack,
+  ids: string[],
+  query?: string,
+) {
+  return {
+    schema: ResearchNoteSchema,
+    instructions: RESEARCH_INSTRUCTIONS,
+    concepts: {
+      task,
+      ...eventConcepts(pack, ids),
+      ...(query ? { intent: queryConcepts(query) } : {}),
+    },
+    fixture: {
+      interpretation:
+        "If the timing lines up, broad market conditions could still explain the reaction.",
+      question: "Did peers react before the announcement?",
+    },
+  };
+}
+
+const insufficient = {
+  code: "insufficient_evidence",
+  message: "Insufficient evidence for an additional interpretation.",
+};
+
 export async function generateMoveNarrative(
   pack: EvidencePack,
   ticker: string,
   options: GenerateOptions = {},
 ): Promise<DeskIntelEnvelope<MoveNarrative>> {
-  const env = options.env ?? getEnv();
   const symbol = ticker.toUpperCase();
   const rules = compileMoveNarrative(pack, symbol);
-  const warnings: DeskIntelWarning[] = [];
-  if (!shouldCallModel(env, options) || rules.attribution === "unknown") {
-    if (rules.attribution === "unknown" && shouldCallModel(env, options)) {
-      warnings.push({
-        code: "unknown_not_narrated",
-        message: "Unknown attribution is not sent to the model for a causal story.",
-      });
-    }
-    return envelope({
-      kind: "move_narrative",
-      subject: symbol,
-      method: "rules",
-      model: null,
-      providerName: null,
-      promptVersion: DESK_INTEL_PROMPT_VERSIONS.move_narrative,
-      pack,
-      warnings,
-      data: rules,
-    });
-  }
-  const modeled = await runModel({
-    env,
-    kind: "move_narrative",
-    schema: MoveNarrativeSchema,
+  return annotate(
+    "move_narrative",
+    symbol,
     pack,
-    baseline: rules,
-    extraUser: `Ticker: ${symbol}`,
-    orchestration: options.orchestration,
-  });
-  if (!modeled) {
-    warnings.push({
-      code: "model_unavailable",
-      message: "Model synthesis failed; showing the rules compilation.",
-    });
-    return envelope({
-      kind: "move_narrative",
-      subject: symbol,
-      method: "rules",
-      model: null,
-      providerName: null,
-      promptVersion: DESK_INTEL_PROMPT_VERSIONS.move_narrative,
-      pack,
-      warnings,
-      data: rules,
-    });
-  }
-  const grounded = groundMoveNarrative(modeled.data, pack);
-  warnings.push(...grounded.warnings);
-  if (grounded.rejected) {
-    return envelope({
-      kind: "move_narrative",
-      subject: symbol,
-      method: "rules",
-      model: modeled.model,
-      providerName: modeled.providerName,
-      promptVersion: DESK_INTEL_PROMPT_VERSIONS.move_narrative,
-      pack,
-      warnings: [
-        ...warnings,
-        {
-          code: "grounding_rejected",
-          message: "Model narrative failed grounding; showing the rules compilation.",
-        },
-      ],
-      data: rules,
-      ...modelUsage(modeled),
-    });
-  }
-  return envelope({
-    kind: "move_narrative",
-    subject: symbol,
-    method: "model",
-    model: modeled.model,
-    providerName: modeled.providerName,
-    promptVersion: DESK_INTEL_PROMPT_VERSIONS.move_narrative,
-    pack,
-    warnings,
-    data: grounded.data,
-    ...modelUsage(modeled),
-  });
+    options,
+    rules,
+    researchNote("move", pack, rules.sourceIds),
+    (note) => ({
+      ...rules,
+      whyItMatters: [
+        rules.whyItMatters,
+        "Research angle — " + note.interpretation,
+      ]
+        .filter(Boolean)
+        .join(" "),
+      caveats: [...rules.caveats, note.question],
+    }),
+    rules.attribution === "unknown"
+      ? {
+          code: "unknown_not_narrated",
+          message: "Insufficient evidence to explain this move.",
+        }
+      : !rules.sourceIds.length
+        ? insufficient
+        : undefined,
+  );
 }
 
 export async function generateBookRisk(
   pack: EvidencePack,
   options: GenerateOptions = {},
 ): Promise<DeskIntelEnvelope<BookRisk>> {
-  const env = options.env ?? getEnv();
   const rules = compileBookRisk(pack);
-  const warnings: DeskIntelWarning[] = [];
-  if (!pack.inBookTickers.length || !shouldCallModel(env, options)) {
-    return envelope({
-      kind: "book_risk",
-      subject: "book",
-      method: "rules",
-      model: null,
-      providerName: null,
-      promptVersion: DESK_INTEL_PROMPT_VERSIONS.book_risk,
-      pack,
-      warnings,
-      data: rules,
-    });
-  }
-  const modeled = await runModel({
-    env,
-    kind: "book_risk",
-    schema: BookRiskSchema,
+  return annotate(
+    "book_risk",
+    "book",
     pack,
-    baseline: rules,
-    orchestration: options.orchestration,
-  });
-  if (!modeled) {
-    warnings.push({
-      code: "model_unavailable",
-      message: "Model synthesis failed; showing the rules compilation.",
-    });
-    return envelope({
-      kind: "book_risk",
-      subject: "book",
-      method: "rules",
-      model: null,
-      providerName: null,
-      promptVersion: DESK_INTEL_PROMPT_VERSIONS.book_risk,
-      pack,
-      warnings,
-      data: rules,
-    });
-  }
-  const grounded = groundBookRisk(modeled.data, pack);
-  warnings.push(...grounded.warnings);
-  const data = grounded.rejected ? rules : grounded.data;
-  return envelope({
-    kind: "book_risk",
-    subject: "book",
-    method: grounded.rejected ? "rules" : "model",
-    model: modeled.model,
-    providerName: modeled.providerName,
-    promptVersion: DESK_INTEL_PROMPT_VERSIONS.book_risk,
-    pack,
-    warnings,
-    data,
-    ...modelUsage(modeled),
-  });
+    options,
+    rules,
+    {
+      schema: RiskQuestionsSchema,
+      instructions: BOOK_RISK_INSTRUCTIONS,
+      // The same general brief for every book. No category selection or counts.
+      concepts: { task: "risk review" },
+      fixture: {
+        unexplained_move: "Did related instruments also react?",
+        catalyst: "Does the original source confirm the timing?",
+        concentration: "Which exposures share the same economic driver?",
+        gap: "What evidence would resolve the missing coverage?",
+      },
+    },
+    (questions) => ({
+      ...rules,
+      commentary: [...new Set(rules.items.map((item) => questions[item.kind]))],
+    }),
+    !pack.inBookTickers.length || !rules.items.length
+      ? insufficient
+      : undefined,
+  );
 }
 
 export async function generateNewsDigest(
   pack: EvidencePack,
   options: GenerateOptions = {},
 ): Promise<DeskIntelEnvelope<NewsDigest>> {
-  const env = options.env ?? getEnv();
   const rules = compileNewsDigest(pack);
-  const warnings: DeskIntelWarning[] = [];
-  const subject = digestSubject(options);
-  if (!shouldCallModel(env, options)) {
-    return envelope({
-      kind: "news_digest",
-      subject,
-      method: "rules",
-      model: null,
-      providerName: null,
-      promptVersion: DESK_INTEL_PROMPT_VERSIONS.news_digest,
-      pack,
-      warnings,
-      data: rules,
-    });
-  }
-  const modeled = await runModel({
-    env,
-    kind: "news_digest",
-    schema: NewsDigestSchema,
+  const ids = rules.bullets.flatMap((bullet) => bullet.sourceIds);
+  return annotate(
+    "news_digest",
+    digestSubject(options),
     pack,
-    baseline: rules,
-    orchestration: options.orchestration,
-  });
-  if (!modeled) {
-    warnings.push({
-      code: "model_unavailable",
-      message: "Model synthesis failed; showing the rules compilation.",
-    });
-    return envelope({
-      kind: "news_digest",
-      subject,
-      method: "rules",
-      model: null,
-      providerName: null,
-      promptVersion: DESK_INTEL_PROMPT_VERSIONS.news_digest,
-      pack,
-      warnings,
-      data: rules,
-    });
-  }
-  const grounded = groundNewsDigest(modeled.data, pack);
-  warnings.push(...grounded.warnings);
-  return envelope({
-    kind: "news_digest",
-    subject,
-    method: grounded.rejected ? "rules" : "model",
-    model: modeled.model,
-    providerName: modeled.providerName,
-    promptVersion: DESK_INTEL_PROMPT_VERSIONS.news_digest,
-    pack,
-    warnings,
-    data: grounded.rejected ? rules : grounded.data,
-    ...modelUsage(modeled),
-  });
+    options,
+    rules,
+    researchNote("digest", pack, ids),
+    (note) => ({
+      ...rules,
+      unresolvedQuestions: [
+        ...rules.unresolvedQuestions,
+        "Research angle — " + note.interpretation,
+        note.question,
+      ],
+    }),
+    ids.length ? undefined : insufficient,
+  );
 }
 
 export async function generateAskAnswer(
@@ -470,97 +399,91 @@ export async function generateAskAnswer(
   question: string,
   options: GenerateOptions = {},
 ): Promise<DeskIntelEnvelope<AskAnswer>> {
-  const env = options.env ?? getEnv();
   const clean = sanitizeQuestion(question);
   const rules = compileAskAnswer(pack, clean);
-  const warnings: DeskIntelWarning[] = [];
-  const subject = createHash("sha256").update(clean.toLowerCase()).digest("hex").slice(0, 16);
-  if (!shouldCallModel(env, options) || looksLikeInjection(clean)) {
-    if (looksLikeInjection(clean)) {
-      warnings.push({
-        code: "prompt_injection_blocked",
-        message: "Instruction-like input was not sent to the model.",
-      });
-    }
-    return envelope({
-      kind: "grounded_ask",
-      subject,
-      method: "rules",
-      model: null,
-      providerName: null,
-      promptVersion: DESK_INTEL_PROMPT_VERSIONS.grounded_ask,
-      pack,
-      warnings,
-      data: rules,
-    });
-  }
-  const modeled = await runModel({
-    env,
-    kind: "grounded_ask",
-    schema: AskAnswerSchema,
-    pack,
-    baseline: rules,
-    extraUser: clean,
-    orchestration: options.orchestration,
-  });
-  if (!modeled) {
-    warnings.push({
-      code: "model_unavailable",
-      message: "Model synthesis failed; showing the evidence retrieval.",
-    });
-    return envelope({
-      kind: "grounded_ask",
-      subject,
-      method: "rules",
-      model: null,
-      providerName: null,
-      promptVersion: DESK_INTEL_PROMPT_VERSIONS.grounded_ask,
-      pack,
-      warnings,
-      data: rules,
-    });
-  }
-  const grounded = groundAskAnswer(modeled.data, pack);
-  warnings.push(...grounded.warnings);
-  return envelope({
-    kind: "grounded_ask",
+  const subject = createHash("sha256")
+    .update(clean.toLowerCase())
+    .digest("hex")
+    .slice(0, 16);
+  return annotate(
+    "grounded_ask",
     subject,
-    method: grounded.rejected ? "rules" : "model",
-    model: modeled.model,
-    providerName: modeled.providerName,
-    promptVersion: DESK_INTEL_PROMPT_VERSIONS.grounded_ask,
     pack,
-    warnings,
-    data: grounded.rejected ? rules : grounded.data,
-    ...modelUsage(modeled),
-  });
+    options,
+    rules,
+    researchNote("question", pack, rules.sourceIds, clean),
+    (note) => ({
+      ...rules,
+      answer: rules.answer + " Research angle — " + note.interpretation,
+      nature: "inference",
+      followUps: [note.question, ...rules.followUps],
+    }),
+    looksLikeInjection(clean)
+      ? {
+          code: "prompt_injection_blocked",
+          message: "Instruction-like input was kept local.",
+        }
+      : rules.nature === "insufficient_evidence"
+        ? insufficient
+        : undefined,
+  );
 }
 
 export async function generateQueryInterpret(
   pack: EvidencePack,
   query: string,
   options: GenerateOptions = {},
+  warnings: DeskIntelWarning[] = [],
 ): Promise<QueryInterpret | null> {
-  const env = options.env ?? getEnv();
-  if (looksLikeInjection(query)) return null;
-  if (!shouldCallModel(env, options)) return null;
-  const modeled = await runModel({
-    env,
-    kind: "query_parse",
-    schema: QueryInterpretSchema,
-    pack,
-    baseline: {
-      intent: "search",
-      tickers: [],
-      eventTypes: [],
-      themes: [],
-      materialOnly: false,
-      timeWindow: null,
-      textTerms: [],
-      whyTicker: null,
+  if (looksLikeInjection(query)) {
+    warnings.push({
+      code: "prompt_injection_blocked",
+      message: "Instruction-like input was kept local.",
+    });
+    return null;
+  }
+  if (!shouldCallModel(options.env ?? getEnv(), options)) return null;
+  const concepts = queryConcepts(query);
+  if (
+    !concepts.words.length &&
+    !concepts.themes.length &&
+    !concepts.eventTypes.length
+  )
+    return null;
+  const result = await runModel(
+    "query_parse",
+    options,
+    {
+      schema: SearchIntentSchema,
+      instructions: QUERY_PARSE_INSTRUCTIONS,
+      concepts: {
+        query: concepts,
+        eventTypes: EVENT_TYPES,
+        themes: THEMES.map((theme) => theme.id),
+      },
+      fixture: {
+        intent: "search",
+        eventTypes: [],
+        themes: [],
+        materialOnly: false,
+        timeWindow: null,
+      },
     },
-    extraUser: query,
-    orchestration: options.orchestration,
-  });
-  return modeled ? groundQueryInterpret(modeled.data, pack) : null;
+    warnings,
+  );
+  if (!result) return null;
+  const parsed = parseNewsQuery(query);
+  return groundQueryInterpret(
+    {
+      ...result.data,
+      tickers: parsed.tickers,
+      whyTicker:
+        parsed.whyTicker ??
+        (result.data.intent === "why_moving" && parsed.tickers.length === 1
+          ? parsed.tickers[0]
+          : null),
+      textTerms: parsed.textTerms,
+    },
+    pack,
+  );
 }

@@ -8,9 +8,6 @@ export const SYMBOL_PATTERN = /^[A-Z][A-Z0-9.-]{0,11}$/;
 
 export type ResearchArticle = {
   url: string;
-  title: string;
-  summary: string;
-  publisher: string;
   publishedAt: string;
   subjects: string[];
 };
@@ -49,10 +46,23 @@ export type ResearchResult = {
     outputTokens: number;
   };
   reused: number;
+  /** Successful writes in this operation, including explicit no-match checks. */
+  fresh?: number;
+  withoutEvidence?: number;
+  issues?: ResearchIssue[];
+  /** A project-wide provider rejection, never a restriction on one topic. */
+  providerBlocked?: boolean;
   pending: boolean;
   warning?: string;
   note?: string;
 };
+
+export type ResearchIssue =
+  | "processing_restriction"
+  | "insufficient_evidence"
+  | "provider_failure"
+  | "model_failure"
+  | "storage_failure";
 
 // The same syndicated URL can reach the desk through several providers.
 export function articleUrl(raw: string) {
@@ -105,9 +115,6 @@ export function researchArticles(
       continue;
     selected.set(url, {
       url,
-      title: article.title.slice(0, 400),
-      summary: article.summary?.trim().slice(0, 900) ?? "",
-      publisher: (article.publisher || article.providerName).slice(0, 120),
       publishedAt: new Date(article.publishedAt).toISOString(),
       subjects,
     });

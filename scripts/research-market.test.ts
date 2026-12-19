@@ -4,7 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import * as policy from "../src/lib/research-engine/market-policy";
+import * as registry from "../src/lib/ai/reviewed-grants";
+import type { ProcessingGrant } from "../src/lib/ai/evidence-policy";
+import { credentialFingerprint } from "../src/lib/research-engine/market-source";
+import { marketProjection } from "../src/lib/research-engine/market-policy";
 import * as settings from "./research-env";
 import { marketSettings } from "./research-env";
 import { runMarket } from "./research-market";
@@ -122,21 +125,61 @@ it("projects only the market settings and respects the shell over the local file
 });
 
 it.each([
+  ["NVDA", "--provider", "massive", "--reads", "4"],
+  ["NVDA", "--provider", "alpaca", "--context", "light"],
+  ["NVDA", "--provider", "massive", "--provider", "kaggle"],
+  ["NVDA", "--provider", "kaggle", "--reads", "5"],
+  ["NVDA", "--provider", "kaggle", "--context", "unknown"],
+  ["NVDA", "--provider", "unknown"],
+  ["UNLISTED", "--provider", "kaggle"],
+])(
+  "rejects incompatible or ambiguous source options before reading any account settings (%s %s %s %s %s)",
+  async (...args) => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("VERCEL", undefined);
+    const previous = process.exitCode;
+    const market = vi.spyOn(settings, "marketSettings");
+    const processor = vi.spyOn(settings, "researchSettings");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubGlobal("fetch", vi.fn());
+    try {
+      await runMarket(["--symbol", ...args]);
+      expect(process.exitCode).toBe(1);
+      expect(market).not.toHaveBeenCalled();
+      expect(processor).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      process.exitCode = previous;
+    }
+  },
+);
+
+it.each([
   { args: [], env: { NODE_ENV: "production" }, reason: "development mode" },
   { args: ["--compare"], env: {}, reason: "Use --market" },
+  { args: ["--observations", "--live"], env: {}, reason: "Use --market" },
   { args: ["--live"], env: {}, reason: "SIGNUM_RESEARCH_LIVE=1" },
-  { args: ["--live"], env: { SIGNUM_RESEARCH_LIVE: "1" }, reason: "permissions" },
-  {
-    args: ["--live"],
-    env: { SIGNUM_RESEARCH_LIVE: "1", MARKET_DATA_LICENSE_SCOPE: "internal_team" },
-    reason: "permissions",
-  },
   { args: [], env: { DEMO_MODE: "true" }, reason: "real data provider" },
 ])("rejects $reason violations before HTTP", ({ args, env, reason }) => {
   const result = run(args, "none", env);
   expect(result.status).toBe(1);
   expect(result.stderr).toContain(reason);
 });
+
+it.each(["single_user_development", "internal_team"])(
+  "finishes local verification without external AI under unacknowledged %s",
+  (scope) => {
+    const result = run(["--live", "--summary"], "bars", {
+      SIGNUM_RESEARCH_LIVE: "1",
+      MARKET_DATA_LICENSE_SCOPE: scope,
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("signum_surface_or_acknowledgement");
+    expect(result.stdout).toContain("verified_market_observations");
+    expect(result.stdout).toContain('"modelCalls":0');
+    expect(result.stdout).toContain('"authorizedContext":[]');
+  },
+);
 
 it("shows local prices and independently checked measurements without invoking a model", () => {
   const result = run([], "bars", { SIGNUM_RESEARCH_LIVE: "1" });
@@ -148,6 +191,18 @@ it("shows local prices and independently checked measurements without invoking a
   expect(result.stdout).toContain('"catalyst":"unavailable"');
   expect(result.stdout).toContain('"aiBlockReason":"signum_surface_or_acknowledgement"');
   expect(result.stdout).not.toMatch(/FollowUp|SynthesisModel|CatalystModel/);
+});
+
+it("shows verified local ratios without authorizing them or exposing prices, shares or bar IDs", () => {
+  const result = run(["--observations"], "bars");
+  expect(result.status, result.stderr).toBe(0);
+  const report = JSON.parse(result.stdout.trim().split("\n").at(-1)!);
+  expect(report.localObservations).toContainEqual(
+    expect.objectContaining({ kind: "return_pct", value: 5.25, unit: "percent" }),
+  );
+  expect(report.authorizedContext).toEqual([]);
+  expect(report.modelCalls).toBe(0);
+  expect(result.stdout).not.toMatch(/105\.25|1234567|bar-[a-f0-9]+|"price"/);
 });
 
 it("summarizes observations without prices, volume, bar IDs or model text", () => {
@@ -180,74 +235,138 @@ it("runs local verification but blocks even token counting when only the operato
 });
 
 // Simulate written permission in Vitest only. No CLI, env or account override.
-it.each([true, false])(
-  "limits both OpenAI requests under a simulated grant (summary %s)",
-  async (summary) => {
-    const env = marketSettings(directory, acknowledged);
-    const config = settings.researchSettings(directory, acknowledged, "gpt-6.3-astra");
-    vi.spyOn(settings, "marketSettings").mockReturnValue(env);
-    vi.spyOn(settings, "researchSettings").mockReturnValue(config);
-    vi.spyOn(policy, "hasReviewedOpenAIGrant").mockReturnValue(true);
-    vi.stubEnv("NODE_ENV", "development");
-    vi.stubEnv("SIGNUM_RESEARCH_LIVE", "1");
-    vi.setSystemTime(new Date("2026-12-18T22:10:00Z"));
-    const log = vi.spyOn(console, "log").mockImplementation(() => {});
-    const http = vi.fn(async (input: string, init: RequestInit) => {
-      const url = new URL(input);
-      if (init.redirect !== "error") throw new Error("Unexpected redirect policy");
-      if (url.origin === "https://data.alpaca.markets") {
-        const close = url.pathname.includes("NVDA") ? 105.25 : 102;
-        return Response.json({
-          bars: [17, 18].map((day) => ({
-            t: "2026-12-" + day + "T05:00:00Z",
-            o: 100,
-            h: 110,
-            l: 99,
-            c: day === 17 ? 100 : close,
-            v: 1234567,
-          })),
-        });
-      }
-      if (url.pathname.endsWith("/input_tokens")) return Response.json({ input_tokens: 240 });
-      const text = JSON.stringify({
-        result: { kind: "abstain", missingInformation: ["Need more context"] },
-      });
+it.each([
+  "summary",
+  "full",
+  "missing_count",
+  "other_project",
+  "restricted_spy",
+  "revoked",
+  "fictional",
+])("checks both OpenAI requests under a simulated personal grant (%s)", async (scenario) => {
+  const summary = scenario === "summary";
+  const env = marketSettings(directory, {
+    ...acknowledged,
+    MARKET_DATA_LICENSE_SCOPE: "single_user_development",
+  });
+  const config = settings.researchSettings(directory, acknowledged, "gpt-6.3-astra");
+  vi.spyOn(settings, "marketSettings").mockReturnValue(env);
+  vi.spyOn(settings, "researchSettings").mockReturnValue(config);
+  const entries: ProcessingGrant[] = (["openai_count", "openai"] as const).map((destination) => ({
+    reference: "test-only",
+    provider: "alpaca",
+    feed: "iex",
+    latency: "realtime",
+    interval: "1d",
+    licenseScopeId: "alpaca:single_user_development",
+    accountFingerprint: credentialFingerprint("alpaca", "test-id"),
+    processorFingerprint: credentialFingerprint(
+      "openai",
+      scenario === "other_project" ? "different" : config.key!,
+    ),
+    revoked: false,
+    validFrom: "2026-01-01",
+    expiresAt: "2027-01-01",
+    symbols: scenario === "restricted_spy" ? ["NVDA"] : ["NVDA", "SPY"],
+    use: "personal_inference",
+    application: "research_cli",
+    destination,
+    projection: marketProjection,
+    retention: "store_false_default_monitoring_private_output",
+  }));
+  if (scenario === "missing_count") entries.shift();
+  const grants = vi
+    .spyOn(registry, "reviewedGrants")
+    .mockReturnValue(scenario === "fictional" ? [] : entries);
+  vi.stubEnv("VERCEL", undefined);
+  vi.stubEnv("NODE_ENV", "development");
+  vi.stubEnv("SIGNUM_RESEARCH_LIVE", "1");
+  vi.setSystemTime(new Date("2026-12-18T22:10:00Z"));
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const http = vi.fn(async (input: string, init: RequestInit) => {
+    const url = new URL(input);
+    if (init.redirect !== "error") throw new Error("Unexpected redirect policy");
+    if (url.origin === "https://data.alpaca.markets") {
+      const close = url.pathname.includes("NVDA") ? 105.25 : 102;
       return Response.json({
-        status: "completed",
-        usage: { input_tokens: 240, output_tokens: 20 },
-        output: [{ type: "message", content: [{ type: "output_text", text }] }],
+        bars: [17, 18].map((day) => ({
+          t: "2026-12-" + day + "T05:00:00Z",
+          o: 100,
+          h: 110,
+          l: 99,
+          c: day === 17 ? 100 : close,
+          v: 1234567,
+        })),
       });
-    });
-    vi.stubGlobal("fetch", http);
-    const exitCode = process.exitCode;
-    try {
-      await runMarket(["--symbol", "NVDA", "--live", ...(summary ? ["--summary"] : [])]);
-      expect(process.exitCode).toBe(exitCode);
-    } finally {
-      process.exitCode = exitCode;
     }
-    const calls = http.mock.calls.slice(2);
-    expect(calls.map(([url]) => url)).toEqual([
-      "https://api.openai.com/v1/responses/input_tokens",
-      "https://api.openai.com/v1/responses",
-    ]);
-    const requests = calls.map(([, init]) => {
-      expect(init.headers).toMatchObject({ Authorization: "Bearer test-model-secret" });
-      const body = String(init.body);
-      expect(body).not.toMatch(
-        /volume_shares|change_usd|sma_20_session_usd|105\.25|1234567|bar-|QFLX|VTRX|news-1|test-market-secret|test-model-secret|unrelated-secret/,
-      );
-      return JSON.parse(body);
+    if (url.pathname.endsWith("/input_tokens")) {
+      if (scenario === "revoked") grants.mockReturnValue([]);
+      return Response.json({ input_tokens: 240 });
+    }
+    const text = JSON.stringify({
+      result: { kind: "abstain", missingInformation: ["Need more context"] },
     });
-    expect(requests[0]).toMatchObject({ model: "gpt-6.3-astra", tools: [] });
-    expect(requests[0].input).toContain("relative_to_spy_pp");
-    expect(requests[0].input).toContain("NVDA");
-    expect(requests[1]).toMatchObject({ ...requests[0], store: false });
-    const output = log.mock.calls.flat().join("\n");
-    expect(output).toContain('"modelReview":"abstained"');
-    expect(output).toContain('"modelCalls":1');
-    expect(output).not.toMatch(/CatalystModel|FollowUp|test-market-secret|test-model-secret/);
-    if (summary) expect(output).not.toMatch(/Need more context|105\.25|1234567|"response"|"value"/);
-    else expect(output).toContain('"response":"abstain"');
-  },
-);
+    return Response.json({
+      status: "completed",
+      usage: { input_tokens: 240, output_tokens: 20 },
+      output: [{ type: "message", content: [{ type: "output_text", text }] }],
+    });
+  });
+  vi.stubGlobal("fetch", http);
+  const exitCode = process.exitCode;
+  try {
+    await runMarket(
+      scenario === "fictional"
+        ? ["--fictional", "--live"]
+        : ["--symbol", "NVDA", "--live", ...(summary ? ["--summary"] : [])],
+    );
+    if (scenario === "missing_count" || scenario === "other_project" || scenario === "revoked") {
+      expect(process.exitCode).toBe(1);
+      if (scenario === "revoked") {
+        expect(log.mock.calls.flat().join(" ")).toContain("permission_denied");
+        expect(log.mock.calls.flat().join(" ")).toContain('"reservedUsd":0');
+      }
+      expect(
+        http.mock.calls
+          .filter(([url]) => url.startsWith("https://api.openai.com"))
+          .map(([url]) => url),
+      ).toEqual(scenario === "revoked" ? ["https://api.openai.com/v1/responses/input_tokens"] : []);
+      return;
+    }
+    expect(process.exitCode).toBe(exitCode);
+  } finally {
+    process.exitCode = exitCode;
+  }
+  if (scenario === "fictional") {
+    expect(http).toHaveBeenCalledTimes(2);
+    expect(String(http.mock.calls[0][1].body)).toContain("fictional_prices");
+    expect(String(http.mock.calls[1][1].body)).not.toMatch(/NVDA|test-market-secret/);
+    return;
+  }
+  const calls = http.mock.calls.slice(2);
+  expect(calls.map(([url]) => url)).toEqual([
+    "https://api.openai.com/v1/responses/input_tokens",
+    "https://api.openai.com/v1/responses",
+  ]);
+  const requests = calls.map(([, init]) => {
+    expect(init.headers).toMatchObject({ Authorization: "Bearer test-model-secret" });
+    const body = String(init.body);
+    expect(body).not.toMatch(
+      /volume_shares|change_usd|sma_20_session_usd|105\.25|1234567|bar-|QFLX|VTRX|news-1|test-market-secret|test-model-secret|unrelated-secret/,
+    );
+    return JSON.parse(body);
+  });
+  expect(requests[0]).toMatchObject({ model: "gpt-6.3-astra", tools: [] });
+  if (scenario === "restricted_spy") {
+    expect(requests[0].input).not.toMatch(/SPY|spy_return_pct|relative_to_spy_pp/);
+    expect(requests[0].input).toContain("intraday_return_pct");
+  } else expect(requests[0].input).toContain("relative_to_spy_pp");
+  expect(requests[0].input).toContain("NVDA");
+  expect(requests[1]).toMatchObject({ ...requests[0], store: false });
+  const output = log.mock.calls.flat().join("\n");
+  expect(output).toContain('"modelReview":"abstained"');
+  expect(output).toContain('"modelCalls":1');
+  expect(output).not.toMatch(/CatalystModel|FollowUp|test-market-secret|test-model-secret/);
+  if (summary) expect(output).not.toMatch(/Need more context|105\.25|1234567|"response"|"value"/);
+  else expect(output).toContain('"response":"abstain"');
+});

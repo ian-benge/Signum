@@ -1,9 +1,24 @@
-import { licenseConfigFromEnv } from "../src/lib/market-data/licensing";
+import { marketFacts } from "../src/lib/research-engine/claims";
+import { surfaceAllows } from "../src/lib/ai/evidence-policy";
+import { assertLocalExecution } from "../src/lib/research-engine/execution";
 import { createMarketResearchGraph } from "../src/lib/research-engine/graph";
 import type { ResearchOptions } from "../src/lib/research-engine/harness";
-import { captureMarket, marketBars, type MarketBar } from "../src/lib/research-engine/market";
-import { createMarketSource } from "../src/lib/research-engine/market-source";
+import {
+  authorizedMeasurements,
+  captureEquityArchive,
+  captureMarket,
+  fictionalMarket,
+  marketBars,
+  type MarketBar,
+} from "../src/lib/research-engine/market";
+import {
+  createMarketSource,
+  credentialFingerprint,
+} from "../src/lib/research-engine/market-source";
 import { modelIds } from "../src/lib/research-engine/model";
+import { modelMeasurements } from "../src/lib/research-engine/market-policy";
+import { archiveLicense, isArchiveSymbol } from "../src/lib/research-engine/equity-archive";
+import { latestTechnicalFindings, technicalView } from "../src/lib/research-engine/technical";
 import { openAIProvider } from "../src/lib/research-engine/openai";
 import type { Research } from "../src/lib/research-engine/state";
 import { ToolInput } from "../src/lib/research-engine/tools";
@@ -38,45 +53,80 @@ function report(value: object) {
 }
 
 export async function runMarket([flag, ticker, ...flags]: string[]) {
-  const symbol = ToolInput.shape.symbol.safeParse(ticker?.toUpperCase());
+  const synthetic = flag === "--fictional" && ticker === "--live" && flags.length === 0;
+  function option(name: string) {
+    const i = flags.indexOf(name);
+    return i < 0 ? undefined : (flags.splice(i, 2)[1] ?? "");
+  }
+  const provider = option("--provider");
+  const archive = provider === "kaggle";
+  const contextOption = option("--context");
+  const readOption = option("--reads");
+  const context = contextOption ?? "light";
+  const reads = readOption ?? "4";
+  const explain = flags.includes("--explain");
   if (
-    flag !== "--symbol" ||
+    (provider !== undefined && !["alpaca", "massive", "kaggle"].includes(provider)) ||
+    (!archive && (contextOption !== undefined || readOption !== undefined)) ||
+    (context !== "light" && context !== "rich") ||
+    !/^[0-4]$/.test(reads) ||
+    (explain && flags.includes("--summary"))
+  )
+    return stop("Invalid provider or context options.");
+  const observations = flags.includes("--observations");
+  const symbol = ToolInput.shape.symbol.safeParse(synthetic ? "QFLX" : ticker?.toUpperCase());
+  if (
+    (!synthetic && flag !== "--symbol") ||
     !symbol.success ||
-    flags.some((arg) => arg !== "--live" && arg !== "--summary") ||
+    (observations && flags.length !== 1) ||
+    flags.some((arg) => !["--live", "--summary", "--observations", "--explain"].includes(arg)) ||
     new Set(flags).size !== flags.length
   ) {
-    return stop("Use --market --symbol TICKER [--live] [--summary].");
+    return stop(
+      "Use --market --symbol TICKER [--provider alpaca|massive|kaggle] [--live] [--summary|--explain] or --observations.",
+    );
   }
   if (process.env.NODE_ENV !== undefined && process.env.NODE_ENV !== "development") {
     return stop("Market research requires development mode.");
   }
-  const live = flags.includes("--live");
-  const summary = flags.includes("--summary");
+  const live = synthetic || flags.includes("--live");
+  const summary = observations || flags.includes("--summary");
   if (live && process.env.SIGNUM_RESEARCH_LIVE !== "1") {
     return stop("Live market research requires SIGNUM_RESEARCH_LIVE=1 in the shell.");
   }
-  const env = marketSettings();
-  if (env.DEMO_MODE || env.MARKET_DATA_PRIMARY === "mock") {
+  assertLocalExecution(live);
+  // Match the standalone CLI's default to the explicit development checks.
+  // A supplied production/test mode exits above.
+  if (process.env.NODE_ENV === undefined) Object.assign(process.env, { NODE_ENV: "development" });
+  if (archive && !isArchiveSymbol(symbol.data))
+    return stop("Kaggle v3 supports NVDA, AAPL, JPM, XOM and SPY.");
+  const env = synthetic || archive ? null : marketSettings();
+  if (env && (provider === "massive" || provider === "alpaca")) {
+    env.MARKET_DATA_PRIMARY = provider;
+    env.MARKET_DATA_FALLBACK = "none";
+  }
+  if (env && (env.DEMO_MODE || env.MARKET_DATA_PRIMARY === "mock")) {
     return stop("Market research requires a real data provider outside demo mode.");
   }
   let options: ResearchOptions | undefined;
-  if (live) {
-    const license = licenseConfigFromEnv(env);
-    if (!license.acknowledged || !license.permittedSurfaces.includes("ai_analysis_input")) {
-      return stop("Market data permissions do not authorize external AI input.");
-    }
-    const { key, catalystModel, synthesisModel } = researchSettings(
+  let processor: string | undefined;
+  if (live && (archive || synthetic || env?.MARKET_DATA_LICENSE_ACKNOWLEDGED)) {
+    const { key, catalystModel, synthesisModel, technicalModel } = researchSettings(
       process.cwd(),
       process.env,
       "gpt-6.3-astra",
     );
     if (!key) return stop("A dedicated OPENAI_RESEARCH_API_KEY is required.");
-    // Match the standalone CLI's development default in the harness's explicit
-    // development-only limits check. A supplied production/test mode exits above.
-    if (process.env.NODE_ENV === undefined) Object.assign(process.env, { NODE_ENV: env.NODE_ENV });
+    processor = credentialFingerprint("openai", key);
     options = {
-      provider: openAIProvider(key),
+      provider: openAIProvider(key, explain ? (error) => report({ http: error }) : undefined),
+      ...(explain && {
+        onDiagnostic: ({ agent, field, reason, rule }) =>
+          report({ diagnostic: { agent, field, reason, rule } }),
+      }),
+      ...(archive && { technical: context }),
       models: {
+        technical: modelIds.parse(technicalModel),
         catalyst: modelIds.parse(catalystModel),
         synthesis: modelIds.parse(synthesisModel),
       },
@@ -90,23 +140,50 @@ export async function runMarket([flag, ticker, ...flags]: string[]) {
         maxTokens: 20_000,
         maxOutputTokens: 3_000,
         timeoutMs: 45_000,
+        ...(archive && {
+          maxModelCalls: Number(reads) + 2,
+          maxIterations: Number(reads) + 2,
+          maxToolCalls: Number(reads),
+          maxTokens: 40_000,
+          maxCostMicroUsd: 1_000_000,
+          runTimeoutMs: 180_000,
+        }),
       },
     };
   }
 
   const started = performance.now();
-  const market = await captureMarket(symbol.data, env, createMarketSource(env));
+  const market = archive
+    ? await captureEquityArchive(symbol.data, processor).catch(() => null)
+    : env
+      ? await captureMarket(symbol.data, env, createMarketSource(env), undefined, processor)
+      : fictionalMarket(processor!);
+  if (!market)
+    return stop(
+      "Historical provider unavailable or archive integrity check failed. No model was called.",
+    );
   const { issuer, benchmark } = market;
   const bars = marketBars(market);
   const aiBlockReason = market.aiAllowed
     ? null
-    : !bars.length
-      ? "missing_evidence"
-      : bars.some((bar) => !bar.aiAllowed)
-        ? "signum_surface_or_acknowledgement"
-        : "unconfirmed_provider_permission_for_openai";
+    : archive
+      ? live
+        ? "archive_projection_not_permitted"
+        : "no_processor_selected"
+      : !bars.length
+        ? "missing_evidence"
+        : !env?.MARKET_DATA_LICENSE_ACKNOWLEDGED || !market.issuer.daily.at(-1)?.aiAllowed
+          ? "signum_surface_or_acknowledgement"
+          : !live
+            ? "no_processor_selected"
+            : "unconfirmed_provider_permission_for_openai";
   report({
     market: market.symbol,
+    eligibility: market.eligibility,
+    currentPersonalResearch:
+      issuer.daily.length >= 2 &&
+      issuer.daily.every((bar) => surfaceAllows(bar, "current_personal_research")),
+    ...(archive && { archiveLicense, context, maxInvestigations: Number(reads) }),
     cutoff: market.cutoff,
     createdAt: market.createdAt,
     session: market.session,
@@ -119,6 +196,18 @@ export async function runMarket([flag, ticker, ...flags]: string[]) {
     catalyst: "unavailable",
     aiAllowed: market.aiAllowed,
     aiBlockReason,
+    providerAuthorization: synthetic
+      ? "fictional_only"
+      : market.aiAllowed
+        ? "matched"
+        : "unverified",
+    ...(!archive &&
+      live &&
+      !market.aiAllowed && {
+        required:
+          "Confirm account, feed, indicator combination and both OpenAI endpoints before enabling a reviewed grant.",
+      }),
+    scope: "personal_inference",
     captureMs: Math.round(performance.now() - started),
   });
 
@@ -133,8 +222,24 @@ export async function runMarket([flag, ticker, ...flags]: string[]) {
   for await (const step of await graph.stream(run)) {
     for (const [node, update] of Object.entries(step)) {
       const { evidenceIds, ...event } = traceEvent(node, update);
-      report(summary ? { ...event, evidenceCount: evidenceIds.length } : { ...event, evidenceIds });
-      if (!summary && "snapshot" in update && update.snapshot) {
+      const read =
+        node === "FollowUp" && "agent" in update && !update.agent?.failure
+          ? update.agent?.technical
+          : undefined;
+      const added = read
+        ? latestTechnicalFindings(authorizedMeasurements(market, quant?.measurements ?? []), read)
+        : [];
+      const ids = [...evidenceIds, ...added.map((row) => row.id)];
+      report(
+        summary || explain
+          ? {
+              ...event,
+              evidenceCount: ids.length,
+              ...(added.length && { added: added.map((row) => row.kind) }),
+            }
+          : { ...event, evidenceIds: ids },
+      );
+      if (!summary && !explain && "snapshot" in update && update.snapshot) {
         const { previousClose, latest } = update.snapshot;
         report({ previousClose, latest });
       }
@@ -146,10 +251,34 @@ export async function runMarket([flag, ticker, ...flags]: string[]) {
   }
   if (!quant || !verdict) return stop("Incomplete market research run.");
   const measurements = quant.measurements ?? [];
+  const allowed = authorizedMeasurements(market, measurements);
+  const authorized = agent?.technical ? technicalView(allowed, agent.technical) : allowed;
+  const budget = agent?.budget;
   report({
-    measurements: summary ? measurements.map((item) => item.kind) : measurements,
+    ...(observations &&
+      verdict.reason === "verified_market_observations" && {
+        localObservations: modelMeasurements(measurements, true).map(
+          ({ kind, value, unit, startAt, endAt }) => ({
+            kind,
+            value,
+            unit,
+            startAt,
+            endAt,
+          }),
+        ),
+      }),
+    authorizedContext: summary ? authorized.map((item) => item.kind) : marketFacts(authorized),
+    tools: agent?.technical?.reads ?? [],
+    modelCalls: budget?.modelCalls ?? 0,
+    inputTokens: budget?.inputTokens ?? 0,
+    outputTokens: budget?.outputTokens ?? 0,
+    estimatedUsd: (budget?.estimatedNanoUsd ?? 0) / 1e9,
+    reservedUsd: (budget?.reservedNanoUsd ?? 0) / 1e9,
+    measurements: summary || explain ? measurements.map((item) => item.kind) : measurements,
     verification: verdict.reason,
     modelReview: review?.status ?? "not_run",
+    reviewReason: review?.reason,
+    checkedIds: verdict.checkedIds.length,
     elapsedMs: Math.round(performance.now() - started),
   });
   if (!quant.observation) return stop("Missing eligible market prices. No model was called.");

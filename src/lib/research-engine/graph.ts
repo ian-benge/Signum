@@ -1,5 +1,7 @@
 import { END, START, StateGraph } from "@langchain/langgraph";
-import { LangChainTracer } from "@langchain/core/tracers/tracer_langchain";
+import { ensureConfig } from "@langchain/core/runnables";
+import { CallbackManager } from "@langchain/core/callbacks/manager";
+import { assertLocalExecution } from "./execution";
 import { createNewsSearch, followUp } from "./follow-up";
 import { createHarness, superviseAgents, type ResearchOptions } from "./harness";
 import { syntheticReaders } from "./tools";
@@ -28,43 +30,61 @@ export function createResearchGraph(
 ) {
   // Parse a private copy once. Callers supply only the symbol and cutoff to invoke().
   const source = SnapshotSchema.parse(fixture);
+  if (options?.technical) throw new Error("Technical research requires an approved source");
   if (source.market) throw new Error("Market captures require the isolated market graph");
   const search = createNewsSearch(newsIndex);
-  return compileGraph(source, search, options);
-}
-
-function assertLocalExecution(paid: boolean) {
-  if (paid && process.env.SIGNUM_RESEARCH_LIVE !== "1")
-    throw new Error("Paid market research requires explicit shell opt-in");
-  if (
-    LangChainTracer.getTraceableRunTree()?.tracingEnabled ||
-    [
-      "LANGCHAIN_TRACING",
-      "LANGCHAIN_TRACING_V2",
-      "LANGSMITH_TRACING",
-      "LANGSMITH_TRACING_V2",
-      "LANGCHAIN_VERBOSE",
-    ].some((name) => process.env[name] === "true")
-  )
-    throw new Error("Disable hosted tracing and verbose logging for market research");
+  return localGraph(source, search, options);
 }
 
 export function createMarketResearchGraph(market: MarketEvidence, options?: ResearchOptions) {
   MarketEvidenceSchema.parse(market);
   if (options && !market.aiAllowed) throw new Error("Market AI input is not permitted");
+  if (options && !!options.technical !== (market.eligibility === "historical_sample"))
+    throw new Error("Research role does not match the approved projection");
+  return localGraph(marketSnapshot(market), undefined, options);
+}
+
+function localGraph(
+  source: Snapshot,
+  search: ReturnType<typeof createNewsSearch> | undefined,
+  options?: ResearchOptions,
+) {
+  const market = !!source.market;
   const paid = options?.provider?.name === "openai";
-  assertLocalExecution(paid);
-  const graph = compileGraph(marketSnapshot(market), undefined, options);
-  // Recheck at invocation, before LangGraph initializes its callback manager.
-  // Keep custom callbacks and caller-supplied state out of market runs.
+  function check() {
+    assertLocalExecution(paid, market);
+    // Parent runnables can propagate arbitrary callbacks without a
+    // LangSmith run tree. Registered configure hooks can add them too.
+    if (ensureConfig().callbacks || CallbackManager.configure()?.handlers.length)
+      throw new Error("Disable inherited tracing callbacks for research");
+  }
+  check();
+  const graph = compileGraph(source, search, options);
   return {
     async invoke(run: Run) {
-      assertLocalExecution(paid);
-      return graph.invoke(RunSchema.parse(run));
+      check();
+      return graph.invoke(RunSchema.parse(run), { recursionLimit: 32 });
     },
-    async stream(run: Run) {
-      assertLocalExecution(paid);
-      return graph.stream(RunSchema.parse(run), { streamMode: "updates" });
+    async stream(run: Run, config?: { streamMode: "updates" }) {
+      if (config && Object.keys(config).some((key) => key !== "streamMode"))
+        throw new Error("Custom callbacks are disabled");
+      check();
+      const updates = await graph.stream(RunSchema.parse(run), {
+        streamMode: "updates",
+        recursionLimit: 32,
+      });
+      if (!market) return updates;
+      // A consumer must not be able to change tracing or mutate the evidence
+      // between market nodes. At most four archive reads and six model turns.
+      const completed = [];
+      for await (const update of updates) completed.push(update);
+      check();
+      return (async function* () {
+        for (const update of completed) {
+          check();
+          yield update;
+        }
+      })();
     },
   };
 }
@@ -79,10 +99,16 @@ function compileGraph(
   const harness = options && createHarness(options, search && syntheticReaders(search));
   return (
     new StateGraph(ResearchState, { input: RunSchema })
-      .addNode("LoadSnapshot", (run) => ({
-        ...loadSnapshot(run, source),
-        ...(harness && { agent: harness.start() }),
-      }))
+      .addNode("LoadSnapshot", (run) => {
+        // LangGraph can yield during startup. Recheck before exposing any
+        // evidence to its channels, including on the first streamed update.
+        assertLocalExecution(options?.provider?.name === "openai", !!source.market);
+        return {
+          ...loadSnapshot(run, source),
+          ...(harness && options?.technical && { maxResearchAttempts: harness.maxReads }),
+          ...(harness && { agent: harness.start() }),
+        };
+      })
       .addNode("Quant", quant)
       .addNode("Catalyst", catalyst)
       .addNode("Supervisor", (state) => {
@@ -90,8 +116,10 @@ function compileGraph(
         return harness ? superviseAgents(state, baseline) : baseline;
       })
       .addNode("CatalystModel", (state) => harness!.consult(state, "catalyst"))
+      .addNode("TechnicalModel", (state) => harness!.consult(state, "technical"))
       .addNode("SynthesisModel", (state) => harness!.consult(state, "synthesis"))
       .addNode("FollowUp", (state) => {
+        if (state.agent?.technical) return harness!.investigate(state);
         if (!search) throw new Error("Market lookups are unavailable");
         return harness ? harness.lookup(state) : followUp(state, search);
       })
@@ -108,10 +136,12 @@ function compileGraph(
       .addConditionalEdges("Supervisor", routeResearch, {
         follow_up: "FollowUp",
         consult_catalyst: "CatalystModel",
+        consult_technical: "TechnicalModel",
         consult_synthesis: "SynthesisModel",
         synthesize: "Synthesis",
       })
       .addEdge("CatalystModel", "Supervisor")
+      .addEdge("TechnicalModel", "Supervisor")
       .addEdge("SynthesisModel", "Supervisor")
       .addEdge("FollowUp", "Supervisor")
       .addEdge("Synthesis", "Verify")

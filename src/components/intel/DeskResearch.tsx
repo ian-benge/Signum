@@ -58,7 +58,16 @@ async function requestResearch(
 
 function summary(result: ResearchResult) {
   const { usage, pending, reused } = result;
+  const empty = result.withoutEvidence ?? 0;
+  const findings = Math.max(0, (result.fresh ?? 0) - empty);
   return [
+    findings
+      ? `${findings} fresh review${findings === 1 ? "" : "s"} with evidence`
+      : null,
+    empty
+      ? `${empty} check${empty === 1 ? "" : "s"} completed without a new verified catalyst`
+      : null,
+    usage.requests && !findings && !empty ? "No new findings" : null,
     !usage.requests && reused && !pending && !result.warning
       ? "Using saved research"
       : null,
@@ -87,6 +96,11 @@ function combine(results: ResearchResult[]): ResearchResult {
     moves: [],
     usage: { requests: 0, searches: 0, inputTokens: 0, outputTokens: 0 },
     reused: 0,
+    fresh: results.reduce((count, r) => count + (r.fresh ?? 0), 0),
+    withoutEvidence: results.reduce(
+      (count, r) => count + (r.withoutEvidence ?? 0),
+      0,
+    ),
     pending: false,
   };
   for (const result of results) {
@@ -95,7 +109,6 @@ function combine(results: ResearchResult[]): ResearchResult {
     combined.reused += result.reused;
     combined.pending ||= result.pending;
     combined.note ||= result.note;
-    combined.warning ||= result.warning;
     for (const field of [
       "requests",
       "searches",
@@ -106,6 +119,10 @@ function combine(results: ResearchResult[]): ResearchResult {
     }
   }
   combined.moves = [...moves.values()];
+  combined.issues = [...new Set(results.flatMap((r) => r.issues ?? []))];
+  combined.warning = [
+    ...new Set(results.map((r) => r.warning).filter(Boolean)),
+  ].join(" ");
   return combined;
 }
 
@@ -212,7 +229,8 @@ export function useDeskResearch(
             result,
           ]),
         }));
-        if (result.warning) break;
+        // Per-topic restrictions and incomplete reviews never stop other batches.
+        if (result.providerBlocked) break;
       }
       const total = combine(results);
       setNotice(summary(total));
@@ -220,7 +238,7 @@ export function useDeskResearch(
         [
           total.warning,
           results.length < batches.length
-            ? `Stopped after ${results.length} of ${batches.length} batches. Run again to resume with saved results.`
+            ? "The provider blocked further requests."
             : "",
         ]
           .filter(Boolean)
@@ -247,7 +265,7 @@ export function useDeskResearch(
         type="button"
         onClick={run}
         disabled={busy}
-        title={`Check SPY, company news and peer catalysts for ${symbols.length} holdings. Reuses saved results and checks missing links again in a new market phase. Up to ${batches.length + batches.filter((b) => b.articles.length > 0).length} paid requests, including web search.`}
+        title={`Research public company groups and SPY on the web. Match your ${symbols.length} holdings and article URLs locally. Reuse saved results. Up to ${batches.length + batches.filter((b) => b.articles.length > 0).length} paid web research requests.`}
         className="inline-flex min-h-7 items-center gap-1.5 rounded border border-[var(--ib-border-control)] px-2 text-xs font-medium text-[var(--ib-text-primary)] hover:bg-[var(--ib-surface-2)] disabled:opacity-60"
       >
         {busy ? (
@@ -273,6 +291,7 @@ export function useDeskResearch(
     button,
     status,
     busy,
+    hasWarning: Boolean(warning),
     data: access && saved?.session === session ? saved.data : undefined,
   };
 }

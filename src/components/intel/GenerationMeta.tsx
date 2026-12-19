@@ -3,7 +3,13 @@ import type { DeskIntelEnvelope } from "@/lib/desk-intel/types";
 
 /** Operational / expected codes — not trader-facing grounding failures. */
 const QUIET_WARNING_CODES = new Set(["unknown_not_narrated"]);
-const MODEL_FAILED_CODES = new Set(["model_unavailable"]);
+const statusLabels: Record<string, string> = {
+  processing_restriction: "Processing restricted",
+  insufficient_evidence: "Insufficient evidence",
+  provider_failure: "Provider unavailable",
+  model_failure: "Model response rejected",
+  model_unavailable: "AI unavailable",
+};
 
 export function GenerationMeta<T>({
   envelope,
@@ -15,22 +21,27 @@ export function GenerationMeta<T>({
   >;
   refining?: boolean;
 }) {
-  const modelFailed = envelope.warnings.some((warning) =>
-    MODEL_FAILED_CODES.has(warning.code),
+  const statuses = new Set(
+    envelope.warnings.map((w) => statusLabels[w.code]).filter(Boolean),
   );
   const notes = envelope.warnings.filter(
     (warning) =>
-      !QUIET_WARNING_CODES.has(warning.code) &&
-      !MODEL_FAILED_CODES.has(warning.code),
+      !QUIET_WARNING_CODES.has(warning.code) && !statusLabels[warning.code],
   );
 
   return (
     <div className="space-y-1">
       <div className="flex flex-wrap items-center gap-1.5">
         <Badge tone={envelope.method === "model" ? "brand" : "neutral"}>
-          {envelope.method === "model" ? "Model synthesis" : "Rules compilation"}
+          {envelope.method === "model"
+            ? "Rules + AI commentary"
+            : "Rules compilation"}
         </Badge>
-        {modelFailed ? <Badge tone="warn">Model failed</Badge> : null}
+        {[...statuses].map((status) => (
+          <Badge key={status} tone="warn">
+            {status}
+          </Badge>
+        ))}
         {envelope.cached ? <Badge tone="info">Cached</Badge> : null}
         {envelope.model ? (
           <span className="font-mono text-[10px] text-[var(--ib-text-muted)]">

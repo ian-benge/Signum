@@ -1,8 +1,228 @@
 # Signum Research Engine
 
-Session 5A connects Signum's market bar router to the existing LangGraph research workflow. Session 5A.1 restricts model context and keeps external market processing closed pending provider confirmation. The [build guide](SIGNUM_CODEX_GUIDE.md) and [handoff](STATUS.md) cover project conventions and the next acceptance test.
+Read the [build guide](SIGNUM_CODEX_GUIDE.md), [current handoff](STATUS.md) and [5A.3 execution report](SESSION_5A_3.md). Earlier sessions below are historical records. The latest section supersedes their capability counts, permission decisions, open tasks and diagrams.
 
-**Who waits for whom?** Supervisor waits for Quant and Catalyst. Synthesis waits for the final research decision. The CLI and tests are the only callers. No Desk request, alert, dashboard or scheduled job waits for this graph.
+## Session 5A.3 · Hosted technical research and application recovery
+
+**December 18, 2026, Chicago.** Hosted quantitative inference succeeded on real, historical US equity and ETF data. The model reviewed the end of a fixed sample on November 10, 2017. It did not receive current account data. Both the sample date and today's retrieval time are material.
+
+### Research data flow
+
+```mermaid
+flowchart TD
+  CLI["Local research CLI · symbol, source, context and read limit"] --> Select{"Requested data"}
+  Select -->|Configured or explicit current provider| Router["Signum bar router · quota, circuit and feed checks"]
+  Router --> A["Alpaca · IEX or SIP"]
+  Router --> M["Massive · released daily only"]
+  Select -->|Explicit Kaggle v3| K["CC0 archive · check whole-file digest and 43 dates"]
+  A --> F["Freeze issuer and optional aligned SPY evidence"]
+  M --> F
+  K --> F
+  F --> Q["Quant · deterministic measurements and source IDs"]
+  F --> C["Catalyst · unavailable in this path"]
+  Q --> S["Deterministic Supervisor"]
+  C --> S
+  S --> G{"Eligible issuer return and approved destinations?"}
+  G -->|No| L["Local synthesis · cause unresolved"]
+  G -->|Approved historical sample| T["TechnicalModel · Astra"]
+  T -->|Proposed read| B{"Supervisor · new, useful, permitted, within budget?"}
+  B -->|Yes| R["FollowUp · select more verified facts locally"]
+  R --> S
+  B -->|No| L
+  T -->|Checked assessment| H["SynthesisModel · Astra"]
+  G -->|Separately granted current feed| H
+  T -->|Abstain, rejected or failed| L
+  H --> L
+  L --> V["Verify · recompute and check claims, timestamps and citations"]
+  V --> O["Private CLI · measurements, verdict, review needs and cost"]
+  Policy["Recheck every dependency, projection and processor at count and generation"] -.-> T
+  Policy -.-> H
+```
+
+The diagram condenses the Supervisor turns. [graph.ts](../../src/lib/research-engine/graph.ts) always routes models and follow-ups back through TypeScript. Market runs use a dedicated capture, no fixture search index and no supplied news. Existing fictional Catalyst, Synthesis and single-read teaching paths remain available. No scanner, notification, order or broker path depends on the research graph.
+
+### Source and time contract
+
+The [market contract](../../src/lib/research-engine/market.ts) retains instrument, original provider label, price window, request and receipt times, adjustment, currency, venue or feed, latency, fallback, gaps, surfaces and exact OHLCV inputs. A frozen capture carries invocation-local provenance. A copy of its fields cannot recreate that authority. The cutoff follows receipt. Publication may be unknown. A historical observation retrieved today cannot prove what someone knew in 2017.
+
+| Research need | Selection and admission | Limits |
+| --- | --- | --- |
+| Historical external technical study | Explicit `--provider kaggle`, allowlisted symbol and SPY from one [versioned archive](../../src/lib/research-engine/equity-archive.ts). The grant pins one digest per complete file. | Daily only, exactly 43 sessions. Split and dividend adjustment is publisher-reported. No market credential, account fallback or paid data purchase. Public downloads have a 20 s deadline, a 1 MB limit per file and one permitted redirect. |
+| Current personal observation | Use the configured [router](../../src/lib/research-engine/market-source.ts) or pin `--provider massive` or `--provider alpaca`. Explicit selection disables fallback. | Existing credentials and plan only. Respect origin, quota, in-flight reservations, circuit state, rate limits and a 20 s read deadline. No archive substitution. A configured fallback retains its own attribution. |
+| Live regular-session price | Alpaca supports completed five-minute bars on an eligible real-time feed. Require the latest closed bucket and the actual open for an open-to-mark return. | IEX is a single venue. A delayed daily bar must clear its delay. A stale or missing intraday mark cannot masquerade as current. |
+| Latest released daily history | Massive uses an EOD boundary of 20:15 New York time. Prices use regular hours. From December 7, 2026 the daily label is 21:00 ET on the preceding date. | The app's default subscription labels cannot establish actual coverage. Daily volume includes extended trading. Do not combine pre-change and overnight-inclusive volume windows. |
+
+Current providers request 65 calendar days once per instrument and keep up to 40 consecutive completed sessions. The calendar covers 2024–2027. Truncate at missing or duplicate days. Reject an unsupported adjustment, invalid OHLC, future receipt or incomplete bar. A missing SPY window removes only the affected comparisons. Align every pair on symbol, interval, provider, feed, currency, adjustment and both endpoints. The [feature inventory](SESSION_5A_3.md#7-quantitative-feature-inventory) gives units and warm-ups.
+
+### What can leave Signum
+
+[Central permissions](../../src/lib/ai/evidence-policy.ts) separate local computation, current personal research, personal inference, production inference, storage, historical replay, redistribution and tracing. A product surface is a prerequisite. A destination-specific decision is still necessary. No historical vintage, new persistence, shared output or hosted trace is enabled. No account-backed external grant ships in [reviewed-grants.ts](../../src/lib/ai/reviewed-grants.ts).
+
+- **Current account feeds** retain the existing eight-kind projection ceiling. A reviewed grant would need exact account, processor, interval, feed, latency, symbol, license scope, projection, retention, time and destination matches. Grant counting and generation separately. An operator toggle cannot grant rights.
+- **Public historical files** have a separate 18-kind projection restricted to the reviewed bytes and local personal CLI. For every metric, resolve every original bar and recheck the capture, digest, permission and processor at both HTTP boundaries. Send compact observations, measurement methods, windows, limitations and evidence availability. Withhold absolute dollars, raw prices, volumes, credentials and portfolio data. The issuer return is mandatory. The benchmark is optional.
+- **Application AI** receives a purpose-specific projection. A server-created binding covers the exact prompts, schema, task and category across orchestration, fallback and retry. Web research uses independently constructed public company groups or explicitly selected public discovery topics. Local code matches article URLs, holdings, timing and direction. Desk commentary uses controlled concepts. Report editors see possible scenarios and section roles, while the app selects the relevant question and adds figures and citations locally. See the [application comparison](SESSION_5A_3.md#6-before-and-after).
+
+### Research turns and verification
+
+The [technical tools](../../src/lib/research-engine/technical.ts) reveal only new, approved measurements from one frozen calculation. They cannot fetch a URL, execute code, change the issuer or extend the sample. A small starting view has four facts and a richer one has eight when all inputs exist. The [harness](../../src/lib/research-engine/harness.ts) reserves two model turns for assessment and synthesis. It offers at most four distinct reads and validates the proposed tool name and exact symbol. Each turn rebuilds the context from authoritative data. A rejected assessment never goes to synthesis.
+
+The [OpenAI transport](../../src/lib/research-engine/openai.ts) counts the same evidence, tools and schema it will generate against. It uses stateless Responses requests, `store: false`, default service tier and no redirects. The archive CLI caps an invocation at $1, six generations, 40,000 total tokens, 3,000 output tokens per turn, 45 s per turn, 180 s per graph and zero retries. The ordinary $0.15 and prior development $0.50 ceilings remain. Session spending was tracked across invocations in the [execution ledger](SESSION_5A_3.md#13-cost-and-latency).
+
+[Verify](../../src/lib/research-engine/market-verification.ts) independently rebuilds all measurements using the shared arithmetic. It checks identities, receipt order, windows, methods and input IDs. [Claim validation](../../src/lib/research-engine/claims.ts) reselects the permitted view and requires the exact rounded tuple and citation set. An accepted hypothesis still requires human review. Prose heuristics can catch some unsupported assertions but cannot prove meaning, causality or future results. The two NVDA runs proposed opposing directions with matching facts.
+
+---
+
+**Historical design record.** The following sessions describe behavior and proposed next steps at the time they were written.
+
+## Session 5A.2 · Personal inference and live validation
+
+**December 18, 2026, Chicago. The combined live run remains open.** Alpaca supplied actual IEX bars for four issuers plus SPY. The local verifier accepted the measurements for each issuer. OpenAI processed two separate fictional scenarios. No Alpaca evidence went to OpenAI, including its token counter. No real-market hypothesis or model abstention exists for this session. Session 5B has not started.
+
+### Where the evidence goes
+
+```mermaid
+flowchart TD
+  CLI["Local CLI · ticker and fixed cutoff"] --> Router["Read-only Signum router"]
+  Router --> A["Alpaca"]
+  Router --> M["Massive when configured"]
+  A --> Capture["Normalize and freeze rows · preserve source and receipt"]
+  M --> Capture
+  Capture --> Q["TypeScript Quant · up to 11 measurements"]
+  Capture --> C["Catalyst · no news available"]
+  Q --> S["TypeScript Supervisor"]
+  C --> S
+  S --> P{"Issuer return authorized for both destinations?"}
+  Policy["Signum surfaces + reviewed grants + dependency checks"] --> P
+  P -->|No| Local["Local synthesis · cause unresolved"]
+  P -->|Yes| Filter["Select permitted ratios, methods, times and IDs"]
+  Filter --> Count["OpenAI input_tokens · check permission and cost"]
+  Count --> Recheck{"Still authorized and within budget?"}
+  Recheck -->|No| Local
+  Recheck -->|Yes| Model["Astra · one structured answer or abstention"]
+  Local --> Verify["Independent TypeScript Verify"]
+  Model --> Verify
+  Capture --> Verify
+  Verify --> Display["Local result, review status and usage"]
+  Policy --> Shared["Desk, reports, heatmap and provider adapters"]
+  Shared --> Rules["Rules or saved results for unclassified evidence"]
+  Shared --> Web["Explicit discovery topics or public taxonomy only"]
+```
+
+**Who waits for whom?** Quant and the empty Catalyst branch join at Supervisor. Only the local CLI waits for the graph. No alert, dashboard request or scheduled report depends on it. Real market runs offer no model tools, no news and no Catalyst model. Luna participates in the separate fictional tool exercise. Astra is the default market Synthesis model. Verify recomputes the evidence independently of the model.
+
+### What the three investigations established
+
+1. **Account and configuration.** The existing Alpaca credentials worked for IEX. The dedicated research key also worked. Routing selected Alpaca with no fallback, `single_user_development` and acknowledgement off. Paid execution needs a shell opt-in. The available settings and records did not establish the signed account terms, plan, subscriber classification or a transition notice. No account, subscription, local secret file or user permission was changed.
+2. **Other AI paths.** The 5A.1 projection covered the Research Engine. Desk, report and discovery requests could otherwise combine local prose, article content, ticker lists, moves or holdings before reaching direct OpenAI, Anthropic, Gemini or Vercel AI Gateway. A preflight, a retry and a second provider can each receive the whole prompt. Each needs its own permission check.
+3. **Personal use.** Alpaca supports user-directed AI research in some configurations. Public documentation alone does not establish this account's right to send this combination of IEX derivatives to a particular hosted processor with its applicable retention settings. Shared deployment is a separate question. The personal gate requires no team or redistribution upgrade.
+
+### Personal-use evidence and the remaining decision
+
+- [Alpaca AI Agent Tools](https://docs.alpaca.markets/us/docs/agentic) and its [MCP walkthrough](https://alpaca.markets/learn/connect-alpaca-trading-mcp-server-to-ai-clients) describe connecting an individual's account to AI clients. The [Terms and Conditions](https://files.alpaca.markets/disclosures/library/TermsAndConditions.pdf), pp. 1–2, discuss advance notice for applications offered to others. We did not impose that condition on this local single-user exercise. The [customer agreement](https://files.alpaca.markets/disclosures/library/AcctAppMarginAndCustAgmt.pdf#page=16), §30, may separately limit reproduction or distribution.
+- The [Alpaca disclosure index](https://alpaca.markets/disclosures/market-data) links the [Master Market Data Services User Agreement](https://files.alpaca.markets/disclosures/library/Alpaca+-+Market+Data+-+Master+Services+Agreement.pdf). Check §2(b) first. It excludes brokerage-connected Basic and Pro use until the applicable transition notice. For a covered standalone or transitioned subscription, §§1, 3, 6(c), 8 and 9 distinguish eligible customer output from identifiable, reversible, recalculable or substitutable data and address third-party conditions and AI use. Ratios can be revealing in combination. We could not establish that these exact outputs qualify or which agreement controls.
+- [Alpaca's feed description](https://alpaca.markets/support/data-provider-alpaca) and the [NYSE](https://files.alpaca.markets/disclosures/library/NYSE+Market+Data+Display+Services+Agreement.pdf) (¶¶1(c), 5, 11) and [Nasdaq](https://files.alpaca.markets/disclosures/library/NASDAQ+OMX+Global+Subscriber+Agreement.pdf) (§§1, 12) subscriber terms are reasons to ask which upstream conditions actually attach to each instrument, including SPY. Applicability remains account-specific.
+- [OpenAI API data controls](https://developers.openai.com/api/docs/guides/your-data/) describe default abuse monitoring, generally up to 30 days with exceptions. `store: false` on generation does not by itself establish zero retention. Confirm processing, monitoring and caching for both endpoints and the actual project. Zero Data Retention was neither assumed nor configured.
+
+**Next action for the account holder.** Obtain the applicable terms or an account-specific written answer from Alpaca market data support. This draft was not sent.
+
+> I use Signum locally as the sole researcher. Which market data agreement and exchange terms apply to my IEX API credentials? Is this brokerage-linked Basic/Pro, a standalone subscription, or an account that has received a transition notice? May I send the following combined output to my own OpenAI API project for private inference, including the token preflight at `/v1/responses/input_tokens` and generation at `/v1/responses`? I calculate split-adjusted issuer close-to-mark, open-to-mark, five- and twenty-one-session returns, aligned SPY return and percentage-point spread, relative volume versus the prior twenty sessions and annualized twenty-one-session volatility. The payload includes ticker, session, times, methods, limitations and opaque citations. It excludes raw bars, prices, share counts and holdings. Generation uses `store: false` with default monitoring and processing caches. There is no model training, shared output, archive or resale by Signum. Do any additional consents apply to completed daily or five-minute bars? If needed, which smaller subset, delay or retention setting would be acceptable?
+
+If permission is established, record a non-secret reference and separate reviewed grants for count and generation in [reviewed-grants.ts](../../src/lib/ai/reviewed-grants.ts). Bind them to the actual data credential and processor credential fingerprints, symbols, feed, latency, interval, scope, purpose, application, projection, retention and validity window. Revoke them on a change in rights. Fingerprints bind a reviewed mapping to a credential. They cannot discover account terms. If rights cover a smaller combination, narrow and version the projection first. Keep the solo scope, acknowledge the reviewed use locally and opt in to billing in the shell. Never paste a key or an agreement into a prompt.
+
+### How authorization works
+
+| Purpose | Decision in this session |
+| --- | --- |
+| Local quantitative work | Require `server_calculations` on the active license, batch and rows. Keep the frozen snapshot in process. |
+| Personal development AI | An acknowledged solo development scope can add `personal_research_input`. Require local execution, explicit paid opt-in, an approved adapter, and grants for both OpenAI destinations on each dependency. No real grants are installed. |
+| Shared production AI | Require its own scope, surface, audience and destination coverage. Personal permission cannot satisfy this use. No shared market inference enabled. |
+| Historical research storage | Separate archive surface and storage permission. The CLI persists no run or model response. Existing caches and report archives retain their existing controls. |
+| External redistribution | Separate redistributable scope, output rights and recipient. No new viewer, export, email or delivery authorization. |
+| Hosted tracing | Disabled. The CLI suppresses tracing and verbose flags. The graph rejects inherited callbacks and tracing hooks. |
+
+A reviewed grant is only one input. [licensing.ts](../../src/lib/market-data/licensing.ts) limits candidate surfaces. [evidence-policy.ts](../../src/lib/ai/evidence-policy.ts) checks the exact use and destination. [market-source.ts](../../src/lib/research-engine/market-source.ts) binds actual router reads to the source credential outside graph state. [market.ts](../../src/lib/research-engine/market.ts) intersects scope, batch and row rights before freezing each accepted row. A copy or injected read cannot acquire that binding by setting a field.
+
+**Trace a spread.** Quant computes the issuer's close-to-mark percentage return and subtracts the return of SPY over exactly the same window. A result of 4% minus 1% is 3 percentage points. The spread depends on both pairs of marks. Verifying it locally uses all four source IDs. If only SPY is restricted, the local result survives while SPY, the spread and their timeline entries disappear from the request. An incompatible fallback feed also prevents a misleading comparison. Losing the required issuer return stops both HTTP requests. Five- and twenty-one-session windows additionally check intervening sessions.
+
+The v3 projection admits at most eight quantitative observations. Dollar change plus return can reconstruct prices. Dollar SMA and exact share volume also stay local. The model gets rounded observations, opaque measurement IDs, a method, unit, time window and availability for each, plus a limited set of coverage caveats. The current-only cutoff follows receipt. Unknown publication times remain unknown. The prompt excludes bars, credentials, account identifiers, portfolio data and capture-wide metadata about withheld sources.
+
+Only an approved, frozen OpenAI adapter can use the live harness. Its count and generation requests share the same evidence, schema and instructions. Permission is rechecked at dispatch, including after a count. Revocation stops generation before a reservation. A lookup proposal never executes directly. The fictional workflow accepts only its built-in snapshots, approved tool outputs and verified intermediate assessments. Market mode offers no functions. `Verify` checks exact values, ordered citations, time windows and lineage, then separately reviews any model output. A prose filter catches common unsupported company events. It can miss paraphrases and reject legitimate wording. Human review remains necessary.
+
+**Execution boundary.** Run this in the dedicated local CLI. The market graph buffers its bounded node updates until completion, then rechecks trace settings before yielding them. A reader cannot enable logging between market nodes. The trusted process must keep global telemetry settings stable throughout execution. This is not isolation from arbitrary code in the same process. The full local CLI can print licensed details. Keep it off shared telemetry and use `--summary` for a diagnostic transcript.
+
+### Effect on the rest of Signum
+
+| Path | Current behavior |
+| --- | --- |
+| [AI orchestration](../../src/lib/ai/orchestration.ts) and Anthropic, Gemini and Gateway adapters | Check the evidence category before taking a route and again before retries and provider fallback. Adapters enforce the boundary independently. Unknown evidence is denied. Signum removes its explicit Gateway fallback list and disables SDK retries where configured. No mixed evidence is routed to Gateway. Error reports omit provider bodies. |
+| [Desk overlays](../../src/lib/desk-intel/generate.ts), query interpretation and [admin research](../../src/lib/desk-intel/research-service.ts) | Mixed packs can include private holdings or unlabelled prose. Use the existing deterministic fallback. Reuse saved research with a warning when new article review or move search is blocked. Do not claim work for a blocked lookup. |
+| [Report pipeline](../../src/lib/reports/pipeline.ts) | Keep deterministic documents and prior history. Skip live model drafting and critique for mixed evidence without verified rights. |
+| [Heatmap discovery](../../src/lib/dashboard/sector-discovery.ts) | OpenAI web search receives only an explicit discovery topic or server-known public group labels, bounded group kinds and transient indices. Custom names outside the taxonomy are skipped. Existing symbols, quotes, group IDs, prior themes and reviewer details stay local to matching and validation. Explicit search text is sent externally, so enter public topics only. The filter cannot infer the privacy of arbitrary user text. |
+
+These changes prevent transmission before trusted per-source provenance is available for legacy mixed prompts. They can reduce model coverage. Tests still use local mocks. There is no retroactive audit of past traffic and no migration of existing database retention, viewer rights or report delivery. Neither the CLI nor the central policy authorizes a new production use.
+
+### What ran on December 18
+
+**Real Alpaca, local calculations.** Each read used split-adjusted regular-session IEX data for the company and SPY, with 22 daily bars apiece from November 18 through the December 18 close at 21:00 UTC. No fallback. Times below are UTC on December 19, still December 18 in Chicago. The captured bars were current-only. An observation about the close does not establish what Signum knew at that instant.
+
+| Issuer | Cutoff UTC | Capture / total ms | Measurements / checked IDs | Local verdict |
+| --- | --- | ---: | ---: | --- |
+| NVDA | 04:25:16.953 | 495 / 614 | 11 / 55 | `verified_market_observations` |
+| AAPL | 04:25:33.223 | 416 / 545 | 11 / 55 | `verified_market_observations` |
+| JPM | 04:25:37.201 | 493 / 596 | 11 / 55 | `verified_market_observations` |
+| XOM | 04:25:41.447 | 398 / 530 | 11 / 55 | `verified_market_observations` |
+
+**Real NVDA with live inference requested.** At 04:25:45.967 UTC the capture took 461 ms and the run took 590 ms. The baseline again checked 55 IDs. Cause unresolved, `modelReview: "not_run"`, `providerAuthorization: "unverified"`, `aiBlockReason: "signum_surface_or_acknowledgement"`, `authorizedContext: []`. Zero OpenAI counts, generations, tokens or dollars. The CLI exited 1 as intended. The immediate configuration gate is closed and the account-specific permission remains unresolved even if acknowledgement changes. Network access worked under approved execution. No technical transport error caused this denial.
+
+**Inspect real values on the licensed machine.** Use the first command to display the eight derived values, their units and windows without raw prices, shares, IDs or model text. A subsequent live NVDA check confirmed eight finite outputs, 55 checked IDs, zero authorized inputs and zero model calls. The second command prints names only. Omitting both display flags prints detailed local evidence. These are fresh reads, so the exact window and available metrics can change.
+
+```powershell
+npm.cmd run research:demo -- --market --symbol NVDA --observations
+npm.cmd run research:demo -- --market --symbol NVDA --summary
+```
+
+**Real OpenAI, invented inputs only.** Two separate development runs tested different paths. Neither requested a second answer after a verdict. Initial sandbox network attempts failed before recorded usage. Approved network access then worked. There were three successful input counts and three generations.
+
+| Scenario | Decision | Input / output tokens | Attempt latency including count | Estimated USD |
+| --- | --- | ---: | ---: | ---: |
+| Luna, fictional QFLX | Requested `getHistoricalPriceAction` | 1,078 / 22 | 2,051 ms | 0.0001188 |
+| Luna, after local tool | Abstained | 867 / 157 | 1,862 ms | 0.0001652 |
+| Astra, isolated fictional market | Structured response rejected by Verify | 1,380 / 438 | 9,567 ms | 0.0285600 |
+
+- **Luna.** Given the fictional +4% move and a reported fictional contract award, the model asked for history. The fixed tool supplied `history-1` at −1.25%. Luna still lacked market or sector comparisons and confirmation of the award's significance. Verify accepted the abstention. Synthesis did not run.
+- **Astra.** The new `--market --fictional --live` case uses a fixed QFLX and simulated SPY. This path cannot accept a user ticker, bars or market credentials. Its authorized context was +4% close-to-close, +2.970297% from the open, +1% for simulated SPY, and +3 percentage points relative to SPY. Catalyst unavailable, tools empty. The local baseline checked nine IDs. The model result hit `unsupported_catalyst` and was withheld. Total invocation time was 9,692 ms. The original prose was not retained, so this flag alone cannot distinguish an invented event from an overly broad wording match. A later offline test separates a request for missing filings from an assertion about a CEO departure. No paid retest followed.
+- **Cost.** Reported usage totaled 3,325 input and 617 output tokens. Estimated spend was **$0.028844 of $5** using the [Luna](https://developers.openai.com/api/docs/models/gpt-6-luna) and [Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) short-context rates. Conservative ledger reservations totaled $0.05031395. Actual billing may differ. The development market limit is $0.50, one attempted generation, zero retries and zero tools. The ordinary $0.15 ceiling remains in force.
+
+**Worked hypothesis, scripted offline only.** The proposal test in [market.test.ts](../../src/lib/research-engine/market.test.ts) uses a fictional 4% issuer return and a 3-point lead over SPY. Temporary demand might fade, causing the issuer to underperform SPY over the next two sessions. Persistent demand is the counterargument. Matching or beating SPY over those sessions invalidates the forecast. The verifier returns `review_required`, leaving causality unresolved. Changing a cited value to 44 causes rejection. Neither live model produced an accepted hypothesis.
+
+### Reading order and exercise
+
+Follow a single run through these files. Paths without a prefix are under `src/lib/research-engine/`.
+
+1. [CLI](../../scripts/research-market.ts) and [settings](../../scripts/research-env.ts) choose live or local execution without enabling paid calls from a file.
+2. [Licensing](../../src/lib/market-data/licensing.ts), [central policy](../../src/lib/ai/evidence-policy.ts) and [reviewed grants](../../src/lib/ai/reviewed-grants.ts) separate an eligible use from permission to send a specific combination.
+3. [market-source.ts](../../src/lib/research-engine/market-source.ts) → [market.ts](../../src/lib/research-engine/market.ts) → [market-quant.ts](../../src/lib/research-engine/market-quant.ts) preserve provider identity, timestamps and input IDs. Follow `relative_to_spy_pp`.
+4. [market-policy.ts](../../src/lib/research-engine/market-policy.ts) and `authorizedMeasurements` in [market.ts](../../src/lib/research-engine/market.ts) intersect rights. Compare all local measurements to the smaller set used by [harness.ts](../../src/lib/research-engine/harness.ts).
+5. [graph.ts](../../src/lib/research-engine/graph.ts) → [budget.ts](../../src/lib/research-engine/budget.ts) → [openai.ts](../../src/lib/research-engine/openai.ts) control routing, input counting, reservations and generation. [market-verification.ts](../../src/lib/research-engine/market-verification.ts), [claims.ts](../../src/lib/research-engine/claims.ts) and [verify.ts](../../src/lib/research-engine/verify.ts) make separate decisions about numbers and assertions.
+
+**Exercise.** Predict which observations can still be displayed and which can appear in both HTTP bodies if the issuer is permitted but SPY is restricted. Then predict what happens to the cost reservation when permission expires just after counting. Run this entirely offline and compare your answers with the `restricted_spy` and `revoked` assertions in [research-market.test.ts](../../scripts/research-market.test.ts).
+
+```powershell
+npm.cmd test -- scripts/research-market.test.ts -t "checks both OpenAI requests" --maxWorkers=1
+```
+
+**Independent review and checks.** A fourth read-only Astra Extra High reviewer ran 220 offline tests, including separate checks of callbacks, tool turns and adapter behavior. The review identified mutable fixture data, lost assessment provenance, inherited callbacks, a tracing race, an unregistered provider, editable group names, duplicate discovery candidates and fallback risks. Fixes include immutable fixtures, trusted assessment checks across tool turns, buffered market updates, registered transports, public label selection and local duplicate filtering. The final repository run passed 1,452 tests across 266 files. TypeScript, ESLint, changed TypeScript formatting and Git whitespace checks passed. Massive-only, mixed-provider, fabricated approval, revocation, fallback and transport checks were offline. No live Massive call or production deployment occurred.
+
+**Remaining acceptance test for 5A.2.** Only after the account-specific review, run the following in a fresh development shell with the current dedicated key and reviewed solo configuration. Keep detailed output private. Require real Alpaca provenance, a nonempty approved projection, one guarded count, one real generation and independent review of the response. Record the actual outcome even when it is an abstention or rejection. Do not regenerate to select a favorable outcome.
+
+```powershell
+$env:SIGNUM_RESEARCH_LIVE = "1"
+npm.cmd run research:demo -- --market --symbol NVDA --live
+```
+
+---
+
+The following sections record earlier sessions. In particular, 5A.1 describes the former all-source gate and pre-migration AI paths.
 
 ## Session 5A.1 · Market permissions and external AI
 

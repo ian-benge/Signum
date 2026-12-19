@@ -38,6 +38,7 @@ export const ProductSurfaceSchema = z.enum([
   "in_app_reports",
   "pdf_inclusion",
   "email_attachment",
+  "personal_research_input",
   "ai_analysis_input",
 ]);
 export type ProductSurface = z.infer<typeof ProductSurfaceSchema>;
@@ -105,8 +106,8 @@ export type ObservationMetadata = z.infer<typeof ObservationMetadataSchema>;
 
 const finiteOrNull = z.number().finite().nullable();
 
-export const NormalizedQuoteObservationSchema = ObservationMetadataSchema.extend(
-  {
+export const NormalizedQuoteObservationSchema =
+  ObservationMetadataSchema.extend({
     instrumentId: z.string(),
     ticker: z.string(),
     last: finiteOrNull,
@@ -123,8 +124,7 @@ export const NormalizedQuoteObservationSchema = ObservationMetadataSchema.extend
     afterHoursChangePercent: finiteOrNull.optional(),
     officialClose: finiteOrNull.optional(),
     marketSession: ExtendedMarketSessionSchema,
-  },
-);
+  });
 export type NormalizedQuoteObservation = z.infer<
   typeof NormalizedQuoteObservationSchema
 >;
@@ -163,8 +163,8 @@ export type NormalizedSnapshotObservation = z.infer<
   typeof NormalizedSnapshotObservationSchema
 >;
 
-export const NormalizedMoverObservationSchema = ObservationMetadataSchema.extend(
-  {
+export const NormalizedMoverObservationSchema =
+  ObservationMetadataSchema.extend({
     instrumentId: z.string(),
     ticker: z.string(),
     name: z.string().optional(),
@@ -174,8 +174,7 @@ export const NormalizedMoverObservationSchema = ObservationMetadataSchema.extend
     volume: finiteOrNull.optional(),
     direction: z.enum(["up", "down"]),
     marketSession: ExtendedMarketSessionSchema,
-  },
-);
+  });
 export type NormalizedMoverObservation = z.infer<
   typeof NormalizedMoverObservationSchema
 >;
@@ -328,7 +327,16 @@ export type InstrumentRequest = z.input<typeof InstrumentRequestSchema>;
 export const CorporateActionsRequestSchema = z.object({
   ticker: z.string().min(1),
   types: z
-    .array(z.enum(["dividend", "split", "ticker_change", "spinoff", "merger", "other"]))
+    .array(
+      z.enum([
+        "dividend",
+        "split",
+        "ticker_change",
+        "spinoff",
+        "merger",
+        "other",
+      ]),
+    )
     .optional(),
   start: z.string().optional(),
   end: z.string().optional(),
@@ -339,9 +347,7 @@ export type CorporateActionsRequest = z.input<
   typeof CorporateActionsRequestSchema
 >;
 
-export function isClosedMarketSession(
-  session?: string | null,
-): boolean {
+export function isClosedMarketSession(session?: string | null): boolean {
   return session === "closed";
 }
 

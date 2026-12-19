@@ -1,4 +1,5 @@
 import { generateText } from "ai";
+import { permitsSharedPrompt } from "./evidence-policy";
 import type { AiProvider } from "@/lib/providers/interfaces";
 import type { AiResult, AiStructuredRequest } from "@/lib/providers/types";
 import { extractJsonPayload, schemaHint } from "@/lib/ai/json-parse";
@@ -6,7 +7,6 @@ import { promptVersionFor } from "@/lib/ai/prompt-versions";
 import { BRAND } from "@/lib/brand";
 import { getEnv } from "@/lib/env";
 import {
-  DEFAULT_GATEWAY_FALLBACKS,
   DEFAULT_GATEWAY_STRONG,
   gatewayConfigured,
 } from "@/lib/desk-intel/models";
@@ -20,6 +20,9 @@ export class GatewayAiProvider implements AiProvider {
   async generateStructured<T>(
     request: AiStructuredRequest<T>,
   ): Promise<AiResult<T>> {
+    if (!permitsSharedPrompt(request.evidence, "gateway", request)) {
+      throw new Error("Evidence is not authorized for gateway");
+    }
     const env = getEnv();
     if (!gatewayConfigured(env)) {
       throw new Error(
@@ -38,6 +41,8 @@ export class GatewayAiProvider implements AiProvider {
     ].join("\n\n");
 
     const result = await generateText({
+      maxRetries: 0,
+      telemetry: { isEnabled: false },
       model,
       system,
       prompt: request.userPrompt,
@@ -45,7 +50,7 @@ export class GatewayAiProvider implements AiProvider {
       maxOutputTokens: request.maxTokens ?? 4096,
       providerOptions: {
         gateway: {
-          models: DEFAULT_GATEWAY_FALLBACKS.filter((id) => id !== model),
+          // Only orchestration may try another authorized destination.
           tags: [BRAND.aiAppTag, `task:${request.task}`],
         },
       },

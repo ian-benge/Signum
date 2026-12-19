@@ -1,3 +1,5 @@
+export class InvalidModelResponseError extends Error {}
+
 /**
  * Extract a JSON object/array from model text (fenced or bare).
  * Truncated objects are repaired by closing open strings and brackets.
@@ -5,7 +7,7 @@
 export function extractJsonPayload(text: string): unknown {
   const trimmed = text.trim();
   if (!trimmed) {
-    throw new Error("Empty model response; expected JSON");
+    throw new InvalidModelResponseError("Empty model response; expected JSON");
   }
 
   try {
@@ -45,7 +47,9 @@ export function extractJsonPayload(text: string): unknown {
   const repaired = repairTruncatedJson(trimmed);
   if (repaired !== null) return repaired;
 
-  throw new Error("Could not extract JSON from model response");
+  throw new InvalidModelResponseError(
+    "Could not extract JSON from model response",
+  );
 }
 
 export function repairTruncatedJson(text: string): unknown | null {

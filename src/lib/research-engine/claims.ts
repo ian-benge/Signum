@@ -5,7 +5,9 @@ import { inPriceWindow, isEligible } from "./evidence";
 import { source, type Research } from "./state";
 import { eligibleSupplement, ToolInput, type Supplement } from "./tools";
 import { marketKinds, marketMeasurements } from "./market-quant";
-import { marketModelKinds, modelMeasurements, type ModelMeasurement } from "./market-policy";
+import { marketModelKinds, technicalKinds, type ModelMeasurement } from "./market-policy";
+import { technicalView, validReads } from "./technical";
+import { authorizedMeasurements } from "./market";
 
 const prose = z.string().trim().min(1).max(400);
 const list = z.array(prose).max(6);
@@ -16,6 +18,7 @@ export const fixtureMeasurement = z.strictObject({
   evidenceIds: citations,
 });
 const marketMeasurement = fixtureMeasurement.extend({ kind: z.enum(marketModelKinds) });
+const technicalMeasurement = fixtureMeasurement.extend({ kind: z.enum(technicalKinds) });
 const measurement = fixtureMeasurement.extend({
   kind: z.enum([...marketKinds, "prior_session_return_pct", "automation_sector_return_pct"]),
 });
@@ -87,11 +90,27 @@ export const marketResponse = z.strictObject({
     abstention,
   ]),
 });
-export type Assessment = z.infer<typeof assessment>;
+const technicalAssessment = assessment.extend({
+  observations: z.array(technicalMeasurement).min(2).max(5),
+  factualClaims: z.array(factualClaim).max(0),
+});
+export const technicalResponse = z.strictObject({
+  result: z.union([technicalAssessment, abstention]),
+});
+export const technicalSynthesis = z.strictObject({
+  result: z.union([
+    proposal.extend({
+      observations: z.array(technicalMeasurement).min(2).max(5),
+      factualClaims: z.array(factualClaim).max(0),
+    }),
+    abstention,
+  ]),
+});
+export type Assessment = z.infer<typeof assessment> | z.infer<typeof technicalAssessment>;
 export type Proposal = z.infer<typeof proposal>;
 export type Abstention = z.infer<typeof abstention>;
 
-type Evidence = Pick<Research, "symbol" | "cutoff" | "snapshot" | "followUpFindings">;
+type Evidence = Pick<Research, "symbol" | "cutoff" | "snapshot" | "followUpFindings" | "agent">;
 
 // Each compact citation resolves to a fully attributed Quant measurement.
 // Preserve full precision in state, round only the model's copy to six decimals.
@@ -117,7 +136,11 @@ export function factsFor(state: Evidence, supplements: readonly Supplement[]): F
     return [];
   if (state.snapshot.market) {
     if (!state.snapshot.market.aiAllowed) return [];
-    return marketFacts(modelMeasurements(marketMeasurements(state.snapshot.market)));
+    const rows = authorizedMeasurements(
+      state.snapshot.market,
+      marketMeasurements(state.snapshot.market),
+    );
+    return marketFacts(state.agent?.technical ? technicalView(rows, state.agent.technical) : rows);
   }
   const facts: Fact[] = [
     {
@@ -160,6 +183,25 @@ export function claimIssue(
   answer: Assessment | Proposal | Abstention,
 ): ValidationIssue | null {
   const ids = new Set<string>();
+  if (state.snapshot.market) {
+    // A company event cannot be inferred from technical evidence. Disallow
+    // common event assertions, including speculative ones in alternatives.
+    const gaps = answer.missingInformation.filter(
+      (text) =>
+        !/^(?:(?:need|missing|no|lack of) )?(?:timely |issuer |company |independent )*(?:news|filings?|earnings|guidance|announcements?)(?: to (?:assess|explain) the move| (?:is|are) unavailable)?[.]?$/i.test(
+          text,
+        ),
+    );
+    const event =
+      /\b(?:earnings|guidance|dividends?|buybacks?|mergers?|acquisitions?|takeovers?|lawsuits?|upgrades?|downgrades?|recalls?|launch(?:es|ed)?|contract (?:wins?|awards?)|resign\w*|departures?|ceo|cfo|announc\w+|filings?|insiders?|layoffs?|regulatory approval|analyst ratings?|product releases?|order flows?|fund flows?|short squeeze|stock split|profit warnings?|beat estimates|reported results)\b/iu;
+    // Use only schema field names in diagnostics. Never return a text fragment.
+    for (const [field, value] of Object.entries({ ...answer, missingInformation: gaps })) {
+      const text = JSON.stringify(value)
+        .normalize("NFKC")
+        .replace(/\p{Cf}/gu, "");
+      if (event.test(text)) return issue(field, "unsupported_catalyst", "[company event]");
+    }
+  }
   if (answer.kind === "abstain") return proseIssue(answer, ids);
   const facts = factsFor(state, supplements);
   const total = answer.observations.length + answer.factualClaims.length;
@@ -181,9 +223,13 @@ export function claimIssue(
     }
   }
   const proseError = proseIssue(answer, ids);
-  if (proseError || answer.kind === "assessment") return proseError;
-  if (!answer.observations.some((item) => item.kind === "return_pct"))
+  if (proseError) return proseError;
+  if (
+    (answer.kind === "hypothesis" || state.snapshot.market) &&
+    !answer.observations.some((item) => item.kind === "return_pct")
+  )
     return issue("observations", "missing_price_anchor", "[missing return_pct]");
+  if (answer.kind === "assessment") return null;
   const cited = answer.inference.evidenceIds;
   if (
     ids.size !== cited.length ||
@@ -193,12 +239,7 @@ export function claimIssue(
     return issue("inference.evidenceIds", "unsupported_citation", "[citation set mismatch]");
   }
   const symbols = new Set([state.symbol]);
-  if (
-    state.snapshot.market &&
-    answer.observations.some(
-      (item) => item.kind === "spy_return_pct" || item.kind === "relative_to_spy_pp",
-    )
-  )
+  if (state.snapshot.market && answer.observations.some((item) => item.kind.includes("spy_")))
     symbols.add("SPY");
   for (const item of answer.factualClaims) {
     if (item.kind === "disclosed_supplier" && item.value) symbols.add(item.value);
@@ -229,9 +270,33 @@ export function reviewModel(state: Research, verdict: Research["verdict"]): Mode
     requiresReview: [],
   });
   if (verdict.status === "rejected") return reject("invalid_baseline");
-  if (state.snapshot.market && (agent.assessment || agent.lookup || agent.supplements.length))
+  const market = state.snapshot.market;
+  if (market && (agent.assessment || agent.lookup || agent.supplements.length))
     return reject("invalid_tool_evidence");
-  const schema = state.snapshot.market ? marketResponse : responses.synthesis;
+  if (agent.technical) {
+    if (
+      !market ||
+      market.eligibility !== "historical_sample" ||
+      agent.technical.reads.length !== state.researchAttempts ||
+      state.researchAttempts > state.maxResearchAttempts ||
+      !validReads(authorizedMeasurements(market, marketMeasurements(market)), agent.technical)
+    )
+      return reject("invalid_tool_evidence");
+    if (
+      agent.technicalAssessment &&
+      !technicalAssessment.safeParse(agent.technicalAssessment).success
+    )
+      return reject("invalid_output");
+    if (agent.result?.kind === "hypothesis" && !agent.technicalAssessment)
+      return reject("missing_technical_assessment");
+  } else if (agent.technicalAssessment || market?.eligibility === "historical_sample") {
+    return reject("invalid_tool_evidence");
+  }
+  const schema = agent.technical
+    ? technicalSynthesis
+    : market
+      ? marketResponse
+      : responses.synthesis;
   if (
     (agent.assessment && !assessment.safeParse(agent.assessment).success) ||
     (agent.result && !schema.safeParse({ result: agent.result }).success)
@@ -243,7 +308,7 @@ export function reviewModel(state: Research, verdict: Research["verdict"]): Mode
       return reject("invalid_tool_evidence");
     checkedIds.push(item.id);
   }
-  for (const answer of [agent.assessment, agent.result]) {
+  for (const answer of [agent.assessment, agent.technicalAssessment, agent.result]) {
     if (!answer) continue;
     const issue = claimIssue(state, agent.supplements, answer);
     if (issue) return reject(issue.reason);
@@ -265,6 +330,7 @@ export function reviewModel(state: Research, verdict: Research["verdict"]): Mode
     reason: "observations_matched",
     checkedIds,
     requiresReview: [
+      ...(agent.technicalAssessment ? ["technical_interpretation"] : []),
       ...(state.snapshot.market ? [] : ["catalyst_interpretation"]),
       "title",
       "category",

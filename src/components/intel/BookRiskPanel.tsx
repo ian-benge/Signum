@@ -51,7 +51,10 @@ export function BookRiskPanel({
 
   if (error) {
     return (
-      <Panel title="Book risk" description="Overlap of open lots with unexplained tape and catalysts.">
+      <Panel
+        title="Book risk"
+        description="Overlap of open lots with unexplained tape and catalysts."
+      >
         <p className="text-[12px] text-[var(--ib-text-secondary)]">{error}</p>
       </Panel>
     );
@@ -83,7 +86,7 @@ export function BookRiskPanel({
   return (
     <Panel
       title="Book risk"
-      description="Open lots versus significant tape and cited catalysts. P&L numbers come from the book, not the model."
+      description="Rules determine exposure, P&L and severity. AI can suggest follow-up questions."
     >
       <div className="space-y-2">
         <GenerationMeta envelope={envelope} refining={refining} />
@@ -120,7 +123,9 @@ export function BookRiskPanel({
                     {item.ticker}
                   </Link>
                 )}
-                <Badge tone={severityTone(item.severity)}>{item.severity}</Badge>
+                <Badge tone={severityTone(item.severity)}>
+                  {item.severity}
+                </Badge>
                 <Badge tone="neutral">{item.kind.replaceAll("_", " ")}</Badge>
                 {item.changePercent != null ? (
                   <span className="font-mono text-[11px] text-[var(--ib-text-muted)]">
@@ -133,18 +138,31 @@ export function BookRiskPanel({
                   </span>
                 ) : null}
               </div>
-              <p className="text-[12px] text-[var(--ib-text-secondary)]">{item.note}</p>
-              <EvidenceChips sourceIds={item.sourceIds} sources={envelope.sources} />
+              <p className="text-[12px] text-[var(--ib-text-secondary)]">
+                {item.note}
+              </p>
+              <EvidenceChips
+                sourceIds={item.sourceIds}
+                sources={envelope.sources}
+              />
             </li>
           ))}
         </ul>
-          {envelope.data.gaps.length ? (
-            <ul className="space-y-1 text-[11px] text-[var(--ib-text-muted)]">
-              {envelope.data.gaps.map((gap) => (
-                <li key={gap}>{gap}</li>
-              ))}
-            </ul>
-          ) : null}
+        {envelope.data.commentary?.length ? (
+          <div className="space-y-1 text-[12px] text-[var(--ib-text-secondary)]">
+            <p className="font-medium">AI review questions</p>
+            {envelope.data.commentary.map((question) => (
+              <p key={question}>{question}</p>
+            ))}
+          </div>
+        ) : null}
+        {envelope.data.gaps.length ? (
+          <ul className="space-y-1 text-[11px] text-[var(--ib-text-muted)]">
+            {envelope.data.gaps.map((gap) => (
+              <li key={gap}>{gap}</li>
+            ))}
+          </ul>
+        ) : null}
       </div>
     </Panel>
   );

@@ -8,14 +8,9 @@ import type { ReportEdition } from "@/lib/providers/types";
 import { clusterNewsItems } from "@/lib/domain/news-cluster";
 import { detectMaterialMovers } from "@/lib/domain/material-movers";
 import { AiOrchestration } from "@/lib/ai/orchestration";
-import {
-  CausalSynthesisSchema,
-  EditorialPassSchema,
-  ExecutiveSummarySchema,
-} from "@/lib/ai/schemas";
-import { EDITORIAL_MANDATE, PROMPT_VERSIONS } from "@/lib/ai/prompt-versions";
+import { PROMPT_VERSIONS } from "@/lib/ai/prompt-versions";
 import { BRAND } from "@/lib/brand";
-import { applyModelDraft } from "@/lib/desk-intel/report-merge";
+import { editReport } from "./editorial";
 import { demoMarketSnapshot } from "@/lib/fixtures/demo-market";
 import { demoNewsItems } from "@/lib/fixtures/demo-news";
 import { demoReportDocument } from "@/lib/fixtures/demo-report";
@@ -32,7 +27,10 @@ import {
   type ReportJobStore,
   type ReportRunRecord,
 } from "@/lib/reports/job-store";
-import { runQualityGate, type QualityGateResult } from "@/lib/reports/quality-gate";
+import {
+  runQualityGate,
+  type QualityGateResult,
+} from "@/lib/reports/quality-gate";
 import { PIPELINE_STAGES, type PipelineStage } from "@/lib/reports/stages";
 import { renderReportPdf } from "@/lib/reports/pdf/render-pdf";
 import { freezeReportMarketSnapshot } from "@/lib/market-data/report-snapshot";
@@ -163,16 +161,14 @@ export class ReportPipeline {
     const artifacts: Record<string, unknown> = { ...run.artifacts };
     const result = (): PipelineResult => {
       const draft = artifacts.analyzing_and_drafting as
-        | { document?: ReportDocumentModel }
-        | undefined;
+        { document?: ReportDocumentModel } | undefined;
       const validation = artifacts.validating_claims as
-        | { quality?: QualityGateResult }
-        | undefined;
+        { quality?: QualityGateResult } | undefined;
       const pdf = artifacts.rendering_pdf as { pdfBytes?: unknown } | undefined;
       const archive = artifacts.archiving as
-        | { archivePath?: string; reportId?: string }
-        | undefined;
-      const mail = artifacts.delivering_email as { delivery?: unknown } | undefined;
+        { archivePath?: string; reportId?: string } | undefined;
+      const mail = artifacts.delivering_email as
+        { delivery?: unknown } | undefined;
       return {
         run,
         document: draft?.document,
@@ -183,7 +179,8 @@ export class ReportPipeline {
         delivery: mail?.delivery,
       };
     };
-    if (["completed", "partial", "cancelled"].includes(run.status)) return result();
+    if (["completed", "partial", "cancelled"].includes(run.status))
+      return result();
 
     for (const stage of PIPELINE_STAGES) {
       const now = input.now ?? new Date();
@@ -194,19 +191,33 @@ export class ReportPipeline {
 
       const existing = run.stages.find((s) => s.stage === stage);
       if (existing?.status === "completed") {
-        if (existing.artifact !== undefined) artifacts[stage] = existing.artifact;
+        if (existing.artifact !== undefined)
+          artifacts[stage] = existing.artifact;
       } else {
         const claim = await this.store.claimStage(run.id, stage);
         run = claim.run;
         // Another worker owns the stage or has already advanced the run.
         if (!claim.claimed) return result();
         try {
-          const artifact = await this.executeStage(stage, { run, input, artifacts });
+          const artifact = await this.executeStage(stage, {
+            run,
+            input,
+            artifacts,
+          });
           artifacts[stage] = artifact;
           const metrics = {
-            keys: artifact && typeof artifact === "object" ? Object.keys(artifact) : [],
+            keys:
+              artifact && typeof artifact === "object"
+                ? Object.keys(artifact)
+                : [],
           };
-          run = await this.store.completeStage(run.id, stage, artifact, metrics, claim.run);
+          run = await this.store.completeStage(
+            run.id,
+            stage,
+            artifact,
+            metrics,
+            claim.run,
+          );
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           run = await this.store.failStage(run.id, stage, message, claim.run);
@@ -226,11 +237,13 @@ export class ReportPipeline {
           !Array.isArray(quality.issues) ||
           blocking.length
         ) {
-          const details = blocking.slice(0, 6).map((issue) =>
-            issue.path
-              ? `${issue.code} (${issue.path}): ${issue.message}`
-              : `${issue.code}: ${issue.message}`,
-          );
+          const details = blocking
+            .slice(0, 6)
+            .map((issue) =>
+              issue.path
+                ? `${issue.code} (${issue.path}): ${issue.message}`
+                : `${issue.code}: ${issue.message}`,
+            );
           run = await this.store.setRunStatus(
             run.id,
             "failed",
@@ -243,7 +256,8 @@ export class ReportPipeline {
       }
     }
 
-    const terminal = result().quality?.severity === "warning" ? "partial" : "completed";
+    const terminal =
+      result().quality?.severity === "warning" ? "partial" : "completed";
     run = await this.store.setRunStatus(run.id, terminal);
     return result();
   }
@@ -412,9 +426,17 @@ export class ReportPipeline {
         marketCapCategory: "large" as const,
         isWatchlist: normalized.market.watchlistTickers.includes(q.ticker),
         monitorEtf: ["SPY", "QQQ", "IWM", "DIA", "TLT"].includes(q.ticker),
-        isEtf: ["SPY", "QQQ", "IWM", "DIA", "TLT", "UUP", "GLD", "USO", "VIXY"].includes(
-          q.ticker,
-        ),
+        isEtf: [
+          "SPY",
+          "QQQ",
+          "IWM",
+          "DIA",
+          "TLT",
+          "UUP",
+          "GLD",
+          "USO",
+          "VIXY",
+        ].includes(q.ticker),
       })),
     );
 
@@ -455,39 +477,6 @@ export class ReportPipeline {
       movers: ReturnType<typeof demoMarketSnapshot>["movers"];
     };
 
-    const newsEvidence = detected.news.slice(0, 12).map((item) => ({
-      id: item.id,
-      title: item.title,
-      url: item.url,
-      tickers: item.tickers,
-      publisher: item.publisher,
-    }));
-    const moverEvidence = detected.movers.slice(0, 12).map((item) => ({
-      ticker: item.ticker,
-      changePercent: item.changePercent,
-      last: item.last,
-    }));
-
-    const synthesis = await this.orchestration.generateStructured({
-      task: "causal_synthesis",
-      systemPrompt: EDITORIAL_MANDATE,
-      userPrompt: JSON.stringify({
-        movers: moverEvidence,
-        news: newsEvidence,
-      }),
-      schema: CausalSynthesisSchema,
-      promptVersion: PROMPT_VERSIONS.causal_synthesis,
-      fixture: {
-        causalStatus: "reported",
-        summary:
-          detected.news[0]?.title ??
-          "DEMO: Tape firmer with AI-linked leadership.",
-        sourceIds: detected.news[0] ? [detected.news[0].id] : [],
-        claims: [],
-        unresolvedQuestions: [],
-      },
-    });
-
     const priorDocuments: ReportDocumentModel[] = [];
     for (const priorEdition of priorEditionsFor(ctx.input.edition)) {
       let prior: unknown =
@@ -499,14 +488,21 @@ export class ReportPipeline {
       if (!prior && ctx.input.useFixtures) {
         prior = demoReportDocument(priorEdition, ctx.input.tradingDate);
       }
-      if (prior && typeof prior === "object" && prior !== null && "theses" in prior) {
+      if (
+        prior &&
+        typeof prior === "object" &&
+        prior !== null &&
+        "theses" in prior
+      ) {
         priorDocuments.push(prior as ReportDocumentModel);
       }
     }
 
     const ahNews =
       ctx.input.edition === "close_postmarket"
-        ? detected.news.filter((n) => /after-hours|after hours|postmarket/i.test(n.title))
+        ? detected.news.filter((n) =>
+            /after-hours|after hours|postmarket/i.test(n.title),
+          )
         : [];
     const ahMovers =
       ctx.input.edition === "close_postmarket"
@@ -529,68 +525,16 @@ export class ReportPipeline {
       calendarKind: ctx.input.calendarKind,
     });
 
-    const drafting = await this.orchestration.generateStructured({
-      task: "section_drafting",
-      systemPrompt: EDITORIAL_MANDATE,
-      userPrompt: JSON.stringify({
-        title: document.title,
-        executiveBullets: document.executiveBullets,
-        sources: document.sources.map((source) => ({
-          id: source.id,
-          title: source.title,
-          url: source.url,
-        })),
-        news: newsEvidence,
-        movers: moverEvidence,
-      }),
-      schema: ExecutiveSummarySchema,
-      promptVersion: PROMPT_VERSIONS.section_drafting,
-      fixture: {
-        headline: document.title,
-        bullets: document.executiveBullets.map((text) => ({
-          text,
-          sourceIds: document.claims[0]?.sourceIds ?? [],
-          material: true,
-        })),
-        labels: document.labels,
-      },
-    });
-
-    const editorial = await this.orchestration.generateStructured({
-      task: "editorial_pass",
-      systemPrompt: EDITORIAL_MANDATE,
-      userPrompt: JSON.stringify({
-        headline: drafting.data.headline,
-        bullets: drafting.data.bullets,
-        synthesis: synthesis.data.summary,
-      }),
-      schema: EditorialPassSchema,
-      promptVersion: PROMPT_VERSIONS.editorial_pass,
-      fixture: {
-        revisedHeadline: drafting.data.headline,
-        revisedBullets: drafting.data.bullets.map((bullet) => bullet.text),
-        sectionEdits: [],
-        flags: [],
-      },
-    });
-
-    const evidence = evidenceBundleFromMarket(detected.market, detected.news, {
-      extraNumbers: extraNumbersFromDocument(document),
-    });
-    const merged = applyModelDraft(
-      document,
-      {
-        synthesis: synthesis.data,
-        executive: drafting.data,
-        editorial: editorial.data,
-      },
-      evidence,
+    const priorThesisIds = priorDocuments.flatMap((d) =>
+      d.theses.map((t) => t.id),
     );
     return {
-      document: merged.document,
-      priorThesisIds: priorDocuments.flatMap((d) => d.theses.map((t) => t.id)),
-      intelApplied: merged.applied,
-      intelSkipped: merged.skipped,
+      priorThesisIds,
+      ...(await editReport(
+        document,
+        this.orchestration,
+        detected.market.quotes,
+      )),
     };
   }
 
@@ -676,7 +620,8 @@ export class ReportPipeline {
       document?: ReportDocumentModel;
     };
     const quality = (
-      ctx.artifacts.validating_claims as { quality?: QualityGateResult } | undefined
+      ctx.artifacts.validating_claims as
+        { quality?: QualityGateResult } | undefined
     )?.quality;
     const archivePath = `reports/${ctx.run.firmId}/${ctx.run.tradingDate}/${ctx.run.edition}/${ctx.run.id}/${reportPdfFilename(ctx.run.tradingDate, ctx.run.edition)}`;
     const skippedPdf = Boolean(pdf.skipped);

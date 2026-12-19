@@ -1,3 +1,6 @@
+import { permitsSharedPrompt, type SharedEvidence } from "./evidence-policy";
+import { ZodError } from "zod";
+import { InvalidModelResponseError } from "./json-parse";
 import type { Env } from "@/lib/env";
 import { getEnv } from "@/lib/env";
 import type { AiProvider } from "@/lib/providers/interfaces";
@@ -31,7 +34,20 @@ export type AiUsageEvent = {
 
 export type OrchestratedAiResult<T> = AiResult<T> & {
   usageEvents: AiUsageEvent[];
+  destination: AiProviderId;
 };
+
+export class AiDispatchError extends Error {
+  constructor(
+    readonly reason:
+      "processing_restriction" | "provider_failure" | "model_failure",
+    readonly usageEvents: AiUsageEvent[],
+  ) {
+    super(
+      "AiOrchestration failed: no permitted provider completed the request",
+    );
+  }
+}
 
 export type AiOrchestrationConfig = {
   env?: Env;
@@ -160,11 +176,7 @@ export function requestModelForProvider(
   return requestModel;
 }
 
-function modelFor(
-  id: AiProviderId,
-  env: Env,
-  requestModel?: string,
-): string {
+function modelFor(id: AiProviderId, env: Env, requestModel?: string): string {
   const scoped = requestModelForProvider(id, requestModel);
   if (scoped) return scoped;
   switch (id) {
@@ -216,6 +228,12 @@ export class AiOrchestration {
     return created;
   }
 
+  canProcess(task: string, evidence: SharedEvidence) {
+    return resolveProviderChain(task, this.config, this.env).some(
+      (destination) => permitsSharedPrompt(evidence, destination),
+    );
+  }
+
   async generateStructured<T>(
     request: AiStructuredRequest<T>,
   ): Promise<OrchestratedAiResult<T>> {
@@ -232,10 +250,14 @@ export class AiOrchestration {
       temperature: request.temperature ?? 0.1,
     };
 
-    let lastError: unknown;
     let providerIndex = 0;
+    let invalidResponse = false;
 
     for (const providerId of chain) {
+      if (!permitsSharedPrompt(request.evidence, providerId, request)) {
+        providerIndex++;
+        continue;
+      }
       const provider = this.getProvider(providerId);
       if (!provider) {
         usageEvents.push({
@@ -258,7 +280,20 @@ export class AiOrchestration {
         ...enriched,
         model: requestModelForProvider(providerId, request.model),
       };
+      if (providerId !== "mock") {
+        delete providerRequest.fixture;
+        delete providerRequest.sourceIds;
+      }
+      Object.freeze(providerRequest);
       for (let attempt = 1; attempt <= attempts; attempt += 1) {
+        if (
+          !permitsSharedPrompt(
+            providerRequest.evidence,
+            providerId,
+            providerRequest,
+          )
+        )
+          break;
         const attemptStarted = Date.now();
         try {
           const result = await withTimeout(
@@ -284,12 +319,16 @@ export class AiOrchestration {
 
           return {
             ...result,
+            destination: providerId,
             data,
             promptVersion: result.promptVersion ?? promptVersion,
             usageEvents,
           };
-        } catch (err) {
-          lastError = err;
+        } catch (error) {
+          const invalid =
+            error instanceof ZodError ||
+            error instanceof InvalidModelResponseError;
+          invalidResponse ||= invalid;
           usageEvents.push({
             providerName: providerId,
             model: modelFor(providerId, this.env, request.model),
@@ -297,7 +336,9 @@ export class AiOrchestration {
             promptVersion,
             latencyMs: Math.max(1, Date.now() - attemptStarted),
             ok: false,
-            errorMessage: err instanceof Error ? err.message : String(err),
+            errorMessage: invalid
+              ? "Invalid model response"
+              : "Provider request failed",
             attempt,
             fallbackUsed: providerIndex > 0,
           });
@@ -309,14 +350,14 @@ export class AiOrchestration {
       providerIndex += 1;
     }
 
-    const message =
-      lastError instanceof Error
-        ? lastError.message
-        : `All AI providers failed for task "${request.task}"`;
-    const error = new Error(`AiOrchestration failed: ${message}`);
-    (error as Error & { usageEvents: AiUsageEvent[] }).usageEvents =
-      usageEvents;
-    throw error;
+    throw new AiDispatchError(
+      invalidResponse
+        ? "model_failure"
+        : usageEvents.length
+          ? "provider_failure"
+          : "processing_restriction",
+      usageEvents,
+    );
   }
 }
 

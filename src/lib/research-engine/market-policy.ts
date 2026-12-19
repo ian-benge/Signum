@@ -1,3 +1,4 @@
+import { permitsProcessing } from "../ai/evidence-policy";
 import type { MarketBar } from "./market";
 import type { MarketMeasurement } from "./market-quant";
 
@@ -15,31 +16,48 @@ export const marketModelKinds = [
   "realized_volatility_21_session_pct",
 ] as const satisfies readonly MarketMeasurement["kind"][];
 
-const candidates = new Set<string>(marketModelKinds);
-export type ModelMeasurement = MarketMeasurement & { kind: (typeof marketModelKinds)[number] };
-export function modelMeasurements(measurements: readonly MarketMeasurement[]) {
+export const technicalKinds = [
+  ...marketModelKinds,
+  "close_vs_sma_20_session_pct",
+  "drawdown_20_session_pct",
+  "up_sessions_10_pct",
+  "rsi_14",
+  "realized_volatility_5_session_pct",
+  "relative_volume_5_vs_20_session",
+  "relative_to_spy_5_session_pp",
+  "relative_to_spy_21_session_pp",
+  "spy_correlation_21_session",
+  "spy_beta_21_session",
+] as const satisfies readonly MarketMeasurement["kind"][];
+const legacy = new Set<string>(marketModelKinds);
+const technical = new Set<string>(technicalKinds);
+export type ModelMeasurement = MarketMeasurement & { kind: (typeof technicalKinds)[number] };
+export function modelMeasurements(measurements: readonly MarketMeasurement[], expanded = false) {
+  const candidates = expanded ? technical : legacy;
   return measurements.filter(
     (item): item is ModelMeasurement =>
-      candidates.has(item.kind) && ["percent", "percentage_points", "multiple"].includes(item.unit),
+      candidates.has(item.kind) &&
+      (["percent", "percentage_points", "multiple"].includes(item.unit) ||
+        (expanded && ["coefficient", "index_points"].includes(item.unit))),
   );
 }
 
-type Source = Pick<MarketBar, "provider" | "feed" | "licenseScopeId" | "interval" | "latency">;
+export const marketProjection = "research-market-synthesis@v3";
 
-// No provider has been confirmed for this exact use. Only add a reviewed grant
-// covering this account, this entire projection, both OpenAI endpoints and
-// private developer output. Narrow the policy first for any partial grant.
-// A local product scope or runtime flag cannot create this permission.
-const reviewedOpenAIGrants: readonly (Source & { approvalReference: string })[] = [];
-
-export function hasReviewedOpenAIGrant(source: Source): boolean {
-  return reviewedOpenAIGrants.some(
-    (grant) =>
-      grant.approvalReference.trim() !== "" &&
-      grant.provider === source.provider &&
-      grant.feed === source.feed &&
-      grant.licenseScopeId === source.licenseScopeId &&
-      grant.interval === source.interval &&
-      grant.latency === source.latency,
+export function hasReviewedOpenAIGrant(
+  source: MarketBar,
+  account?: string,
+  processorFingerprint?: string,
+): boolean {
+  const target = {
+    application: "research_cli",
+    use: "personal_inference",
+    projection:
+      source.provider === "kaggle" ? "research-historical-technical@v1" : marketProjection,
+    retention: "store_false_default_monitoring_private_output",
+    processorFingerprint,
+  } as const;
+  return (["openai_count", "openai"] as const).every((destination) =>
+    permitsProcessing(source, account, { ...target, destination }),
   );
 }

@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import * as policy from "./evidence-policy";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { Env } from "@/lib/env";
 import { AiOrchestration } from "@/lib/ai/orchestration";
@@ -40,6 +41,12 @@ function makeProvider(
 }
 
 describe("AiOrchestration", () => {
+  beforeEach(() => {
+    vi.spyOn(policy, "permitsSharedPrompt").mockReturnValue(true);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
   it("falls back to the next provider when the primary fails", async () => {
     const primary = makeProvider("gemini", async () => {
       throw new Error("primary down");

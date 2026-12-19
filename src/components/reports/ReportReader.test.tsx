@@ -9,6 +9,54 @@ import { getFixtureReport, listFixtureReports } from "@/lib/fixtures/reports";
 describe("ReportReader", () => {
   afterEach(cleanup);
 
+  it("shows the method on the archived snapshot independently of job completion", () => {
+    const report = getFixtureReport("rpt-demo-001")!;
+    const { rerender } = render(
+      <ReportReader
+        report={{
+          ...report,
+          document: {
+            ...report.document!,
+            generation: {
+              method: "deterministic",
+              reason: "processing_restriction",
+              completed: [],
+            },
+          },
+        }}
+      />,
+    );
+    expect(
+      screen.getByText(
+        /Deterministic analysis · external processing restricted/,
+      ),
+    ).toBeVisible();
+    rerender(
+      <ReportReader
+        report={{
+          ...report,
+          document: {
+            ...report.document!,
+            generation: {
+              method: "ai_assisted",
+              completed: [
+                "causal_synthesis",
+                "section_drafting",
+                "editorial_pass",
+              ],
+            },
+          },
+        }}
+      />,
+    );
+    expect(screen.getByText(/AI-assisted editing/)).toBeVisible();
+    expect(
+      screen.getByText(/causal synthesis, section drafting, editorial pass/),
+    ).toBeInTheDocument();
+    rerender(<ReportReader report={report} />);
+    expect(screen.getByText(/Generation method not recorded/)).toBeVisible();
+  });
+
   it.each(["rpt-demo-001", "rpt-demo-002", "rpt-demo-003"])(
     "matches both outlines to rendered sections for %s in reading order",
     (id) => {

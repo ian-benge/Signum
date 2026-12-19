@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { reportGenerationLabel } from "@/lib/reports/generation";
 import {
   ChevronLeft,
   ChevronDown,
@@ -93,6 +94,8 @@ function ReportMetadata({ report }: { report: FixtureReportDetail }) {
             {formatReportTimestamp(report.document.dataCutoff)}
           </time>
           {report.document.isDemo ? " · DEMO fixtures — not for trading" : null}
+          {" · "}
+          {reportGenerationLabel(report.document.generation)}
         </p>
       ) : (
         <p className="text-sm leading-6">{report.headlineSummary}</p>
@@ -123,6 +126,14 @@ function JobMetadata({ report }: { report: FixtureReportDetail }) {
           {formatReportTimestamp(report.completedAt)}
         </time>
       </p>
+      {report.document?.generation ? (
+        <p>
+          Editorial stages completed ·{" "}
+          {report.document.generation.completed
+            .map((task) => task.replaceAll("_", " "))
+            .join(", ") || "none"}
+        </p>
+      ) : null}
       <p>
         Covered tickers:{" "}
         <span className="font-mono">{report.tickers.join(" · ") || "—"}</span>

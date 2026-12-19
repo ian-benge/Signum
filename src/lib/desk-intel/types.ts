@@ -1,4 +1,8 @@
-import type { AttributionKind, ConfidenceLevel, EventType } from "@/lib/intelligence/types";
+import type {
+  AttributionKind,
+  ConfidenceLevel,
+  EventType,
+} from "@/lib/intelligence/types";
 
 export const DESK_INTEL_KINDS = [
   "session_brief",
@@ -163,6 +167,7 @@ export type BookRiskItem = {
 
 export type BookRisk = {
   headline: string;
+  commentary?: string[];
   items: BookRiskItem[];
   gaps: string[];
   ownerLocked?: boolean;

@@ -2,25 +2,41 @@ import { handleRouteError, jsonOk } from "@/lib/api/http";
 import { requirePermission } from "@/lib/auth/authorize";
 import { getEnv } from "@/lib/env";
 import { interpretNewsQuery } from "@/lib/desk-intel/service";
+import type { DeskIntelWarning } from "@/lib/desk-intel/types";
 import { localLiveEnabled } from "@/lib/dev/live-data";
 import { liveSnapshot } from "@/lib/dev/live-snapshot";
-import { EVENT_TYPES, type EventType, type IntelligenceBundle } from "@/lib/intelligence/types";
+import {
+  EVENT_TYPES,
+  type EventType,
+  type IntelligenceBundle,
+} from "@/lib/intelligence/types";
 import {
   coverageFromCollections,
   quotesFromMarketCache,
   searchIntelligence,
 } from "@/lib/intelligence/service";
-import { parseNewsQuery, parseTimeWindow } from "@/lib/intelligence/search-parse";
+import {
+  parseNewsQuery,
+  parseTimeWindow,
+} from "@/lib/intelligence/search-parse";
 import { normalizeNewsTicker } from "@/lib/intelligence/ticker-input";
-import { findListedIssuers, listEdgarIssuers } from "@/lib/providers/edgar/issuer-directory";
+import {
+  findListedIssuers,
+  listEdgarIssuers,
+} from "@/lib/providers/edgar/issuer-directory";
 import { inferUsEquitySession } from "@/lib/market-data/us-session";
-import { listStoredSectors, listStoredWatchlists } from "@/lib/watchlists/store";
+import {
+  listStoredSectors,
+  listStoredWatchlists,
+} from "@/lib/watchlists/store";
 
 export const maxDuration = 60;
 
 function asEventType(value: string | null): EventType | null {
   if (!value) return null;
-  return (EVENT_TYPES as readonly string[]).includes(value) ? (value as EventType) : null;
+  return (EVENT_TYPES as readonly string[]).includes(value)
+    ? (value as EventType)
+    : null;
 }
 
 export async function GET(request: Request) {
@@ -50,31 +66,62 @@ export async function GET(request: Request) {
       listStoredWatchlists(user).catch(() => ({ lists: [] })),
       listStoredSectors(user).catch(() => ({ sectors: [] })),
       localLiveEnabled(env) && ingest && (q.trim() || tickersFromParam.length)
-        ? liveSnapshot<Omit<IntelligenceBundle, "headlines">>("/api/news", Object.fromEntries(url.searchParams), AbortSignal.timeout(8_000))
-          .then((base) => ({ ...base, headlines: [] })).catch(() => null)
+        ? liveSnapshot<Omit<IntelligenceBundle, "headlines">>(
+            "/api/news",
+            Object.fromEntries(url.searchParams),
+            AbortSignal.timeout(8_000),
+          )
+            .then((base) => ({ ...base, headlines: [] }))
+            .catch(() => null)
         : null,
     ]);
     const coverage = coverageFromCollections(lists.lists, sectors.sectors);
     const session = inferUsEquitySession();
     const exactTicker = normalizeNewsTicker(q);
     const parsed = parseNewsQuery(q, new Date(), session);
-    let resolved = exactTicker && (q.trim().startsWith("$") || parsed.tickers.includes(exactTicker))
-      ? exactTicker : null;
-    if (!resolved && ingest && !user.isDemo && !tickersFromParam.length && !parsed.tickers.length &&
-      q.trim() && q.length <= 64 && q.trim().split(/\s+/).length <= 4) {
+    let resolved =
+      exactTicker &&
+      (q.trim().startsWith("$") || parsed.tickers.includes(exactTicker))
+        ? exactTicker
+        : null;
+    if (
+      !resolved &&
+      ingest &&
+      !user.isDemo &&
+      !tickersFromParam.length &&
+      !parsed.tickers.length &&
+      q.trim() &&
+      q.length <= 64 &&
+      q.trim().split(/\s+/).length <= 4
+    ) {
       const terms = q.trim().toLowerCase();
-      const candidates = findListedIssuers(await listEdgarIssuers(env).catch(() => []), q);
-      const named = candidates.filter(({ name }) => name.toLowerCase() === terms || name.toLowerCase().startsWith(`${terms} `));
-      resolved = candidates.find(({ ticker }) => ticker === exactTicker)?.ticker ??
+      const candidates = findListedIssuers(
+        await listEdgarIssuers(env).catch(() => []),
+        q,
+      );
+      const named = candidates.filter(
+        ({ name }) =>
+          name.toLowerCase() === terms ||
+          name.toLowerCase().startsWith(`${terms} `),
+      );
+      resolved =
+        candidates.find(({ ticker }) => ticker === exactTicker)?.ticker ??
         (named.length === 1 ? named[0]!.ticker : null);
     }
-    const interpreted = resolved ? { ...parsed, tickers: [resolved], textTerms: [] } : q.trim()
-      ? await interpretNewsQuery(user, q, env).catch(() => null) : null;
+    const warnings: DeskIntelWarning[] = [];
+    const interpreted = resolved
+      ? { ...parsed, tickers: [resolved], textTerms: [] }
+      : q.trim()
+        ? await interpretNewsQuery(user, q, env, warnings).catch(() => {
+            warnings.push({
+              code: "interpretation_unavailable",
+              message: "Using local news search.",
+            });
+            return null;
+          })
+        : null;
     const tickers = [
-      ...new Set([
-        ...tickersFromParam,
-        ...(interpreted?.tickers ?? []),
-      ]),
+      ...new Set([...tickersFromParam, ...(interpreted?.tickers ?? [])]),
     ];
 
     const result = await searchIntelligence(
@@ -88,7 +135,11 @@ export async function GET(request: Request) {
           : interpreted?.eventTypes.length
             ? interpreted.eventTypes
             : undefined,
-        themes: theme ? [theme] : interpreted?.themes.length ? interpreted.themes : undefined,
+        themes: theme
+          ? [theme]
+          : interpreted?.themes.length
+            ? interpreted.themes
+            : undefined,
         sources: source ? [source] : undefined,
         materialOnly: material || Boolean(interpreted?.materialOnly),
         since: since ?? windowRange?.start,
@@ -110,6 +161,10 @@ export async function GET(request: Request) {
       {
         query: q,
         parsed: result.parsed,
+        interpretation: {
+          method: !resolved && interpreted ? "model" : "rules",
+          warnings,
+        },
         events: result.events,
         moves: result.moves,
         gaps: result.bundle.gaps,

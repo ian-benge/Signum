@@ -42,7 +42,10 @@ function isPrimary(pack: EvidencePack, sourceIds: string[]): boolean {
   });
 }
 
-function natureForMove(pack: EvidencePack, ticker: string): MoveNarrative["nature"] {
+function natureForMove(
+  pack: EvidencePack,
+  ticker: string,
+): MoveNarrative["nature"] {
   const move = pack.moves.find((row) => row.ticker === ticker);
   if (!move || move.attribution === "unknown") return "unknown";
   if (move.attribution === "confirmed_company") return "fact";
@@ -59,7 +62,10 @@ function unique(values: string[]): string[] {
 
 const JUST_PUBLISHED_MS = 15 * 60 * 1000;
 
-export function isJustPublished(publishedAt: string, now = Date.now()): boolean {
+export function isJustPublished(
+  publishedAt: string,
+  now = Date.now(),
+): boolean {
   const at = Date.parse(publishedAt);
   return Number.isFinite(at) && now - at >= 0 && now - at <= JUST_PUBLISHED_MS;
 }
@@ -74,7 +80,10 @@ function eventsForTicker(pack: EvidencePack, ticker: string): EvidenceEvent[] {
 
 function clusterKey(event: EvidenceEvent): { key: string; title: string } {
   if (event.themes[0]) {
-    return { key: `theme:${event.themes[0]}`, title: themeLabel(event.themes[0]) };
+    return {
+      key: `theme:${event.themes[0]}`,
+      title: themeLabel(event.themes[0]),
+    };
   }
   return { key: `type:${event.eventType}`, title: typeLabel(event.eventType) };
 }
@@ -90,7 +99,9 @@ function sessionLead(pack: EvidencePack): string | null {
 
 export function compileSessionBrief(pack: EvidencePack): SessionBrief {
   const topEvents = pack.events.slice(0, 6);
-  const unexplained = pack.moves.filter((move) => move.attribution === "unknown");
+  const unexplained = pack.moves.filter(
+    (move) => move.attribution === "unknown",
+  );
   const confirmed = pack.moves.filter(
     (move) => move.attribution === "confirmed_company",
   );
@@ -128,7 +139,12 @@ export function compileSessionBrief(pack: EvidencePack): SessionBrief {
 
   const themeMap = new Map<
     string,
-    { sourceIds: string[]; tickers: string[]; types: string[]; inBook: string[] }
+    {
+      sourceIds: string[];
+      tickers: string[];
+      types: string[];
+      inBook: string[];
+    }
   >();
   for (const event of pack.events) {
     for (const theme of event.themes) {
@@ -149,7 +165,9 @@ export function compileSessionBrief(pack: EvidencePack): SessionBrief {
       );
       current.types.push(event.eventType);
       current.inBook.push(
-        ...event.tickers.filter((ticker) => pack.inBookTickers.includes(ticker)),
+        ...event.tickers.filter((ticker) =>
+          pack.inBookTickers.includes(ticker),
+        ),
       );
       themeMap.set(theme, current);
     }
@@ -181,11 +199,15 @@ export function compileSessionBrief(pack: EvidencePack): SessionBrief {
       const position = pack.positions.find((row) => row.ticker === move.ticker);
       const bookBit = position
         ? ` · ${position.side}${
-            position.weight != null ? ` ${position.weight.toFixed(1)}% weight` : ""
+            position.weight != null
+              ? ` ${position.weight.toFixed(1)}% weight`
+              : ""
           }`
         : "";
       const fresh = eventsForTicker(pack, move.ticker).some(
-        (event) => isPrimary(pack, event.sourceIds) && isJustPublished(event.publishedAt),
+        (event) =>
+          isPrimary(pack, event.sourceIds) &&
+          isJustPublished(event.publishedAt),
       );
       const freshBit = fresh ? "Just published · " : "";
       return {
@@ -209,9 +231,9 @@ export function compileSessionBrief(pack: EvidencePack): SessionBrief {
     ? `${closedLead}${countBits.length ? ` ${countBits.join(" · ")}.` : ""}`
     : lead
       ? `${lead.title}${countBits.length ? ` · ${countBits.join(" · ")}` : significant ? ` · ${significant} significant tape names` : ""}`
-    : significant
-      ? `${significant} significant names on the tape; no clustered headline in the current window.`
-      : "No material clustered headlines or significant tape names in the current evidence window.";
+      : significant
+        ? `${significant} significant names on the tape; no clustered headline in the current window.`
+        : "No material clustered headlines or significant tape names in the current evidence window.";
 
   const sessionBits = [
     unexplained.length > 0
@@ -268,15 +290,19 @@ export function compileSessionBrief(pack: EvidencePack): SessionBrief {
       ...unexplained
         .filter((move) => move.inBook || move.onCoverage)
         .map((move) => move.ticker),
-      ...pack.calendar.slice(0, 4).map((row) =>
-        row.importance === "high" ? `${row.title} (high)` : row.title,
-      ),
+      ...pack.calendar
+        .slice(0, 4)
+        .map((row) =>
+          row.importance === "high" ? `${row.title} (high)` : row.title,
+        ),
     ]).slice(0, 8),
     gaps: pack.gaps,
-    unresolvedQuestions: unexplained.slice(0, 5).map(
-      (move) =>
-        `What, if anything, explains ${move.ticker} ${pct(move.changePercent)} in this window?`,
-    ),
+    unresolvedQuestions: unexplained
+      .slice(0, 5)
+      .map(
+        (move) =>
+          `What, if anything, explains ${move.ticker} ${pct(move.changePercent)} in this window?`,
+      ),
   };
 }
 
@@ -307,9 +333,19 @@ export function compileMoveNarrative(
   }
   if (!move) {
     if (relatedEvents.length) {
-      const primary = relatedEvents.filter((event) => isPrimary(pack, event.sourceIds));
+      // A peer filing in a shared cluster cannot confirm this issuer's news.
+      const primary = relatedEvents.filter((event) =>
+        pack.sources.some(
+          (source) =>
+            event.sourceIds.includes(source.id) &&
+            source.sourceClass === "primary" &&
+            source.tickers.includes(symbol),
+        ),
+      );
       const lead = (primary[0] ?? relatedEvents[0])!;
-      const attribution = primary.length ? "confirmed_company" : "likely_catalyst";
+      const attribution = primary.length
+        ? "confirmed_company"
+        : "likely_catalyst";
       return {
         ticker: symbol,
         attribution,
@@ -357,7 +393,10 @@ export function compileMoveNarrative(
   const relatedLine = relatedMoves.length
     ? ` Related tape: ${relatedMoves
         .slice(0, 3)
-        .map((row) => `${row.ticker} ${pct(row.changePercent)} (${attributionLabel(row.attribution)})`)
+        .map(
+          (row) =>
+            `${row.ticker} ${pct(row.changePercent)} (${attributionLabel(row.attribution)})`,
+        )
         .join("; ")}.`
     : "";
 
@@ -397,11 +436,17 @@ export function compileMoveNarrative(
     whyItMatters,
     caveats,
     sourceIds,
-    relatedTickers: unique([...move.relatedTickers, ...relatedMoves.map((row) => row.ticker)]),
+    relatedTickers: unique([
+      ...move.relatedTickers,
+      ...relatedMoves.map((row) => row.ticker),
+    ]),
   };
 }
 
-export function compileBookRisk(pack: EvidencePack, now = Date.now()): BookRisk {
+export function compileBookRisk(
+  pack: EvidencePack,
+  now = Date.now(),
+): BookRisk {
   const items: BookRisk["items"] = [];
   const seen = new Set<string>();
 
@@ -446,15 +491,23 @@ export function compileBookRisk(pack: EvidencePack, now = Date.now()): BookRisk 
     for (const ticker of bookTickers) {
       const key = `${ticker}:catalyst`;
       if (seen.has(key)) continue;
-      if (pack.moves.some((move) => move.ticker === ticker && move.significant)) {
+      if (
+        pack.moves.some((move) => move.ticker === ticker && move.significant)
+      ) {
         continue;
       }
       seen.add(key);
       const position = pack.positions.find((row) => row.ticker === ticker);
-      const fresh = isPrimary(pack, event.sourceIds) && isJustPublished(event.publishedAt, now);
+      const fresh =
+        isPrimary(pack, event.sourceIds) &&
+        isJustPublished(event.publishedAt, now);
       items.push({
         ticker,
-        severity: fresh ? "high" : isPrimary(pack, event.sourceIds) ? "medium" : "low",
+        severity: fresh
+          ? "high"
+          : isPrimary(pack, event.sourceIds)
+            ? "medium"
+            : "low",
         kind: "catalyst",
         note: `${fresh ? "Just published · " : ""}${ticker} is in the book and tagged on ${typeLabel(event.eventType).toLowerCase()}: ${event.title}`,
         sourceIds: event.sourceIds.slice(0, 3),
@@ -464,10 +517,17 @@ export function compileBookRisk(pack: EvidencePack, now = Date.now()): BookRisk 
   }
 
   const heavy = pack.positions
-    .filter((row) => row.weight != null && row.weight >= 25 && !isResidualBookLot(row))
+    .filter(
+      (row) =>
+        row.weight != null && row.weight >= 25 && !isResidualBookLot(row),
+    )
     .slice(0, 3);
   for (const row of heavy) {
-    if (items.some((item) => item.ticker === row.ticker && item.kind === "concentration")) {
+    if (
+      items.some(
+        (item) => item.ticker === row.ticker && item.kind === "concentration",
+      )
+    ) {
       continue;
     }
     const unexplained = items.some(
@@ -499,7 +559,9 @@ export function compileBookRisk(pack: EvidencePack, now = Date.now()): BookRisk 
     });
   }
 
-  const unexplained = items.filter((item) => item.kind === "unexplained_move").length;
+  const unexplained = items.filter(
+    (item) => item.kind === "unexplained_move",
+  ).length;
   const ranked = items.slice().sort((a, b) => {
     const rank = (item: BookRisk["items"][number]) => {
       if (item.kind === "unexplained_move") return 0;
@@ -553,7 +615,9 @@ export function compileNewsDigest(pack: EvidencePack): NewsDigest {
     pack,
     top.flatMap((event) => event.tickers),
   ).slice(0, 4);
-  const unexplained = pack.moves.filter((move) => move.attribution === "unknown");
+  const unexplained = pack.moves.filter(
+    (move) => move.attribution === "unknown",
+  );
   const leadCluster = clusters[0];
   return {
     headline: top[0]
@@ -584,7 +648,10 @@ export function compileNewsDigest(pack: EvidencePack): NewsDigest {
   };
 }
 
-export function compileAskAnswer(pack: EvidencePack, question: string): AskAnswer {
+export function compileAskAnswer(
+  pack: EvidencePack,
+  question: string,
+): AskAnswer {
   if (looksLikeInjection(question)) {
     return {
       answer:
@@ -634,7 +701,9 @@ export function compileAskAnswer(pack: EvidencePack, question: string): AskAnswe
         nature: "insufficient_evidence",
         claims: [],
         sourceIds: [],
-        followUps: pack.moves.slice(0, 3).map((move) => `Why is ${move.ticker} moving?`),
+        followUps: pack.moves
+          .slice(0, 3)
+          .map((move) => `Why is ${move.ticker} moving?`),
       };
     }
     return {
@@ -642,15 +711,23 @@ export function compileAskAnswer(pack: EvidencePack, question: string): AskAnswe
         .slice(0, 4)
         .map((item) => item.note)
         .join(" ")}`,
-      nature: risk.items.some((item) => item.sourceIds.length) ? "inference" : "insufficient_evidence",
+      nature: risk.items.some((item) => item.sourceIds.length)
+        ? "inference"
+        : "insufficient_evidence",
       claims: risk.items.slice(0, 4).map((item, index) => ({
         id: `ask-book-${index + 1}`,
         text: item.note,
-        nature: item.sourceIds.length ? ("inference" as const) : ("unknown" as const),
+        nature: item.sourceIds.length
+          ? ("inference" as const)
+          : ("unknown" as const),
         sourceIds: item.sourceIds.slice(0, 3),
-        tickers: item.ticker === "BOOK" ? [] : namedTickers(pack, [item.ticker]),
+        tickers:
+          item.ticker === "BOOK" ? [] : namedTickers(pack, [item.ticker]),
       })),
-      sourceIds: unique(risk.items.flatMap((item) => item.sourceIds)).slice(0, 8),
+      sourceIds: unique(risk.items.flatMap((item) => item.sourceIds)).slice(
+        0,
+        8,
+      ),
       followUps: risk.items
         .filter((item) => item.ticker !== "BOOK")
         .slice(0, 3)
@@ -670,7 +747,8 @@ export function compileAskAnswer(pack: EvidencePack, question: string): AskAnswe
   );
   const scored = (themeHits.length ? themeHits : pack.events)
     .map((event) => {
-      const hay = `${event.title} ${event.summary ?? ""} ${event.tickers.join(" ")} ${event.themes.join(" ")} ${event.eventType}`.toLowerCase();
+      const hay =
+        `${event.title} ${event.summary ?? ""} ${event.tickers.join(" ")} ${event.themes.join(" ")} ${event.eventType}`.toLowerCase();
       const hayTokens = new Set(
         hay.split(/[^a-z0-9.]+/i).filter((token) => token.length >= 3),
       );
@@ -678,11 +756,19 @@ export function compileAskAnswer(pack: EvidencePack, question: string): AskAnswe
       return { event, score };
     })
     .filter((row) => row.score > 0 || themeHits.includes(row.event))
-    .sort((a, b) => b.score - a.score || b.event.materialityScore - a.event.materialityScore)
+    .sort(
+      (a, b) =>
+        b.score - a.score ||
+        b.event.materialityScore - a.event.materialityScore,
+    )
     .slice(0, 5);
 
   const moveHits = pack.moves.filter((move) =>
-    tokens.some((token) => move.ticker.toLowerCase() === token || move.headline.toLowerCase().includes(token)),
+    tokens.some(
+      (token) =>
+        move.ticker.toLowerCase() === token ||
+        move.headline.toLowerCase().includes(token),
+    ),
   );
 
   if (!scored.length && !moveHits.length) {
@@ -700,7 +786,10 @@ export function compileAskAnswer(pack: EvidencePack, question: string): AskAnswe
   const extras = scored.slice(1).map((row) => row.event.title);
   const moveLine = moveHits
     .slice(0, 2)
-    .map((move) => `${move.ticker} ${pct(move.changePercent)} · ${attributionLabel(move.attribution)}`)
+    .map(
+      (move) =>
+        `${move.ticker} ${pct(move.changePercent)} · ${attributionLabel(move.attribution)}`,
+    )
     .join("; ");
   return {
     answer: [

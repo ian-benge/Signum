@@ -15,6 +15,23 @@ async function main() {
 
   const args = process.argv.slice(2);
   const scenario = args[0] ?? "--existing";
+  if (scenario === "--evaluate") {
+    if (
+      args.length !== 2 ||
+      args[1] !== "--live" ||
+      process.env.NODE_ENV !== "development" ||
+      process.env.SIGNUM_RESEARCH_LIVE !== "1"
+    )
+      throw new Error("Evaluation requires development opt-in");
+    const { key } = researchSettings();
+    if (!key) throw new Error("Missing research key");
+    const { evaluateTechnicalReasoning } = await import("../src/lib/research-engine/harness");
+    const { openAIProvider } = await import("../src/lib/research-engine/openai");
+    const report = await evaluateTechnicalReasoning(openAIProvider(key));
+    console.log(JSON.stringify(report));
+    if (!report.score || report.score.passed !== report.score.total) process.exitCode = 1;
+    return;
+  }
   if (scenario === "--market") {
     const { runMarket } = await import("./research-market");
     return runMarket(args.slice(1));

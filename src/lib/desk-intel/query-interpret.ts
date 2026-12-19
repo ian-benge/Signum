@@ -1,5 +1,12 @@
-import { EVENT_TYPES, type EventType, type ParsedNewsQuery } from "@/lib/intelligence/types";
-import { parseNewsQuery } from "@/lib/intelligence/search-parse";
+import {
+  EVENT_TYPES,
+  type EventType,
+  type ParsedNewsQuery,
+} from "@/lib/intelligence/types";
+import {
+  parseNewsQuery,
+  parseTimeWindow,
+} from "@/lib/intelligence/search-parse";
 import { THEMES } from "@/lib/intelligence/themes";
 import type { QueryInterpret } from "./types";
 
@@ -14,27 +21,28 @@ export function mergeInterpretedQuery(
   const lexical = parseNewsQuery(raw, now, session);
   const tickers = [
     ...new Set(
-      [...lexical.tickers, ...interpreted.tickers.map((ticker) => ticker.toUpperCase())].filter(
-        Boolean,
-      ),
+      [
+        ...lexical.tickers,
+        ...interpreted.tickers.map((ticker) => ticker.toUpperCase()),
+      ].filter(Boolean),
     ),
   ];
   const eventTypes = [
-    ...new Set(
-      [
-        ...lexical.eventTypes,
-        ...interpreted.eventTypes.filter((type): type is EventType =>
-          (EVENT_TYPES as readonly string[]).includes(type),
-        ),
-      ],
-    ),
+    ...new Set([
+      ...lexical.eventTypes,
+      ...interpreted.eventTypes.filter((type): type is EventType =>
+        (EVENT_TYPES as readonly string[]).includes(type),
+      ),
+    ]),
   ];
   const themes = [
-    ...new Set(
-      [...lexical.themes, ...interpreted.themes.filter((theme) => THEME_IDS.has(theme))],
-    ),
+    ...new Set([
+      ...lexical.themes,
+      ...interpreted.themes.filter((theme) => THEME_IDS.has(theme)),
+    ]),
   ];
-  const whyTicker = lexical.whyTicker ?? interpreted.whyTicker?.toUpperCase() ?? null;
+  const whyTicker =
+    lexical.whyTicker ?? interpreted.whyTicker?.toUpperCase() ?? null;
   if (whyTicker && !tickers.includes(whyTicker)) tickers.unshift(whyTicker);
   return {
     ...lexical,
@@ -48,8 +56,14 @@ export function mergeInterpretedQuery(
     eventTypes,
     themes,
     materialOnly: lexical.materialOnly || interpreted.materialOnly,
+    timeRange:
+      lexical.timeRange ??
+      (interpreted.timeWindow
+        ? parseTimeWindow(interpreted.timeWindow, now)
+        : null),
     textTerms:
-      interpreted.textTerms.length && interpreted.textTerms.length < lexical.textTerms.length
+      interpreted.textTerms.length &&
+      interpreted.textTerms.length < lexical.textTerms.length
         ? interpreted.textTerms
         : lexical.textTerms,
     whyTicker,

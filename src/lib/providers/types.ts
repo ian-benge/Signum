@@ -273,6 +273,7 @@ export const MacroSeriesRequestSchema = z.object({
 export type MacroSeriesRequest = z.infer<typeof MacroSeriesRequestSchema>;
 
 export type AiStructuredRequest<T> = {
+  evidence?: import("@/lib/ai/evidence-policy").SharedEvidence;
   task: string;
   systemPrompt?: string;
   userPrompt: string;

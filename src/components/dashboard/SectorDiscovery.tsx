@@ -542,6 +542,7 @@ export function SectorDiscovery({
                 </label>
                 <input
                   id="theme-topic"
+                  aria-describedby="theme-disclosure"
                   className="h-9 w-full rounded border border-[var(--ib-border-control)] bg-[var(--ib-surface-2)] px-2 text-sm"
                   placeholder="e.g. Superintelligence, Anthropic"
                   maxLength={160}
@@ -549,6 +550,13 @@ export function SectorDiscovery({
                   disabled={!!busy}
                   onChange={(event) => setTopic(event.target.value)}
                 />
+                <p
+                  id="theme-disclosure"
+                  className="text-xs text-[var(--ib-text-muted)]"
+                >
+                  OpenAI web search receives this topic. Enter a public company
+                  or theme and leave out private details.
+                </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <Button
                     type="submit"

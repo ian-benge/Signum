@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as policy from "../ai/evidence-policy";
 import { emptyBookImpact } from "@/lib/dashboard/book-impact";
 import { filterStories, holdingStories } from "./briefing";
 import {
@@ -10,7 +11,7 @@ import {
   stockMoves,
   type ArticleReview,
 } from "./research";
-import { localResearchStore } from "./research-store";
+import { articleKey, localResearchStore } from "./research-store";
 import { researchSession, runResearch } from "./research-service";
 
 const now = new Date("2026-12-18T18:30:00.000Z");
@@ -40,7 +41,15 @@ const review: ArticleReview = {
     },
   ],
 };
-const batch = { articles: [{ index: 0, ratings: review.ratings }] };
+const batch = {
+  articles: [
+    {
+      url: article.url,
+      publishedAt: article.publishedAt,
+      ratings: review.ratings,
+    },
+  ],
+};
 const moves = [
   { ticker: "NVDA", percent: 3 },
   { ticker: "MSFT", percent: -3 },
@@ -64,7 +73,13 @@ function result(value: object, url?: string) {
     usage: { input_tokens: 55, output_tokens: 25 },
     output: [
       ...(url
-        ? [{ type: "web_search_call", action: { sources: [{ url }] } }]
+        ? [
+            {
+              type: "web_search_call",
+              status: "completed",
+              action: { sources: [{ url }] },
+            },
+          ]
         : []),
       {
         type: "message",
@@ -86,14 +101,15 @@ describe("shared desk research", () => {
   });
   afterEach(async () => {
     await rm(root, { recursive: true, force: true });
+    vi.restoreAllMocks();
     request.mockReset();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
   });
 
-  it("searches every ticker in one call, reviews each excerpt once and reuses both results across reloads", async () => {
+  it("independently reviews matching web articles and company groups, then reuses both results", async () => {
     request.mockImplementation(async (_url, init) =>
-      JSON.parse(init.body).tools
+      JSON.parse(init.body).text.format.name === "desk_move_search"
         ? result(
             {
               findings: [
@@ -103,7 +119,7 @@ describe("shared desk research", () => {
             },
             source + "?utm_source=openai",
           )
-        : result(batch),
+        : result(batch, article.url),
     );
     const first = await runResearch(cache(), task, now);
     expect(first.moves.find((m) => m.ticker === "MSFT")?.direct?.url).toBe(
@@ -111,7 +127,7 @@ describe("shared desk research", () => {
     );
     expect(first.usage).toEqual({
       requests: 2,
-      searches: 1,
+      searches: 2,
       inputTokens: 110,
       outputTokens: 50,
     });
@@ -120,32 +136,31 @@ describe("shared desk research", () => {
     expect(request.mock.calls[0][1].headers.Authorization).toBe(
       "Bearer desk-test",
     );
-    const input = JSON.parse(bodies.find((b) => b.tools).input);
-    expect(input.symbols).toEqual([
-      {
-        ticker: "NVDA",
-        changePercent: 3,
-        searchDirect: true,
-        searchSympathy: true,
-      },
-      {
-        ticker: "MSFT",
-        changePercent: -3,
-        searchDirect: true,
-        searchSympathy: true,
-      },
+    const input = JSON.parse(
+      bodies.find((b) => b.text.format.name === "desk_move_search").input,
+    );
+    expect(input.symbols.map((s: { ticker: string }) => s.ticker)).toEqual([
+      "AAPL",
+      "GOOGL",
+      "MSFT",
+      "NVDA",
     ]);
     expect(
       input.industries.find(
         (t: { name: string }) => t.name === "Semiconductors",
       ).companies,
     ).toContain("MU");
-    expect(
-      JSON.parse(bodies.find((b) => !b.tools).input).articles[0].subjects,
-    ).toEqual(["NVDA"]);
+    expect(bodies.every((b) => b.tools[0].type === "web_search")).toBe(true);
+    expect(bodies.reduce((n, b) => n + b.max_tool_calls, 0)).toBe(8);
+    expect(JSON.stringify(bodies)).not.toMatch(
+      /changePercent|news\.test|Quarterly results|Revenue doubled|Publisher/,
+    );
+    expect(first).toMatchObject({ fresh: 3, withoutEvidence: 1, reused: 0 });
+    expect(first.articles[article.url]).toEqual(review);
+    const edited = { ...article, summary: "Edited excerpt" };
     const next = await runResearch(
       cache(),
-      { ...task, articles: [{ ...article, summary: "Edited excerpt" }] },
+      { ...task, articles: [edited] },
       now,
     );
     expect(next).toMatchObject({ reused: 3, usage: { requests: 0 } });
@@ -211,10 +226,28 @@ describe("shared desk research", () => {
     ).toEqual([]);
   });
 
+  it("requires precise timing for a source on the cutoff day", async () => {
+    const findings = [
+      {
+        ticker: "MSFT",
+        direct: { ...web, publishedAt: "2026-12-18" },
+        sympathy: null,
+      },
+    ];
+    request.mockResolvedValueOnce(result({ findings }, source));
+    const checked = await runResearch(
+      cache(),
+      { ...task, articles: [], moves: [moves[1]] },
+      now,
+    );
+    expect(checked.moves[0].direct).toBeNull();
+    expect(checked.withoutEvidence).toBe(1);
+  });
+
   it("only a new admin run fills missing channels after midday and retains earlier evidence", async () => {
     const spy = {
       ticker: "SPY",
-      direct: { ...web, driver: "SPY", publishedAt: "2026-12-18" },
+      direct: { ...web, driver: "SPY", publishedAt: "2026-12-18T14:05:00Z" },
       sympathy: null,
     };
     const peer = {
@@ -224,7 +257,7 @@ describe("shared desk research", () => {
         ...web,
         driver: "NVDA",
         sentiment: -8,
-        publishedAt: "2026-12-18",
+        publishedAt: "2026-12-18T14:05:00Z",
       },
     };
     const work = {
@@ -266,6 +299,9 @@ describe("shared desk research", () => {
     expect(saved.moves[0].checkedAt).toBe(morning.toISOString());
     const update = await runResearch(cache(), work, now);
     expect(update.usage.requests).toBe(1);
+    expect(request.mock.calls[1][1].body).not.toMatch(
+      /Sales forecasts fell|Microsoft cuts guidance|news\.test|changePercent/,
+    );
     expect(update.moves.find((m) => m.ticker === "SPY")?.checkedAt).toBe(
       now.toISOString(),
     );
@@ -273,9 +309,8 @@ describe("shared desk research", () => {
       JSON.parse(JSON.parse(request.mock.calls[1][1].body).input).symbols,
     ).toContainEqual({
       ticker: "AMD",
-      changePercent: -1,
       searchDirect: true,
-      searchSympathy: false,
+      searchSympathy: true,
     });
     expect(update.moves.find((m) => m.ticker === "AMD")).toMatchObject({
       sympathy: { driver: "NVDA", sentiment: -8 },
@@ -310,10 +345,7 @@ describe("shared desk research", () => {
       direct: { sentiment: 2 },
       sympathy: { sentiment: -10, driver: "MU" },
     });
-    expect(
-      JSON.parse(JSON.parse(request.mock.calls[0][1].body).input).symbols[0]
-        .changePercent,
-    ).toBe(6.28);
+    expect(request.mock.calls[0][1].body).not.toMatch(/changePercent|6\.28/);
     const later = await runResearch(
       cache(),
       work,
@@ -330,8 +362,13 @@ describe("shared desk research", () => {
     );
     const first = await runResearch(cache(), work, now);
     expect(first.warning).toContain("limit");
+    expect(first).toMatchObject({
+      providerBlocked: true,
+      fresh: 0,
+      issues: ["provider_failure"],
+    });
     expect(JSON.stringify(first)).not.toContain("private upstream");
-    request.mockResolvedValueOnce(result(batch));
+    request.mockResolvedValueOnce(result(batch, article.url));
     const both = await Promise.all([
       runResearch(cache(), work, now),
       runResearch(cache(), work, now),
@@ -340,6 +377,122 @@ describe("shared desk research", () => {
     expect(request).toHaveBeenCalledTimes(2);
   });
 
+  it("preserves cached reads and prevents unapproved claims and requests", async () => {
+    vi.spyOn(policy, "permitsSharedPrompt").mockReturnValue(false);
+    const store = cache();
+    const claim = vi.spyOn(store, "claim");
+    const saved = await store.claim(articleKey(article.url));
+    await saved?.finish(review);
+    claim.mockClear();
+    const blocked = await runResearch(store, task, now);
+    expect(blocked.warning).toContain("not authorized");
+    expect(blocked.usage.requests).toBe(0);
+    expect(blocked.articles[article.url]).toEqual(review);
+    expect(claim).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+    expect(
+      (await runResearch(store, { action: "read", urls: [], tickers: [] }, now))
+        .warning,
+    ).toBeUndefined();
+  });
+
+  it("keeps unsupported topics local without blocking eligible issuers", async () => {
+    request.mockResolvedValueOnce(result({ findings: [empty] }, source));
+    const response = await runResearch(
+      cache(),
+      {
+        ...task,
+        articles: [{ ...article, subjects: ["PRIVATE"] }],
+        moves: [{ ticker: "PRIVATE", percent: 4.56789 }, moves[0]],
+      },
+      now,
+    );
+    expect(response.issues).toContain("processing_restriction");
+    expect(response.moves.map((m) => m.ticker)).toEqual(["NVDA"]);
+    expect(response.fresh).toBe(1);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls[0][1].body).not.toMatch(
+      /PRIVATE|4\.56789|news\.test/,
+    );
+  });
+
+  it("refuses an uncited URL or a stale independent article and leaves the score unclaimed", async () => {
+    const work = { ...task, moves: [] };
+    request
+      .mockResolvedValueOnce(result(batch, source))
+      .mockResolvedValueOnce(
+        result(
+          {
+            articles: [
+              { ...batch.articles[0], publishedAt: "2026-12-15T17:00:00Z" },
+            ],
+          },
+          article.url,
+        ),
+      )
+      .mockResolvedValueOnce(result(batch, article.url));
+    for (let i = 0; i < 2; i++) {
+      const absent = await runResearch(cache(), work, now);
+      expect(absent).toMatchObject({
+        fresh: 0,
+        articles: {},
+        issues: ["insufficient_evidence"],
+      });
+    }
+    expect(
+      (await runResearch(cache(), work, now)).articles[article.url],
+    ).toEqual(review);
+  });
+
+  it("keeps valid peer checks even when one issuer is missing from a model response", async () => {
+    request.mockResolvedValueOnce(result({ findings: [empty] }, source));
+    const partial = await runResearch(cache(), { ...task, articles: [] }, now);
+    expect(partial.moves.map((m) => m.ticker)).toEqual(["NVDA"]);
+    expect(partial.issues).toContain("model_failure");
+    expect(partial.fresh).toBe(1);
+  });
+
+  it("requires explicit web tool completion for issuer and article reviews", async () => {
+    const missingStatus = await result(
+      { findings: [empty], ...batch },
+      article.url,
+    ).json();
+    delete missingStatus.output[0].status;
+    request.mockImplementation(async () => Response.json(missingStatus));
+    const blocked = await runResearch(cache(), task, now);
+    expect(blocked).toMatchObject({
+      fresh: 0,
+      moves: [],
+      articles: {},
+      issues: ["model_failure"],
+    });
+    expect(
+      (
+        await runResearch(
+          cache(),
+          { action: "read", urls: [article.url], tickers: ["NVDA"] },
+          now,
+        )
+      ).reused,
+    ).toBe(0);
+  });
+
+  it("does not save a check when the requested search failed or no complete rows came back", async () => {
+    const failed = await result({ findings: [empty] }, source).json();
+    failed.output[0].status = "failed";
+    request
+      .mockResolvedValueOnce(Response.json(failed))
+      .mockResolvedValueOnce(result({ findings: [] }, source));
+    for (let i = 0; i < 2; i++) {
+      expect(
+        await runResearch(cache(), { ...task, articles: [] }, now),
+      ).toMatchObject({
+        moves: [],
+        fresh: 0,
+        issues: ["model_failure"],
+      });
+    }
+  });
   it("never falls back to the heatmap key", async () => {
     vi.stubEnv("OPENAI_DESK_INTEL_API_KEY", "");
     expect((await runResearch(cache(), task, now)).warning).toContain(

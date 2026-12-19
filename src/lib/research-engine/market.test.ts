@@ -1,3 +1,4 @@
+import { RunnableLambda } from "@langchain/core/runnables";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { envSchema, type Env } from "../env";
 import { licenseConfigFromEnv } from "../market-data/licensing";
@@ -34,7 +35,12 @@ const read = (
 ) => {
   const { licenseScopeId, permittedSurfaces } = licenseConfigFromEnv(env, "alpaca");
   const retrievalTimestamp = new Date(Date.parse(at) - 1000).toISOString();
-  const ctx = { licenseScopeId, permittedSurfaces, retrievalTimestamp, feed: "iex" as const };
+  const ctx = {
+    licenseScopeId,
+    permittedSurfaces,
+    retrievalTimestamp,
+    feed: "iex" as const,
+  };
   const bars = times.map((t, i) =>
     normalizeAlpacaBar(
       ticker,
@@ -68,6 +74,24 @@ const read = (
   } satisfies MarketRead;
 };
 
+function massiveRead(
+  ticker = symbol,
+  at = cutoff,
+  times = ["2026-12-16T02:00:00Z", "2026-12-17T02:00:00Z"],
+) {
+  const item = read(ticker, team, at, times);
+  const metadata = {
+    providerName: "massive",
+    feedCoverage: "eod",
+    latencyClass: "eod",
+    licenseScopeId: "massive:internal_team",
+  };
+  Object.assign(item.batch, metadata, { adjusted: true });
+  for (const row of item.batch.bars)
+    Object.assign(row, metadata, { instrumentId: "massive:" + ticker });
+  return item;
+}
+
 function capture(reads: MarketRead[] = [read(), read("SPY")], at = cutoff, env: Env = team) {
   return captureMarket(
     symbol,
@@ -98,6 +122,55 @@ afterEach(() => {
 });
 
 describe("market adapter and frozen evidence", () => {
+  it("joins Friday's midnight label to Sunday's 21:00 ET label without moving either close", async () => {
+    const at = "2026-12-08T01:16:00.000Z";
+    const days = ["2026-12-04T05:00:00Z", "2026-12-07T02:00:00Z"];
+    const market = await capture([massiveRead(symbol, at, days), massiveRead("SPY", at, days)], at);
+    expect(
+      market.issuer.daily.map((bar) => [bar.providerTimestamp, bar.startAt, bar.endAt]),
+    ).toEqual([
+      ["2026-12-04T05:00:00.000Z", "2026-12-04T14:30:00.000Z", "2026-12-04T21:00:00.000Z"],
+      ["2026-12-07T02:00:00.000Z", "2026-12-07T14:30:00.000Z", "2026-12-07T21:00:00.000Z"],
+    ]);
+    expect(market.limitations).toContain("QFLX_1d_volume_session_definition_changed");
+    expect(market.aiAllowed).toBe(false);
+    expect((await run(market)).verdict.reason).toBe("verified_market_observations");
+  });
+
+  it("uses the last released EOD during regular hours and discards today's premature bar", async () => {
+    const days = ["2026-12-16T02:00:00Z", "2026-12-17T02:00:00Z", "2026-12-18T02:00:00Z"];
+    const market = await capture([massiveRead(symbol, regular, days)], regular);
+    expect(market.session).toBe("regular");
+    expect(market.issuer.daily).toHaveLength(2);
+    expect(market.issuer.intraday).toHaveLength(0);
+    expect(market.limitations).toContain("massive_released_eod_only");
+    expect(market.limitations).not.toContain("QFLX_5m_missing_batch");
+    const state = await run(market);
+    expect(state.snapshot.latest?.observedAt).toBe("2026-12-17T21:00:00.000Z");
+    expect(state.quant.observation?.returnPct).toBe(4);
+    expect(state.verdict.reason).toBe("verified_market_observations");
+  });
+
+  it("does not promote stale, pre-release, or incorrectly labelled prices to the target EOD", async () => {
+    const at = "2026-12-19T01:15:01.000Z";
+    const end = "2026-12-18T02:00:00Z";
+    const early = massiveRead(symbol, at, [end]);
+    early.requestedAt = "2026-12-19T01:14:59.999Z";
+    for (const raw of [
+      massiveRead(symbol, at),
+      early,
+      massiveRead(symbol, at, ["2026-12-18T05:00:00Z"]),
+      massiveRead(symbol, at, ["2026-12-18T02:00:01Z"]),
+    ]) {
+      const market = await capture([raw], at);
+      expect(market.issuer.daily).toHaveLength(0);
+      expect(market.limitations).toContain("QFLX_1d_history_gap");
+      expect(market.aiAllowed).toBe(false);
+    }
+    const eligible = await capture([massiveRead(symbol, at, [end])], at);
+    expect(eligible.issuer.daily.at(-1)?.endAt).toBe("2026-12-18T21:00:00.000Z");
+  });
+
   it("keeps exchange clocks, provider labels, current receipt and creation distinct", async () => {
     const raw = read();
     const now = vi
@@ -235,7 +308,8 @@ describe("market adapter and frozen evidence", () => {
     expect(market.issuer.daily).toHaveLength(1);
     const provider = mockProvider();
     const preflight = vi.spyOn(provider, "countInput");
-    const state = await createMarketResearchGraph(market, { provider }).invoke({ symbol, cutoff });
+    expect(market.aiAllowed).toBe(false);
+    const state = await run(market);
     expect(state.quant.observation).toBeNull();
     expect(state.quant.measurements?.map((item) => item.kind)).toEqual(["intraday_return_pct"]);
     expect(state.verdict.reason).toBe("missing_prices");
@@ -307,38 +381,47 @@ describe("isolated market graph", () => {
   );
 
   it("does not transfer an issuer grant to a fallback provider used for SPY", async () => {
-    const grant = vi
-      .spyOn(policy, "hasReviewedOpenAIGrant")
-      .mockImplementation((source) => source.provider === "alpaca" && source.feed === "iex");
-    const spy = read("SPY");
-    const metadata = {
-      providerName: "massive",
-      feedCoverage: "full_market",
-      licenseScopeId: "massive:internal_team",
-    };
-    Object.assign(spy.batch, metadata, { adjusted: true });
-    for (const row of spy.batch.bars) Object.assign(row, metadata, { instrumentId: "massive:SPY" });
-    const market = await capture([read(), spy]);
-    expect(grant).toHaveBeenCalledWith(
-      expect.objectContaining({ provider: "massive", usedFallback: true }),
+    vi.spyOn(policy, "hasReviewedOpenAIGrant").mockImplementation(
+      (source) => source.provider === "alpaca" && source.feed === "iex",
     );
-    expect(market.benchmark?.daily).toHaveLength(2);
-    expect(market.aiAllowed).toBe(false);
+    const spy = massiveRead("SPY");
+    const market = await capture([read(), spy]);
+    expect(market.benchmark?.daily.at(-1)).toMatchObject({
+      provider: "massive",
+      usedFallback: true,
+    });
+    expect(market.aiAllowed).toBe(true);
+    const reply = vi.fn(() => ({
+      result: { kind: "abstain", missingInformation: ["Need a comparison"] },
+    }));
+    const provider = mockProvider(reply);
+    const count = vi.spyOn(provider, "countInput");
+    const state = await createMarketResearchGraph(market, { provider }).invoke({
+      symbol,
+      cutoff,
+    });
+    expect(state.modelReview?.status).toBe("abstained");
+    expect(count.mock.calls[0][0].userPrompt).not.toMatch(
+      /SPY|massive|fallback|misaligned|spy_return_pct/,
+    );
   });
 
   it("requires authorization across configuration, batch and every row before preflight", async () => {
     vi.spyOn(policy, "hasReviewedOpenAIGrant").mockReturnValue(true);
     const narrow = read();
     narrow.batch.permittedSurfaces = ["server_calculations"];
-    const spy = read("SPY");
-    spy.batch.bars[0].permittedSurfaces = ["server_calculations"];
+    const rowRestricted = read();
+    rowRestricted.batch.bars[0].permittedSurfaces = ["server_calculations"];
     const provider = mockProvider();
     const preflight = vi.spyOn(provider, "countInput");
     for (const market of [
       await capture([narrow]),
-      await capture([read(), spy]),
+      await capture([rowRestricted]),
       await capture([read(symbol, solo)], cutoff, solo),
-      await capture([read()], cutoff, { ...team, MARKET_DATA_LICENSE_ACKNOWLEDGED: false }),
+      await capture([read()], cutoff, {
+        ...team,
+        MARKET_DATA_LICENSE_ACKNOWLEDGED: false,
+      }),
     ]) {
       expect(market.aiAllowed).toBe(false);
       expect(() => createMarketResearchGraph(market, { provider })).toThrow(/not permitted/);
@@ -349,6 +432,29 @@ describe("isolated market graph", () => {
     expect(preflight).not.toHaveBeenCalled();
   });
 
+  it("rejects inherited callbacks even without a hosted trace tree", async () => {
+    const market = await capture();
+    const graphs = [createMarketResearchGraph(market), createResearchGraph(exampleSnapshot)];
+    for (const graph of graphs) {
+      const parent = RunnableLambda.from(
+        async () => (await graph.invoke({ symbol, cutoff })).verdict.reason,
+      );
+      const observed: unknown[] = [];
+      await expect(
+        parent.invoke("x", {
+          callbacks: [
+            {
+              handleChainEnd(value) {
+                observed.push(value);
+              },
+            },
+          ],
+        }),
+      ).rejects.toThrow(/tracing/);
+      expect(observed).toEqual([]);
+    }
+  });
+
   it("forbids ambient hosted tracing", async () => {
     const market = await capture();
     const graph = createMarketResearchGraph(market);
@@ -356,6 +462,26 @@ describe("isolated market graph", () => {
     expect(() => createMarketResearchGraph(market)).toThrow(/tracing/);
     await expect(graph.invoke({ symbol, cutoff })).rejects.toThrow(/tracing/);
     await expect(graph.stream({ symbol, cutoff })).rejects.toThrow(/tracing/);
+  });
+
+  it("rejects tracing enabled between scheduling and dispatch", async () => {
+    const graph = createMarketResearchGraph(await capture());
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const pending = graph.invoke({ symbol, cutoff });
+    vi.stubEnv("LANGCHAIN_VERBOSE", "true");
+    await expect(pending).rejects.toThrow(/tracing/);
+    expect(JSON.stringify(log.mock.calls)).not.toMatch(/alpaca:QFLX|instrumentId|daily|price-1/);
+  });
+
+  it("never lets a stream reader turn on verbose logging between market nodes", async () => {
+    const graph = createMarketResearchGraph(await capture());
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const stream = await graph.stream({ symbol, cutoff });
+    const reader = stream[Symbol.asyncIterator]();
+    expect((await reader.next()).done).toBe(false);
+    vi.stubEnv("LANGCHAIN_VERBOSE", "true");
+    await expect(reader.next()).rejects.toThrow(/tracing/);
+    expect(log).not.toHaveBeenCalled();
   });
 
   it("rechecks the paid opt-in even when the configured feed allows model input", async () => {
@@ -390,7 +516,12 @@ describe("isolated market graph", () => {
     for (const patch of [
       { cutoff: exampleRun.cutoff },
       { followUpFindings: [followUpArticle] },
-      { snapshot: { ...state.snapshot, latest: { ...state.snapshot.latest!, price: 99 } } },
+      {
+        snapshot: {
+          ...state.snapshot,
+          latest: { ...state.snapshot.latest!, price: 99 },
+        },
+      },
       { snapshot: { ...state.snapshot, article: exampleSnapshot.article } },
     ])
       expect(verifyResearch({ ...state, ...patch }).verdict.status).toBe("rejected");
@@ -412,7 +543,10 @@ describe("isolated market graph", () => {
           mechanism: "Temporary demand could dissipate.",
           evidenceIds: observations.flatMap((item) => item.evidenceIds),
         },
-        prediction: { direction: "Issuer may lag SPY.", timeframe: { count: 2, unit: "sessions" } },
+        prediction: {
+          direction: "Issuer may lag SPY.",
+          timeframe: { count: 2, unit: "sessions" },
+        },
         counterarguments: ["Persistent demand could extend the move."],
         missingInformation: ["Issuer news is unavailable."],
         invalidationConditions: ["Issuer matches or beats SPY over the forecast window."],
@@ -425,7 +559,9 @@ describe("isolated market graph", () => {
     vi.spyOn(policy, "hasReviewedOpenAIGrant").mockReturnValue(true);
     const market = await capture();
     const answer = vi.fn(proposal);
-    const graph = createMarketResearchGraph(market, { provider: mockProvider(answer) });
+    const graph = createMarketResearchGraph(market, {
+      provider: mockProvider(answer),
+    });
     const [a, b] = await Promise.all([
       graph.invoke({ symbol, cutoff }),
       graph.invoke({ symbol, cutoff }),
@@ -439,7 +575,7 @@ describe("isolated market graph", () => {
     expect(request.userPrompt).not.toMatch(
       /VTRX|news-1|bar-|licenseScope|requestedAt|contract_award|volume_shares|change_usd|sma_20_session_usd/,
     );
-    expect(request.promptVersion).toBe("research-market-synthesis@v2");
+    expect(request.promptVersion).toBe("research-market-synthesis@v3");
     const shown = request.context.observations;
     expect(request.context.market?.metrics.map((item) => item.kind)).toEqual(
       shown.map((item) => item.kind),
@@ -479,6 +615,78 @@ describe("isolated market graph", () => {
     expect(verifyResearch(a).modelReview?.reason).toBe("invalid_output");
   });
 
+  it("checks all local metrics while excluding both SPY derivatives if one benchmark version is restricted", async () => {
+    vi.spyOn(policy, "hasReviewedOpenAIGrant").mockReturnValue(true);
+    const spy = read("SPY");
+    spy.batch.bars[0].permittedSurfaces = ["server_calculations"];
+    const market = await capture([read(), spy]);
+    const provider = mockProvider();
+    const preflight = vi.spyOn(provider, "countInput");
+    const state = await createMarketResearchGraph(market, { provider }).invoke({
+      symbol,
+      cutoff,
+    });
+    expect(state.quant.measurements?.map((x) => x.kind)).toContain("relative_to_spy_pp");
+    expect(preflight.mock.calls[0][0].userPrompt).not.toMatch(
+      /SPY|relative_to_spy_pp|spy_return_pct/,
+    );
+    expect(state.verdict.reason).toBe("verified_market_observations");
+  });
+
+  it("uses the same graph and verification with Massive as the only source", async () => {
+    vi.spyOn(policy, "hasReviewedOpenAIGrant").mockImplementation(
+      (bar) => bar.provider === "massive",
+    );
+    const env = {
+      ...team,
+      MARKET_DATA_PRIMARY: "massive" as const,
+      MARKET_DATA_FALLBACK: "none" as const,
+    };
+    const reads = [massiveRead(), massiveRead("SPY")];
+    const market = await capture(reads, cutoff, env);
+    const state = await createMarketResearchGraph(market, {
+      provider: mockProvider(proposal),
+    }).invoke({ symbol, cutoff });
+    expect(state.modelReview?.status).toBe("review_required");
+    expect(state.verdict.reason).toBe("verified_market_observations");
+    expect(marketBars(market).every((bar) => bar.provider === "massive")).toBe(true);
+  });
+
+  it("distinguishes an abstention asking for filings from a claim about an event", async () => {
+    vi.spyOn(policy, "hasReviewedOpenAIGrant").mockReturnValue(true);
+    const market = await capture();
+    for (const gap of [
+      "Need filings to assess the move.",
+      "Need filings after the CEO resigned.",
+    ]) {
+      const provider = mockProvider(() => ({
+        result: { kind: "abstain", missingInformation: [gap] },
+      }));
+      const state = await createMarketResearchGraph(market, {
+        provider,
+      }).invoke({
+        symbol,
+        cutoff,
+      });
+      expect(state.modelReview?.status).toBe(gap.includes("CEO") ? "rejected" : "abstained");
+    }
+  });
+
+  it("rejects company-specific events even when the numeric claims match", async () => {
+    vi.spyOn(policy, "hasReviewedOpenAIGrant").mockReturnValue(true);
+    const market = await capture();
+    const provider = mockProvider((request) => {
+      const draft = proposal(request);
+      draft.result.inference.mechanism = "Strong earnings could explain the move.";
+      return draft;
+    });
+    const state = await createMarketResearchGraph(market, { provider }).invoke({
+      symbol,
+      cutoff,
+    });
+    expect(state.modelReview?.reason).toBe("unsupported_catalyst");
+  });
+
   it("rejects a false return, redundant support, or a fixture tool instead of laundering the claim", async () => {
     vi.spyOn(policy, "hasReviewedOpenAIGrant").mockReturnValue(true);
     const market = await capture();
@@ -491,7 +699,9 @@ describe("isolated market graph", () => {
         result.inference.evidenceIds = result.observations.flatMap((item) => item.evidenceIds);
         return { result };
       });
-      const state = await createMarketResearchGraph(market, { provider }).invoke({
+      const state = await createMarketResearchGraph(market, {
+        provider,
+      }).invoke({
         symbol,
         cutoff,
       });

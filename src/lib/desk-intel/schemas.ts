@@ -60,17 +60,13 @@ export const MoveNarrativeSchema = z.object({
 
 export const BookRiskSchema = z.object({
   headline: z.string().min(1),
+  commentary: z.array(z.string().min(1)).optional(),
   items: z
     .array(
       z.object({
         ticker: z.string().min(1),
         severity: z.enum(["high", "medium", "low"]),
-        kind: z.enum([
-          "unexplained_move",
-          "catalyst",
-          "concentration",
-          "gap",
-        ]),
+        kind: z.enum(["unexplained_move", "catalyst", "concentration", "gap"]),
         note: z.string().min(1),
         sourceIds: z.array(z.string()).default([]),
         changePercent: z.number().nullable().optional(),

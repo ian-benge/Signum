@@ -52,6 +52,15 @@ const outputs = {
 } satisfies Record<ToolName, z.ZodType>;
 
 export function syntheticReaders(search: ReturnType<typeof createNewsSearch>): ToolReaders {
+  return fixtureReaders(search);
+}
+
+export function fixtureSupplements(name?: ToolName) {
+  if (!name || name === "searchNews") return [];
+  return fixtureReaders(() => [])[name]();
+}
+
+function fixtureReaders(search: ReturnType<typeof createNewsSearch>) {
   const published = {
     symbol: "QFLX",
     observedAt: "2026-12-18T14:00:00.000Z",
@@ -90,7 +99,7 @@ export function syntheticReaders(search: ReturnType<typeof createNewsSearch>): T
         scheduledFor: "2026-12-21T15:00:00.000Z",
       },
     ],
-  };
+  } satisfies ToolReaders;
 }
 
 type FactsInput = Pick<Research, "symbol" | "cutoff" | "snapshot">;

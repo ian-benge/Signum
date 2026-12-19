@@ -61,7 +61,8 @@ export async function cachedOrGenerate<T>(
   const promptVersion = DESK_INTEL_PROMPT_VERSIONS[kind];
   const modelEnabled =
     kind !== "session_brief" &&
-    deskIntelEnabled(env) && (options.forceModel || hasAnyAiCredentials(env));
+    deskIntelEnabled(env) &&
+    (options.forceModel || hasAnyAiCredentials(env));
   const hash = evidenceHash({
     evidence: pack.identity,
     owner: kind === "book_risk" || kind === "grounded_ask" ? user.id : null,
@@ -122,7 +123,11 @@ export async function cachedOrGenerate<T>(
     const writes = [saveBrief(firmId, envelope, user.id)];
     if (
       envelope.model ||
-      envelope.warnings.some((row) => row.code === "model_unavailable")
+      envelope.warnings.some((row) =>
+        ["model_unavailable", "provider_failure", "model_failure"].includes(
+          row.code,
+        ),
+      )
     ) {
       writes.push(
         recordUsage({

@@ -387,16 +387,9 @@ export function SessionIntelligence({
       ? researchAccess
       : undefined;
   const movers = useMemo(() => stockMoves(book), [book]);
-  const researchOrder = useMemo(() => {
-    const changes = new Map(tape.map((q) => [q.ticker, quoteChangePercent(q)]));
-    for (const move of movers) changes.set(move.ticker, move.percent);
-    return [...holdings].sort(
-      (a, b) => Math.abs(changes.get(b) ?? 0) - Math.abs(changes.get(a) ?? 0),
-    );
-  }, [holdings, tape, movers]);
-  const { button, status, data, busy } = useDeskResearch(
+  const { button, status, data, busy, hasWarning } = useDeskResearch(
     access,
-    researchOrder,
+    holdings,
     stories,
     session.date,
   );
@@ -430,7 +423,9 @@ export function SessionIntelligence({
     access === "admin" && !checked
       ? busy
         ? "Checking company and peer news…"
-        : "Run Research moves to check company and peer news."
+        : hasWarning
+          ? "No verified company research is available."
+          : "Run Research moves to check company and peer news."
       : null;
   const emptyMessage =
     book.persistence === "unavailable" || book.ownerLocked
@@ -556,7 +551,10 @@ export function SessionIntelligence({
         </div>
       )}
       {selected.length ? (
-        <ul className="mt-2.5 terminal-scroll xl:max-h-[min(35rem,65dvh)] xl:overflow-y-auto" aria-label="Catalysts by holding">
+        <ul
+          className="mt-2.5 terminal-scroll xl:max-h-[min(35rem,65dvh)] xl:overflow-y-auto"
+          aria-label="Catalysts by holding"
+        >
           {selected
             .slice(0, expanded ? undefined : PREVIEW_COUNT)
             .map((group) => (

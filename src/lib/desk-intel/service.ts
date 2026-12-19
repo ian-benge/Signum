@@ -35,6 +35,7 @@ import type {
   AskAnswer,
   BookRisk,
   DeskIntelEnvelope,
+  DeskIntelWarning,
   EvidencePack,
   MoveNarrative,
   NewsDigest,
@@ -53,7 +54,11 @@ export async function getSessionBrief(
   return sessionFromPack(user, pack, options);
 }
 
-function sessionFromPack(user: BriefOwner, pack: EvidencePack, options: GenerateOptions) {
+function sessionFromPack(
+  user: BriefOwner,
+  pack: EvidencePack,
+  options: GenerateOptions,
+) {
   return cachedOrGenerate({
     user,
     kind: "session_brief",
@@ -115,7 +120,11 @@ export async function getBookRisk(
   return bookFromPack(user, pack, options);
 }
 
-function bookFromPack(user: BriefOwner, pack: EvidencePack, options: GenerateOptions) {
+function bookFromPack(
+  user: BriefOwner,
+  pack: EvidencePack,
+  options: GenerateOptions,
+) {
   return cachedOrGenerate({
     user,
     kind: "book_risk",
@@ -127,7 +136,11 @@ function bookFromPack(user: BriefOwner, pack: EvidencePack, options: GenerateOpt
   });
 }
 
-export function getScheduledDeskIntel(firmId: string, pack: EvidencePack, env: Env) {
+export function getScheduledDeskIntel(
+  firmId: string,
+  pack: EvidencePack,
+  env: Env,
+) {
   const owner = { firmId, id: null };
   return Promise.all([
     sessionFromPack(owner, pack, { env }),
@@ -229,12 +242,18 @@ export async function interpretNewsQuery(
   user: SessionUser,
   query: string,
   env: Env = getEnv(),
+  warnings: DeskIntelWarning[] = [],
 ) {
   if (process.env.NODE_ENV === "test") return null;
   if (!queryLooksNatural(query)) return null;
   if (!deskIntelEnabled(env) || !hasAnyAiCredentials(env)) return null;
   const pack = await loadDeskPack(user, {}, env);
-  const interpreted = await generateQueryInterpret(pack, query, { env });
+  const interpreted = await generateQueryInterpret(
+    pack,
+    query,
+    { env },
+    warnings,
+  );
   if (!interpreted) return null;
   interpreted.tickers = interpreted.tickers.filter((ticker) =>
     pack.allowedTickers.includes(ticker.toUpperCase()),

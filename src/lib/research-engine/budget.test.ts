@@ -4,6 +4,7 @@ import { createResearchGraph } from "./graph";
 import type { ResearchOptions } from "./harness";
 import { mockProvider, mockReply, type ModelRequest } from "./model";
 import * as tools from "./tools";
+import * as transport from "./openai";
 
 const run = (options: ResearchOptions) =>
   createResearchGraph(exampleSnapshot, [], options).invoke(exampleRun);
@@ -160,10 +161,13 @@ describe("invocation limits", () => {
 
 describe("cost and token accounting", () => {
   function priced() {
+    vi.stubEnv("SIGNUM_RESEARCH_LIVE", "1");
+    vi.spyOn(transport, "isOpenAIProvider").mockReturnValue(true);
     const provider = mockProvider();
     return {
       ...provider,
       name: "openai" as const,
+      maySend: () => true,
       countInput: vi.fn(async () => 100),
       generate: vi.fn(async (request: ModelRequest) => ({
         data: mockReply(request),

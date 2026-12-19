@@ -11,7 +11,10 @@ import {
   type MoveReview,
   type ResearchArticle,
   type ResearchResult,
+  type ResearchIssue,
 } from "./research";
+import { permitsSharedPrompt } from "../ai/evidence-policy";
+import { isResearchIssuer } from "./public-research";
 import { deskProvider, ResearchError } from "./research-provider";
 import { articleKey, moveKey, type ResearchStore } from "./research-store";
 
@@ -64,9 +67,13 @@ export async function runResearch(
     ...urls.map(articleKey),
     ...tickers.flatMap(keys),
   ]);
-  const result: ResearchResult = {
+  const result: ResearchResult &
+    Required<Pick<ResearchResult, "fresh" | "withoutEvidence" | "issues">> = {
     articles: {},
     moves: [],
+    fresh: 0,
+    withoutEvidence: 0,
+    issues: [],
     reused: 0,
     pending: false,
     usage: { requests: 0, searches: 0, inputTokens: 0, outputTokens: 0 },
@@ -89,22 +96,55 @@ export async function runResearch(
     return ticker === "SPY" || !saved?.direct || !saved.sympathy;
   });
 
+  const warnings = new Set<string>();
+  function warn(reason: ResearchIssue, text: string) {
+    if (!result.issues.includes(reason)) result.issues.push(reason);
+    warnings.add(text);
+    result.warning = [...warnings].join(" ");
+  }
+  const allowArticles = permitsSharedPrompt("article_search", "openai_web");
+  const allowMoves = permitsSharedPrompt("issuer_search", "openai_web");
+  function eligible(cached: boolean, allowed: boolean) {
+    if (cached) return false;
+    if (!allowed)
+      warn(
+        "processing_restriction",
+        "Some topics are not authorized for external research. Saved findings remain available.",
+      );
+    return allowed;
+  }
+  const reviewable = articles.filter((a) =>
+    eligible(
+      cache.has(articleKey(a.url)),
+      allowArticles && a.subjects.some(isResearchIssuer),
+    ),
+  );
+  const searchable = outstanding.filter((m) =>
+    eligible(
+      cache.has(keys(m.ticker)[0]),
+      allowMoves && isResearchIssuer(m.ticker),
+    ),
+  );
+  if (!reviewable.length && !searchable.length) return result;
+  // Keep the existing ceiling of eight web steps per admin batch.
+  const maxSearches = reviewable.length && searchable.length ? 4 : 8;
   const provider = deskProvider(async (usage) => {
     result.usage.requests++;
     result.usage.searches += usage.searches;
     result.usage.inputTokens += usage.inputTokens;
     result.usage.outputTokens += usage.outputTokens;
     await store.record(usage).catch(() => {
-      result.warning = "Could not save the usage log.";
+      warn("storage_failure", "Could not save the usage log.");
     });
-  });
+  }, maxSearches);
 
   // Keep exclusive claims per fact even when several facts share one request.
   // A failure in either source leaves successful work available on retry.
   async function batch<T, R extends ArticleReview | MoveReview>(
+    kind: "article" | "move",
     items: T[],
     keyOf: (item: T) => string,
-    generate: (input: T[]) => Promise<R[]>,
+    generate: (input: T[]) => Promise<(R | null)[]>,
     accept: (item: T, review: R) => void,
   ) {
     const claims: { item: T; finish: (value: R | null) => Promise<void> }[] =
@@ -121,8 +161,35 @@ export async function runResearch(
       const output = await generate(claims.map((c) => c.item));
       const writes = await Promise.allSettled(
         claims.map(async ({ item, finish }, index) => {
-          await finish(output[index]);
-          accept(item, output[index]);
+          const review = output[index];
+          await finish(review ?? null);
+          if (!review) {
+            if (kind === "article") {
+              warn(
+                "insufficient_evidence",
+                "Some articles lacked a matching independent source. Their scores are unchanged.",
+              );
+            } else {
+              warn(
+                "model_failure",
+                "The model omitted or duplicated some issuer results. Their scores are unchanged.",
+              );
+            }
+            return;
+          }
+          accept(item, review);
+          result.fresh++;
+          if (
+            review.kind === "move" &&
+            (!review.direct ||
+              (review.ticker !== "SPY" &&
+                previous.get(review.ticker)?.direct)) &&
+            (!review.sympathy || previous.get(review.ticker)?.sympathy)
+          ) {
+            result.withoutEvidence++;
+            if (!result.issues.includes("insufficient_evidence"))
+              result.issues.push("insufficient_evidence");
+          }
         }),
       );
       const failed = claims.filter(
@@ -130,27 +197,29 @@ export async function runResearch(
       );
       if (failed.length) {
         await Promise.allSettled(failed.map((c) => c.finish(null)));
-        result.warning = "Some research could not be saved. Try again later.";
+        warn("storage_failure", "Some research could not be saved.");
       }
     } catch (error) {
       await Promise.allSettled(claims.map((c) => c.finish(null)));
-      result.warning =
-        error instanceof ResearchError
-          ? error.message
-          : "Some research could not be saved. Try again later.";
+      if (error instanceof ResearchError) {
+        warn(error.reason, error.message);
+        if (error.providerBlocked) result.providerBlocked = true;
+      } else warn("storage_failure", "Some research could not be saved.");
     }
   }
   await Promise.all([
     batch(
-      articles,
+      "article",
+      reviewable,
       (a) => articleKey(a.url),
-      provider.review,
+      (items) => provider.review(items, since, now),
       (article, review) => {
         result.articles[article.url] = review;
       },
     ),
     batch(
-      outstanding,
+      "move",
+      searchable,
       (m) => keys(m.ticker)[0],
       (moves) => provider.search(moves, since, now, previous),
       ({ ticker }, review) => {

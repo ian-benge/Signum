@@ -1,4 +1,5 @@
 import React from "react";
+import { reportGenerationLabel } from "@/lib/reports/generation";
 import {
   Document,
   Link,
@@ -9,10 +10,19 @@ import {
   Text,
   View,
 } from "@react-pdf/renderer";
-import { BRAND, BRAND_COLORS, SIGNUM_LETTERING_PATH, SIGNUM_SYMBOL_PATH } from "@/lib/brand";
+import {
+  BRAND,
+  BRAND_COLORS,
+  SIGNUM_LETTERING_PATH,
+  SIGNUM_SYMBOL_PATH,
+} from "@/lib/brand";
 import type { ReportDocumentModel } from "@/lib/reports/content-builder";
 import { editionLabel } from "@/lib/reports/editions";
-import { formatPrice, formatSignedPct, sleeveRows } from "@/lib/reports/analytics";
+import {
+  formatPrice,
+  formatSignedPct,
+  sleeveRows,
+} from "@/lib/reports/analytics";
 import { SECTION_TITLES } from "@/lib/reports/section-keys";
 import { THESIS_STATUS_LABELS } from "@/lib/reports/thesis";
 import {
@@ -296,7 +306,12 @@ export function ReportDocument({ document }: ReportDocumentProps) {
     >
       <Page size="LETTER" style={styles.page}>
         <View style={styles.coverBanner}>
-          <Svg width={108} height={16} viewBox="0 0 96 14" style={{ marginBottom: 10 }}>
+          <Svg
+            width={108}
+            height={16}
+            viewBox="0 0 96 14"
+            style={{ marginBottom: 10 }}
+          >
             <Path
               d={`${SIGNUM_SYMBOL_PATH} ${SIGNUM_LETTERING_PATH}`}
               fill="none"
@@ -307,13 +322,18 @@ export function ReportDocument({ document }: ReportDocumentProps) {
             />
           </Svg>
           <Text style={styles.coverBrand}>
-            {document.firmName === BRAND.name ? "Proprietary research" : `${document.firmName} · Proprietary research`}
+            {document.firmName === BRAND.name
+              ? "Proprietary research"
+              : `${document.firmName} · Proprietary research`}
           </Text>
           <Text style={styles.coverTitle}>{document.title}</Text>
           <Text style={styles.coverMeta}>
             {editionLabelText} · {document.tradingDate} · Cutoff{" "}
             {formatMarketDateTime(document.dataCutoff)}
             {document.isDemo ? " · DEMO FIXTURES — NOT FOR TRADING" : ""}
+          </Text>
+          <Text style={styles.coverMeta}>
+            {reportGenerationLabel(document.generation)}
           </Text>
         </View>
 
@@ -515,27 +535,29 @@ export function ReportDocument({ document }: ReportDocumentProps) {
                   style={{ fontFamily: "Helvetica-Bold", color: colors.navy }}
                 >
                   {idea.action} {idea.direction.toUpperCase()} {idea.ticker}
-                  {idea.pairLeg ? ` / ${idea.pairLeg}` : ""} · {idea.strategyType}
+                  {idea.pairLeg ? ` / ${idea.pairLeg}` : ""} ·{" "}
+                  {idea.strategyType}
                 </Text>
                 <Text>
-                  Conf {idea.confidence}/5 · T1 R/R {idea.rewardRisk1 ?? "n/a"} ·
-                  T2 {idea.rewardRisk2 ?? "n/a"}
+                  Conf {idea.confidence}/5 · T1 R/R {idea.rewardRisk1 ?? "n/a"}{" "}
+                  · T2 {idea.rewardRisk2 ?? "n/a"}
                 </Text>
               </View>
               <Text style={styles.chainV}>{idea.thesis}</Text>
               <Text style={styles.chainK}>Catalyst</Text>
               <Text style={styles.chainV}>{idea.catalyst}</Text>
               <Text style={styles.chainV}>
-                Entry {formatLevelRange(idea.entryLow, idea.entryHigh)} · Trigger:{" "}
-                {idea.trigger} · Stop {idea.stop} · T1 {idea.target1} / T2{" "}
-                {idea.target2} · Hold {idea.holdingPeriod}
+                Entry {formatLevelRange(idea.entryLow, idea.entryHigh)} ·
+                Trigger: {idea.trigger} · Stop {idea.stop} · T1 {idea.target1} /
+                T2 {idea.target2} · Hold {idea.holdingPeriod}
               </Text>
               <Text style={styles.chainV}>
                 Invalidation: {idea.invalidationFact}
               </Text>
               <Text style={styles.chainV}>Monitor: {idea.monitor}</Text>
               <Text style={styles.chainV}>
-                Options: {idea.optionsStructure ?? "none — no IV/flow in bundle"}
+                Options:{" "}
+                {idea.optionsStructure ?? "none — no IV/flow in bundle"}
               </Text>
               <View style={{ flexDirection: "row", marginTop: 4, height: 6 }}>
                 <View
@@ -587,15 +609,9 @@ export function ReportDocument({ document }: ReportDocumentProps) {
         ) : null}
 
         <Text style={styles.h1}>{SECTION_TITLES.scenarios_and_variants}</Text>
-        <Text style={styles.body}>
-          BULL: {analytics?.scenarios.bull}
-        </Text>
-        <Text style={styles.body}>
-          BASE: {analytics?.scenarios.base}
-        </Text>
-        <Text style={styles.body}>
-          BEAR: {analytics?.scenarios.bear}
-        </Text>
+        <Text style={styles.body}>BULL: {analytics?.scenarios.bull}</Text>
+        <Text style={styles.body}>BASE: {analytics?.scenarios.base}</Text>
+        <Text style={styles.body}>BEAR: {analytics?.scenarios.bear}</Text>
         <Text style={styles.body}>
           CHANGE MY MIND: {analytics?.scenarios.whatWouldChangeMyMind}
         </Text>
@@ -611,9 +627,7 @@ export function ReportDocument({ document }: ReportDocumentProps) {
         </Text>
 
         <Text style={styles.h1}>{SECTION_TITLES.options_desk}</Text>
-        <Text style={styles.body}>
-          {analytics?.optionsDesk.reason}
-        </Text>
+        <Text style={styles.body}>{analytics?.optionsDesk.reason}</Text>
 
         <Text style={styles.h1}>{SECTION_TITLES.earnings_calendar}</Text>
         <Text style={styles.body}>

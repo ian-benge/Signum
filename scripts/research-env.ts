@@ -29,6 +29,7 @@ export function researchSettings(
   return {
     key: isDedicated ? key : undefined,
     catalystModel: read("OPENAI_RESEARCH_CATALYST_MODEL") ?? "gpt-6-luna",
+    technicalModel: read("OPENAI_RESEARCH_TECHNICAL_MODEL") ?? "gpt-6.3-astra",
     synthesisModel: read("OPENAI_RESEARCH_SYNTHESIS_MODEL") ?? defaultSynthesis,
   };
 }

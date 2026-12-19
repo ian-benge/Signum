@@ -1,8 +1,13 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
+import { permitsSharedPrompt } from "./evidence-policy";
 import type { AiProvider } from "@/lib/providers/interfaces";
 import type { AiResult, AiStructuredRequest } from "@/lib/providers/types";
 import { getEnv } from "@/lib/env";
-import { extractJsonPayload, schemaHint } from "@/lib/ai/json-parse";
+import {
+  extractJsonPayload,
+  InvalidModelResponseError,
+  schemaHint,
+} from "@/lib/ai/json-parse";
 import { promptVersionFor } from "@/lib/ai/prompt-versions";
 
 const DEFAULT_TEMPERATURE = 0.1;
@@ -32,6 +37,9 @@ export class GeminiProvider implements AiProvider {
   async generateStructured<T>(
     request: AiStructuredRequest<T>,
   ): Promise<AiResult<T>> {
+    if (!permitsSharedPrompt(request.evidence, "gemini", request)) {
+      throw new Error("Evidence is not authorized for gemini");
+    }
     const started = Date.now();
     const modelName = request.model ?? this.defaultModel;
     const temperature = request.temperature ?? DEFAULT_TEMPERATURE;
@@ -58,7 +66,7 @@ export class GeminiProvider implements AiProvider {
     const result = await model.generateContent(request.userPrompt);
     const content = result.response.text();
     if (!content?.trim()) {
-      throw new Error("Gemini returned an empty response");
+      throw new InvalidModelResponseError("Gemini returned an empty response");
     }
 
     const raw = extractJsonPayload(content);

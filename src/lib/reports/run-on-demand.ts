@@ -1,4 +1,5 @@
 import { nanoid } from "nanoid";
+import { reportGenerationLabel, type ReportGeneration } from "./generation";
 import { AiOrchestration } from "@/lib/ai/orchestration";
 import { fixturesEnabled } from "@/lib/api/http";
 import { hasAnyAiCredentials } from "@/lib/desk-intel/models";
@@ -10,7 +11,10 @@ import type { LicenseScope } from "@/lib/market-data/schemas";
 import { createProviders } from "@/lib/providers/registry";
 import { persistArchivedReport } from "@/lib/reports/archive-store";
 import { DEFAULT_FIRM_UUID, type ReportEdition } from "@/lib/reports/editions";
-import { MemoryReportJobStore, type ReportJobStore } from "@/lib/reports/job-store";
+import {
+  MemoryReportJobStore,
+  type ReportJobStore,
+} from "@/lib/reports/job-store";
 import { ReportPipeline } from "@/lib/reports/pipeline";
 import { SupabaseReportJobStore } from "@/lib/reports/supabase-job-store";
 import { chicagoDateString } from "@/lib/scheduling/chicago-schedule";
@@ -61,13 +65,12 @@ export function createConfiguredReportPipeline(options: {
 }): { pipeline: ReportPipeline; usedMockAi: boolean } {
   const providers = createProviders();
   const usedMockAi = shouldUseMockAi(getEnv(), providers.usingMocks.ai);
-  const persist =
-    canCreateAdminClient()
-      ? async (input: Parameters<typeof persistArchivedReport>[0]) => {
-          const result = await persistArchivedReport(input);
-          return { reportId: result.reportId, archivePath: result.storagePath };
-        }
-      : undefined;
+  const persist = canCreateAdminClient()
+    ? async (input: Parameters<typeof persistArchivedReport>[0]) => {
+        const result = await persistArchivedReport(input);
+        return { reportId: result.reportId, archivePath: result.storagePath };
+      }
+    : undefined;
 
   const pipeline = new ReportPipeline({
     store: options.store,
@@ -97,6 +100,7 @@ export type OnDemandReportResult = {
 function onDemandMessage(args: {
   status: string;
   usedMockAi: boolean;
+  generation?: ReportGeneration;
   errorMessage?: string;
 }): string {
   if (args.status === "failed") {
@@ -105,15 +109,15 @@ function onDemandMessage(args: {
       "Report generation failed. The job was recorded so it can be retried."
     );
   }
-  if (args.usedMockAi) {
-    if (args.status === "completed" || args.status === "partial") {
-      return "Brief completed with mock drafting (no live AI keys configured). Prices and archive used the live pipeline.";
-    }
-    return "Report queued with mock drafting (no live AI keys configured). Prices and archive use the live pipeline.";
-  }
   if (args.status === "completed" || args.status === "partial") {
-    return "Brief completed and archived.";
+    const status =
+      args.status === "partial"
+        ? "Brief completed with warnings."
+        : "Brief completed.";
+    return status + " " + reportGenerationLabel(args.generation) + ".";
   }
+  if (args.usedMockAi)
+    return "Report queued for deterministic analysis with simulated editing.";
   return "Report request accepted and is running through the live pipeline.";
 }
 
@@ -161,6 +165,7 @@ export async function runOnDemandReport(input: {
     message: onDemandMessage({
       status,
       usedMockAi,
+      generation: result.document?.generation,
       errorMessage: result.run.errorMessage,
     }),
   };

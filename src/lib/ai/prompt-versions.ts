@@ -26,9 +26,9 @@ export const EDITORIAL_MANDATE =
 export const PROMPT_VERSIONS = {
   headline_classification: "headline_classification@v3",
   event_clustering: "event_clustering@v3",
-  causal_synthesis: "causal_synthesis@v3",
-  section_drafting: "section_drafting@v3",
-  editorial_pass: "editorial_pass@v3",
+  causal_synthesis: "causal_synthesis@v4",
+  section_drafting: "section_drafting@v4",
+  editorial_pass: "editorial_pass@v4",
   prior_edition_audit: "prior_edition_audit@v2",
   session_brief: "session_brief@v1",
   move_narrative: "move_narrative@v1",

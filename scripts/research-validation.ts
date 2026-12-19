@@ -23,7 +23,8 @@ function excerpt(value: string) {
 }
 
 export function preview(agent: AgentRun) {
-  const { assessment, result } = agent;
+  const { result } = agent;
+  const assessment = agent.technicalAssessment ?? agent.assessment;
   if (assessment) {
     console.log(
       JSON.stringify({

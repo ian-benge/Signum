@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { fixtureSectorRecords } from "@/lib/fixtures/watchlists";
 import { POST } from "./route";
@@ -49,8 +50,69 @@ beforeEach(() => {
   themeSearch.mockResolvedValue({ themes: [], skipped: 0 });
 });
 afterEach(() => {
+  vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   vi.resetAllMocks();
+});
+
+it("plans every seeded company group and keeps the official ETF tape and private notes local", async () => {
+  const sql = readFileSync(
+    "supabase/migrations/20260815020000_coverage_new_collections.sql",
+    "utf8",
+  );
+  const records = [
+    ...sql.matchAll(/firm, '([^']+)', '([^']+)', '(industry|theme|sector)'/g),
+  ].map(([, slug, name, kind]) => ({ ...group, slug, id: slug, name, kind }));
+  expect(records).toHaveLength(32);
+  const actual = await vi.importActual<
+    typeof import("@/lib/dashboard/sector-discovery")
+  >("@/lib/dashboard/sector-discovery");
+  search.mockImplementation(actual.scanCompanies);
+  const outbound: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url: string, init: RequestInit) => {
+      const input = JSON.parse(JSON.parse(String(init.body)).input);
+      const groups = input.groups.map(
+        ({ id, name }: { id: string; name: string }) => {
+          outbound.push(name);
+          return { id, additions: [] };
+        },
+      );
+      return Response.json({
+        status: "completed",
+        output: [
+          { type: "web_search_call", status: "completed" },
+          {
+            type: "message",
+            content: [
+              { type: "output_text", text: JSON.stringify({ groups }) },
+            ],
+          },
+        ],
+      });
+    }),
+  );
+  const expected = records.filter(
+    ({ slug }) => slug !== "official-sector-tape",
+  );
+  list.mockResolvedValue({
+    persistence: "supabase",
+    sectors: [
+      ...records,
+      { ...group, id: "private", name: "Private client holdings" },
+    ],
+  });
+  const plan = await (await post({ action: "plan" })).json();
+  expect(plan.groups).toEqual(expected.map(({ id, name }) => ({ id, name })));
+  for (let offset = 0; offset < expected.length; offset += plan.batchSize) {
+    const ids = expected
+      .slice(offset, offset + plan.batchSize)
+      .map(({ id }) => id);
+    expect((await post({ action: "scan", ids })).status).toBe(200);
+  }
+  expect(search.mock.calls.flatMap((call) => call[1])).toEqual(expected);
+  expect(outbound).toEqual(expected.map(({ name }) => name));
 });
 
 it("uses the signed-in workspace's active groups and only invokes the model on a valid scan", async () => {

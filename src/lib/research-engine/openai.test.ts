@@ -33,6 +33,7 @@ const run = () =>
   }).invoke(exampleRun);
 
 beforeEach(() => {
+  vi.stubEnv("SIGNUM_RESEARCH_LIVE", "1");
   vi.stubEnv("LANGSMITH_TRACING", "false");
   vi.stubEnv("LANGCHAIN_TRACING_V2", "false");
   vi.stubEnv("LANGCHAIN_TRACING", undefined);
@@ -43,6 +44,78 @@ afterEach(() => {
 });
 
 describe("OpenAI Responses adapter without network access", () => {
+  it("rejects unregistered providers before even a provider-supplied permission check", async () => {
+    const countInput = vi.fn();
+    const generate = vi.fn();
+    const maySend = vi.fn(() => true);
+    const provider = { name: "openai" as const, countInput, generate };
+    for (const transport of [
+      provider,
+      { ...provider, maySend },
+      { ...openAIProvider("test"), countInput },
+    ]) {
+      const state = await createResearchGraph(exampleSnapshot, [], { provider: transport }).invoke(
+        exampleRun,
+      );
+      expect(state.modelReview?.reason).toBe("permission_denied");
+    }
+    vi.stubEnv("SIGNUM_RESEARCH_LIVE", undefined);
+    const snapshot = { ...exampleSnapshot, latest: { ...exampleSnapshot.latest, price: 300 } };
+    expect(() => createResearchGraph(snapshot, [], { provider })).toThrow(/opt-in/);
+    expect(maySend).not.toHaveBeenCalled();
+    expect(countInput).not.toHaveBeenCalled();
+    expect(generate).not.toHaveBeenCalled();
+    expect(Object.isFrozen(openAIProvider("test"))).toBe(true);
+  });
+
+  it("blocks custom snapshots and noncanonical tool output before further counting", async () => {
+    const fetch = stubResponses(envelope([search]));
+    const options = { provider: openAIProvider("test-only"), limits: { maxRetries: 0 } };
+    const state = await createResearchGraph(
+      { ...exampleSnapshot, latest: { ...exampleSnapshot.latest, price: 12345 } },
+      [],
+      options,
+    ).invoke(exampleRun);
+    expect(state.modelReview?.reason).toBe("permission_denied");
+    expect(state.agent?.budget.modelCalls).toBe(0);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(Object.isFrozen(exampleSnapshot.latest)).toBe(true);
+    const altered = { ...followUpArticle, id: "sensitive-id" };
+    const result = await createResearchGraph(
+      { ...exampleSnapshot, article: null },
+      [altered],
+      options,
+    ).invoke(exampleRun);
+    expect(result.modelReview?.status).toBe("fallback");
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(fetch.mock.calls)).not.toContain(altered.id);
+  });
+
+  it("preserves an approved assessment across a Synthesis tool lookup", async () => {
+    const assessment = {
+      result: {
+        kind: "assessment",
+        observations: [{ kind: "return_pct", value: 4, evidenceIds: ["close-1", "price-1"] }],
+        factualClaims: [{ kind: "contract_award", value: "reported", evidenceIds: ["news-1"] }],
+        interpretation: "Demand could rise.",
+        competingExplanations: ["A sector rally."],
+        missingInformation: [],
+      },
+    };
+    const fetch = stubResponses(
+      envelope([message(JSON.stringify(assessment))]),
+      envelope([{ ...search, name: "retrieveCompanyFilings" }]),
+      envelope([message(JSON.stringify(abstain))]),
+    );
+    const state = await createResearchGraph(exampleSnapshot, [], {
+      provider: openAIProvider("test-only"),
+      limits: { maxRetries: 0 },
+    }).invoke(exampleRun);
+    expect(state.modelReview?.status).toBe("abstained");
+    expect(fetch).toHaveBeenCalledTimes(6);
+    expect(String(fetch.mock.calls[5][1].body)).toContain("filing-1");
+  });
+
   it("advertises only local functions and returns facts in a new stateless request", async () => {
     const fetch = stubResponses(
       envelope([{ type: "reasoning", encrypted_content: "private" }, search]),

@@ -479,9 +479,69 @@ it("resumes a rate-limited batch and covers every unique underlying with SPY onc
   await waitFor(
     () =>
       expect(batches).toEqual([
-        ["SPY", "NVDA", "AAPL", "AMD", "IBM"],
-        ["INTC", "MSFT"],
+        // Batch membership must not encode the magnitude of price changes.
+        ["SPY", "AAPL", "AMD", "IBM", "INTC"],
+        ["MSFT", "NVDA"],
       ]),
     { timeout: 3000 },
   );
 });
+
+it.each([1, 5])(
+  "finishes eligible batches after a restriction and reports %i empty checks without claiming new findings",
+  async (count) => {
+    const tickers =
+      count === 1 ? ["NVDA"] : ["AAPL", "AMD", "NVDA", "MSFT", "TSLA"];
+    const attempts: string[][] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string, init?: RequestInit) => {
+        if (path !== "/api/intel/research")
+          return Response.json({ events: [] });
+        const body = JSON.parse(String(init?.body));
+        if (body.action === "research") attempts.push(body.tickers);
+        const completed =
+          body.action === "research"
+            ? body.tickers.filter((t: string) => t !== "SPY").length
+            : 0;
+        return Response.json({
+          articles: {},
+          moves: [],
+          reused: 0,
+          pending: false,
+          fresh: completed,
+          withoutEvidence: completed,
+          warning:
+            attempts.length === 1 && body.action === "research"
+              ? "Some topics are not authorized."
+              : undefined,
+          usage: {
+            requests: completed ? 1 : 0,
+            searches: completed,
+            inputTokens: 1,
+            outputTokens: 1,
+          },
+        });
+      }),
+    );
+    render(
+      <SessionIntelligence
+        book={{ ...book, openTickers: tickers }}
+        live
+        researchAccess="admin"
+        onSelectSymbol={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Research moves" }));
+    await waitFor(() =>
+      expect(
+        screen.getByText(/completed without a new verified catalyst/),
+      ).toBeTruthy(),
+    );
+    expect(attempts).toHaveLength(Math.ceil(count / 4));
+    expect(screen.getByText(/Some topics are not authorized/)).toBeTruthy();
+    expect(
+      screen.queryByText(/fresh review|Run again|Run Research moves to check/),
+    ).toBeNull();
+  },
+);

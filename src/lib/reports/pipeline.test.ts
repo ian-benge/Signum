@@ -4,6 +4,8 @@ import { resetEnvCache } from "@/lib/env";
 import type { EmailProvider } from "@/lib/providers/interfaces";
 import type { DeliveryResult, ReportEmailRequest } from "@/lib/providers/types";
 import { AiOrchestration } from "@/lib/ai/orchestration";
+import type { AiStructuredRequest } from "@/lib/providers/types";
+import { comparisonBranch } from "@/lib/reports/editorial";
 import {
   MockAiProvider,
   MockEmailProvider,
@@ -47,6 +49,208 @@ describe("ReportPipeline", () => {
   afterEach(() => {
     resetEnvCache();
   });
+
+  it("keeps the deterministic document and skips all remote stages on permission denial", async () => {
+    const orchestration = new AiOrchestration({
+      env: { ...testEnv, NODE_ENV: "development" },
+    });
+    const send = vi.spyOn(orchestration, "generateStructured");
+    vi.spyOn(orchestration, "canProcess").mockReturnValue(false);
+    const pipeline = new ReportPipeline({
+      providers: {
+        marketData: new MockMarketDataProvider(),
+        news: new MockNewsProvider(),
+        email: new MockEmailProvider(),
+      },
+      orchestration,
+      skipPdf: true,
+      skipEmail: true,
+    });
+    const result = await pipeline.run({
+      firmId: "firm-demo",
+      edition: "close_postmarket",
+      tradingDate: "2026-08-10",
+      idempotencyKey: "test:denied",
+      useFixtures: true,
+    });
+    expect(result.run.status).toBe("completed");
+    expect(result.document?.priorEditionChanges.length).toBeGreaterThan(0);
+    expect(send).not.toHaveBeenCalled();
+    expect(result.document?.generation).toMatchObject({
+      method: "deterministic",
+      reason: "processing_restriction",
+      completed: [],
+    });
+  });
+
+  it("selects a comparison locally only for aligned observations", () => {
+    const seed = demoMarketSnapshot("midday").quotes[0];
+    const growth = { ...seed, ticker: "QQQ", changePercent: 1 };
+    const broad = { ...seed, ticker: "SPY", changePercent: 0 };
+    expect(comparisonBranch([growth, broad])).toBe("growthAhead");
+    expect(comparisonBranch([growth, { ...broad, changePercent: 2 }])).toBe(
+      "broadAhead",
+    );
+    expect(comparisonBranch([growth])).toBe("question");
+    for (const patch of [
+      { changePercent: null },
+      { changePercent: 1.0001 },
+      { providerName: "other" },
+      { providerTimestamp: "unavailable" },
+    ]) {
+      expect(comparisonBranch([growth, { ...broad, ...patch }])).toBe(
+        "question",
+      );
+    }
+  });
+
+  it.each([true, false])(
+    "edits all three stages and reuses the archived method (fixtures %s)",
+    async (useFixtures) => {
+      const sent: AiStructuredRequest<unknown>[] = [];
+      const order = ["breadth", "tape", "catalyst", "variant", "claim"];
+      const questions = {
+        question:
+          "What evidence would distinguish a company move from a broad market move?",
+        growthAhead:
+          "How would the largest constituents affect the growth proxy?",
+        broadAhead: "How would sector participation affect the broad index?",
+      };
+      const answers: Record<string, unknown> = {
+        causal_synthesis: { check: "benchmark" },
+        section_drafting: { order, ...questions },
+        editorial_pass: { approve: true, order },
+      };
+      const orchestration = new AiOrchestration({
+        env: { ...testEnv, NODE_ENV: "development" },
+        defaultProvider: "anthropic",
+        fallbackOrder: [],
+        providers: {
+          anthropic: {
+            async generateStructured<T>(request: AiStructuredRequest<T>) {
+              sent.push(request);
+              return {
+                data: request.schema.parse(answers[request.task]),
+                model: "test-model",
+                providerName: "test-adapter",
+                latencyMs: 1,
+              };
+            },
+          },
+        },
+      });
+      const pipeline = new ReportPipeline({
+        providers: {
+          marketData: new MockMarketDataProvider(),
+          news: new MockNewsProvider(),
+          email: new MockEmailProvider(),
+        },
+        orchestration,
+        skipPdf: true,
+        skipEmail: true,
+      });
+      const input = {
+        firmId: "firm-private",
+        firmName: "Private client",
+        edition: "close_postmarket" as const,
+        tradingDate: "2026-08-10",
+        idempotencyKey: "test:edited",
+        useFixtures,
+      };
+      const result = await pipeline.run(input);
+      expect(result.run.status).toBe("completed");
+      expect(result.quality?.ok).toBe(true);
+      const document = result.document!;
+      expect(document.generation).toMatchObject({
+        method: "ai_assisted",
+        completed: Object.keys(answers),
+      });
+      const collected = result.run.artifacts.collecting_sources as {
+        market: ReturnType<typeof demoMarketSnapshot>;
+      };
+      const selected = comparisonBranch(collected.market.quotes);
+      expect(document.executiveSummary).toContain(questions[selected]);
+      for (const [key, text] of Object.entries(questions)) {
+        if (key !== selected)
+          expect(document.executiveSummary).not.toContain(text);
+      }
+      expect(document.executiveBullets[0]).toBe(document.analytics.breadthNote);
+      expect(document.executiveBullets[1]).toContain("SPY");
+      expect(document.sources.length).toBeGreaterThan(0);
+      expect((await pipeline.run(input)).document?.generation).toEqual(
+        document.generation,
+      );
+      expect(sent.map((request) => request.task)).toEqual(Object.keys(answers));
+      for (const request of sent) {
+        expect(request.fixture).toBeUndefined();
+        expect(request.sourceIds).toBeUndefined();
+        const outbound = JSON.stringify(request);
+        expect(outbound).not.toMatch(
+          /firm-private|Private client|SPY|QQQ|NVDA|demo-news|demo\.news|lastPrice|watchlistTickers|selectedScenario/,
+        );
+        for (const source of document.sources)
+          expect(outbound).not.toContain(source.title);
+        for (const quote of document.quotes) {
+          if (quote.last != null)
+            expect(request.userPrompt).not.toContain(String(quote.last));
+        }
+      }
+    },
+  );
+
+  it.each(["model_failure", "provider_failure"] as const)(
+    "retains the deterministic edition on %s",
+    async (reason) => {
+      const send = vi.fn(async () => {
+        if (reason === "provider_failure") throw new Error("private response");
+        return {
+          data: { check: "invented claim" },
+          providerName: "test",
+          model: "test",
+          latencyMs: 1,
+        };
+      });
+      const orchestration = new AiOrchestration({
+        env: { ...testEnv, NODE_ENV: "development" },
+        defaultProvider: "anthropic",
+        fallbackOrder: [],
+        maxAttemptsPerProvider: 1,
+        providers: {
+          anthropic: {
+            generateStructured: async <T>(request: AiStructuredRequest<T>) => {
+              const result = await send();
+              return { ...result, data: request.schema.parse(result.data) };
+            },
+          },
+        },
+      });
+      const pipeline = new ReportPipeline({
+        providers: {
+          marketData: new MockMarketDataProvider(),
+          news: new MockNewsProvider(),
+          email: new MockEmailProvider(),
+        },
+        orchestration,
+        skipPdf: true,
+        skipEmail: true,
+      });
+      const result = await pipeline.run({
+        firmId: "firm-demo",
+        edition: "midday",
+        tradingDate: "2026-08-10",
+        idempotencyKey: "test:fallback",
+        useFixtures: true,
+      });
+      expect(result.run.status).toBe("completed");
+      expect(result.document?.generation).toEqual({
+        method: "deterministic",
+        reason,
+        completed: [],
+      });
+      expect(send).toHaveBeenCalledOnce();
+      expect(JSON.stringify(result.run)).not.toContain("private response");
+    },
+  );
 
   it("runs the full happy path with fixtures and mocks", async () => {
     const store = new MemoryReportJobStore();
@@ -106,6 +310,7 @@ describe("ReportPipeline", () => {
       "editorial_pass",
     ]);
     expect(result.document?.labels).toContain("equities");
+    expect(result.document?.generation?.method).toBe("mock");
     expect(result.document?.priorEditionChanges.length).toBeGreaterThan(0);
     expect(result.quality?.ok).toBe(true);
     expect(result.quality?.severity).not.toBe("blocking");
@@ -122,7 +327,9 @@ describe("ReportPipeline", () => {
 
     expect(result.delivery).toBeDefined();
     expect(result.archivePath).toContain("2026-08-10/close_postmarket/");
-    expect(result.archivePath).toContain("Signum_2026-08-10_Close_Postmarket.pdf");
+    expect(result.archivePath).toContain(
+      "Signum_2026-08-10_Close_Postmarket.pdf",
+    );
     expect(result.document?.watchlistTickers?.length).toBeGreaterThan(0);
     expect(result.document?.watchlistTickers).toEqual(
       expect.arrayContaining(["SPY", "QQQ", "TLT"]),
@@ -248,9 +455,9 @@ describe("ReportPipeline", () => {
     expect(second.run.id).toBe(first.run.id);
     expect(second.run.status).toBe("completed");
     for (const stage of PIPELINE_STAGES) {
-      expect(
-        second.run.stages.find((s) => s.stage === stage)?.status,
-      ).toBe("completed");
+      expect(second.run.stages.find((s) => s.stage === stage)?.status).toBe(
+        "completed",
+      );
     }
   });
 
@@ -327,7 +534,9 @@ describe("quality gate + content builder", () => {
 
   it("brands deterministic demo report fixtures", () => {
     expect(DEMO_REPORT_NOTE).toContain("Signum");
-    expect(demoReportDocument("close_postmarket").firmName).toBe("Signum (DEMO)");
+    expect(demoReportDocument("close_postmarket").firmName).toBe(
+      "Signum (DEMO)",
+    );
   });
 
   it("flags duplicate movers as blocking", () => {
@@ -357,8 +566,6 @@ describe("quality gate + content builder", () => {
       evidence,
     );
     expect(quality.ok).toBe(false);
-    expect(quality.issues.some((i) => i.code === "duplicate_mover")).toBe(
-      true,
-    );
+    expect(quality.issues.some((i) => i.code === "duplicate_mover")).toBe(true);
   });
 });

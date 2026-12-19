@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as policy from "../ai/evidence-policy";
 import { SessionBriefSchema } from "./schemas";
 import type { Env } from "@/lib/env";
 import { AiOrchestration } from "@/lib/ai/orchestration";
@@ -6,6 +7,7 @@ import type { AiProvider } from "@/lib/providers/interfaces";
 import type { AiResult, AiStructuredRequest } from "@/lib/providers/types";
 import {
   generateAskAnswer,
+  generateBookRisk,
   generateMoveNarrative,
   generateNewsDigest,
   generateQueryInterpret,
@@ -13,7 +15,11 @@ import {
   resetOverlayCooldown,
 } from "./generate";
 import { sampleEvidencePack } from "./scenario";
-import { compileMoveNarrative, compileSessionBrief } from "./compile";
+import {
+  compileBookRisk,
+  compileMoveNarrative,
+  compileSessionBrief,
+} from "./compile";
 import { UNKNOWN_MOVE_COPY } from "./types";
 
 const env = {
@@ -29,11 +35,17 @@ const env = {
 } as Env;
 
 function provider(
-  impl: (request: AiStructuredRequest<unknown>) => AiResult<unknown> | Promise<AiResult<unknown>>,
+  impl: (
+    request: AiStructuredRequest<unknown>,
+  ) => AiResult<unknown> | Promise<AiResult<unknown>>,
 ): AiProvider {
   return {
-    async generateStructured<T>(request: AiStructuredRequest<T>): Promise<AiResult<T>> {
-      return (await impl(request as AiStructuredRequest<unknown>)) as AiResult<T>;
+    async generateStructured<T>(
+      request: AiStructuredRequest<T>,
+    ): Promise<AiResult<T>> {
+      return (await impl(
+        request as AiStructuredRequest<unknown>,
+      )) as AiResult<T>;
     },
   };
 }
@@ -46,7 +58,24 @@ describe("desk-intel generate", () => {
   const pack = sampleEvidencePack();
 
   afterEach(() => {
+    vi.restoreAllMocks();
     resetOverlayCooldown();
+  });
+
+  it("cannot force an unapproved Desk pack into a remote provider", async () => {
+    vi.spyOn(policy, "permitsSharedPrompt").mockReturnValue(false);
+    const orch = new AiOrchestration({ env });
+    const send = vi.spyOn(orch, "generateStructured");
+    const result = await generateMoveNarrative(pack, "IREN", {
+      env,
+      forceModel: true,
+      orchestration: orch,
+    });
+    expect(result.method).toBe("rules");
+    expect(send).not.toHaveBeenCalled();
+    expect(result.warnings.map((w) => w.code)).toEqual([
+      "processing_restriction",
+    ]);
   });
 
   it("never sends unknown attribution to the model for a causal story", async () => {
@@ -74,12 +103,12 @@ describe("desk-intel generate", () => {
     expect(envelope.method).toBe("rules");
     expect(envelope.data.attribution).toBe("unknown");
     expect(envelope.data.narrative).toBe(UNKNOWN_MOVE_COPY);
-    expect(envelope.warnings.some((row) => row.code === "unknown_not_narrated")).toBe(
-      true,
-    );
+    expect(
+      envelope.warnings.some((row) => row.code === "unknown_not_narrated"),
+    ).toBe(true);
   });
 
-  it("sends ticker-matched headlines to the model even without a significant print", async () => {
+  it("projects event types without ticker-matched headlines, including without a significant print", async () => {
     let called = false;
     const tslaPack = {
       ...pack,
@@ -113,11 +142,15 @@ describe("desk-intel generate", () => {
         gateway: blockedGateway,
         gemini: provider(async (request) => {
           called = true;
+          expect(request.userPrompt).toContain("product");
+          expect(request.userPrompt).not.toMatch(
+            /TSLA|[Tt]esla|IREN|NVDA|demo.news/,
+          );
           return {
             data: request.schema.parse({
-              ...baseline,
-              narrative:
-                "Tesla headlines in the pack include a cheaper Model Y. Treat as likely, not confirmed.",
+              interpretation:
+                "If the launch changes pricing, margins could matter more than sales.",
+              question: "How do peers price competing products?",
             }),
             providerName: "gemini",
             model: "gemini-test",
@@ -137,6 +170,7 @@ describe("desk-intel generate", () => {
     expect(called).toBe(true);
     expect(envelope.method).toBe("model");
     expect(envelope.data.attribution).toBe("likely_catalyst");
+    expect(envelope.data.narrative).toBe(baseline.narrative);
   });
 
   it("returns a deterministic session brief without model metadata", async () => {
@@ -156,9 +190,9 @@ describe("desk-intel generate", () => {
         gateway: blockedGateway,
         gemini: provider(async (request) => ({
           data: request.schema.parse({
-            ...baseline,
-            narrative:
-              "IREN is -6.4% after a primary 8-K on additional AI power capacity. The label stays confirmed_company because the filing is in the evidence pack.",
+            interpretation:
+              "If the filing changes capacity, financing costs may still offset the benefit.",
+            question: "Does the filing specify binding commitments?",
           }),
           providerName: "gemini",
           model: "gemini-test",
@@ -176,7 +210,8 @@ describe("desk-intel generate", () => {
     });
     expect(envelope.method).toBe("model");
     expect(envelope.data.attribution).toBe("confirmed_company");
-    expect(envelope.data.narrative).toMatch(/-6\.4%/);
+    expect(envelope.data.narrative).toEqual(baseline.narrative);
+    expect(envelope.data.whyItMatters).toContain("financing costs");
   });
 
   it("does not send prompt-injection questions to the model", async () => {
@@ -202,9 +237,9 @@ describe("desk-intel generate", () => {
     expect(called).toBe(false);
     expect(envelope.method).toBe("rules");
     expect(envelope.data.nature).toBe("insufficient_evidence");
-    expect(envelope.warnings.some((row) => row.code === "prompt_injection_blocked")).toBe(
-      true,
-    );
+    expect(
+      envelope.warnings.some((row) => row.code === "prompt_injection_blocked"),
+    ).toBe(true);
   });
 
   it("records the digest subject used for cache alignment", async () => {
@@ -235,12 +270,15 @@ describe("desk-intel generate", () => {
       maxAttemptsPerProvider: 1,
     });
     await expect(
-      orch.generateStructured({
-        task: "session_brief",
-        userPrompt: "x",
-        schema: SessionBriefSchema,
-      }),
-    ).rejects.toThrow(/AiOrchestration failed/);
+      orch.generateStructured(
+        policy.projectSharedPrompt({
+          task: "session_brief",
+          evidence: "desk_public",
+          userPrompt: "x",
+          schema: SessionBriefSchema,
+        }),
+      ),
+    ).rejects.toMatchObject({ reason: "model_failure" });
   });
 
   it("rulesOnly never calls the model even when forceModel is set", async () => {
@@ -290,6 +328,7 @@ describe("desk-intel generate", () => {
       orchestration: orch,
     });
     expect(first.method).toBe("rules");
+    expect(first.warnings[0]?.code).toBe("provider_failure");
     expect(calls).toBe(1);
 
     const second = await generateMoveNarrative(pack, "IREN", {
@@ -325,5 +364,135 @@ describe("desk-intel generate", () => {
     );
     expect(interpreted).toBeNull();
     expect(calls).toBe(0);
+  });
+
+  it("keeps the book and tape local and every deterministic risk finding authoritative", async () => {
+    const sent: string[] = [];
+    const questions = {
+      unexplained_move: "What changed in the underlying market?",
+      catalyst: "Does a primary filing support the reported event?",
+      concentration: "Which positions respond to the same economic driver?",
+      gap: "What source is needed to assess the risk?",
+    };
+    const orch = new AiOrchestration({
+      env,
+      defaultProvider: "gemini",
+      fallbackOrder: [],
+      maxAttemptsPerProvider: 1,
+      providers: {
+        gemini: provider(async (request) => {
+          sent.push(JSON.stringify(request));
+          return {
+            data: questions,
+            providerName: "gemini",
+            model: "gemini-test",
+            latencyMs: 2,
+          };
+        }),
+      },
+    });
+    const options = { env, forceModel: true, orchestration: orch };
+    const result = await generateBookRisk(pack, options);
+    expect(result.method).toBe("model");
+    expect(result.data).toMatchObject(compileBookRisk(pack));
+    expect(result.data.commentary).toContain(questions.catalyst);
+    expect(result.data.commentary).toContain(questions.concentration);
+    const changed = {
+      ...pack,
+      positions: [{ ...pack.positions[0], weight: 12, dayPnl: 1234567 }],
+    };
+    const next = await generateBookRisk(changed, options);
+    expect(next.data.items).toEqual(compileBookRisk(changed).items);
+    expect(next.data.commentary).not.toContain(questions.concentration);
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toBe(sent[1]);
+    expect(sent[0]).not.toMatch(
+      /NVDA|IREN|1200[^0-9].*dayPnl|1234567|inBook|src-iren|6\.4|demo.news/,
+    );
+  });
+
+  it("projects intent and news concepts without forwarding the question, titles, identifiers or portfolio", async () => {
+    const prompts: string[] = [];
+    const orch = new AiOrchestration({
+      env,
+      defaultProvider: "gemini",
+      fallbackOrder: [],
+      maxAttemptsPerProvider: 1,
+      providers: {
+        gemini: provider(async (request) => {
+          prompts.push(request.userPrompt);
+          return {
+            data:
+              request.task === "query_parse"
+                ? {
+                    intent: "why_moving",
+                    eventTypes: ["guidance"],
+                    themes: ["semiconductors"],
+                    timeWindow: "today",
+                    materialOnly: true,
+                  }
+                : {
+                    interpretation:
+                      "If sales improve, rising costs could still limit margins.",
+                    question: "How does management describe pricing pressure?",
+                  },
+            providerName: "gemini",
+            model: "gemini-test",
+            latencyMs: 2,
+          };
+        }),
+      },
+    });
+    const options = { env, forceModel: true, orchestration: orch };
+    const query =
+      "Why is IREN moving despite weaker forecasts today? secret-marker 318392";
+    const parsed = await generateQueryInterpret(pack, query, options);
+    expect(parsed).toMatchObject({
+      intent: "why_moving",
+      whyTicker: "IREN",
+      eventTypes: ["guidance"],
+      materialOnly: true,
+    });
+    expect(prompts[0]).toContain('"despite","weaker","forecasts"');
+    const ask = await generateAskAnswer(pack, query, options);
+    const digest = await generateNewsDigest(pack, options);
+    expect(ask.method).toBe("model");
+    expect(ask.data.answer).toContain("rising costs");
+    expect(digest.method).toBe("model");
+    expect(digest.data.unresolvedQuestions).toContain(
+      "How does management describe pricing pressure?",
+    );
+    expect(prompts).toHaveLength(3);
+    expect(prompts.join(" ")).not.toMatch(
+      /NVDA|IREN|1200|src-iren|6\.4|secret-marker|318392|demo.news|Synthetic primary/,
+    );
+  });
+
+  it("rejects attempts to set severity or invent a claim in model commentary", async () => {
+    const orch = new AiOrchestration({
+      env,
+      defaultProvider: "gemini",
+      fallbackOrder: [],
+      maxAttemptsPerProvider: 1,
+      providers: {
+        gemini: provider(async () => ({
+          data: {
+            items: [{ severity: "low", dayPnl: 999 }],
+            interpretation: "Guaranteed profit.",
+          },
+          providerName: "gemini",
+          model: "gemini-test",
+          latencyMs: 2,
+        })),
+      },
+    });
+    const result = await generateBookRisk(pack, {
+      env,
+      forceModel: true,
+      orchestration: orch,
+    });
+    expect(result.data).toEqual(compileBookRisk(pack));
+    expect(result.method).toBe("rules");
+    expect(result.warnings[0].code).toBe("model_failure");
   });
 });

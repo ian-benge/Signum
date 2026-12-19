@@ -9,6 +9,7 @@ import type {
 } from "@/lib/providers/types";
 import type { DemoMarketSnapshot } from "@/lib/fixtures/demo-market";
 import { editionLabel } from "@/lib/reports/editions";
+import type { ReportGeneration } from "./generation";
 import {
   EDITION_CONTENT_NOTES,
   SECTION_TITLES,
@@ -116,6 +117,7 @@ export type ReportDocumentModel = {
   tradeIdeas: TradeIdea[];
   afterHours: AfterHoursBlock;
   analytics: ReportAnalytics;
+  generation?: ReportGeneration;
   promptVersion?: string;
   modelName?: string;
   scheduledAt?: string;
@@ -159,7 +161,11 @@ export function inferLabels(
     if (hay.includes("fed") || hay.includes("yield")) labels.add("policy");
     if (hay.includes("inflation")) labels.add("inflation");
     if (hay.includes("oil") || hay.includes("crude")) labels.add("energy");
-    if (hay.includes("ai") || hay.includes("data-center") || hay.includes("cooling")) {
+    if (
+      hay.includes("ai") ||
+      hay.includes("data-center") ||
+      hay.includes("cooling")
+    ) {
       labels.add("ai");
     }
     if (hay.includes("bitcoin") || hay.includes("etf")) labels.add("crypto");
@@ -288,10 +294,12 @@ function sectionBody(
     case "what_is_moving":
       return [
         `${demoPrefix}Event → why it matters → market impact → company/sector → potential trade. Causal status is reported when a cited headline exists; otherwise unclear.`,
-        ...a.causality.slice(0, 6).map(
-          (chain) =>
-            `• [${chain.causalStatus}] EVENT: ${chain.event}\n  WHY: ${chain.whyItMatters}\n  MARKET: ${chain.marketImpact}\n  NAMES: ${chain.companySectorImpact}\n  TRADE: ${chain.potentialTrade}`,
-        ),
+        ...a.causality
+          .slice(0, 6)
+          .map(
+            (chain) =>
+              `• [${chain.causalStatus}] EVENT: ${chain.event}\n  WHY: ${chain.whyItMatters}\n  MARKET: ${chain.marketImpact}\n  NAMES: ${chain.companySectorImpact}\n  TRADE: ${chain.potentialTrade}`,
+          ),
       ].join("\n");
     case "material_movers":
       return ctx.movers
@@ -335,9 +343,7 @@ function sectionBody(
     case "news_catalysts":
       return ctx.news.map((n) => `• ${n.title} [${n.id}]`).join("\n");
     case "sources":
-      return ctx.news
-        .map((n) => `${n.id}: ${n.title} — ${n.url}`)
-        .join("\n");
+      return ctx.news.map((n) => `${n.id}: ${n.title} — ${n.url}`).join("\n");
     case "methodology":
       return [
         "Methodology: prices, percents, and volumes are taken exclusively from the provided market snapshot.",
@@ -405,7 +411,10 @@ function sectionBody(
         `${demoPrefix}Overnight and next-session setup.`,
         `Watchlist: ${ctx.watchlist.map((q) => q.ticker).join(", ") || "none"}.`,
         a.scenarios.whatWouldChangeMyMind,
-        ctx.news.slice(0, 3).map((n) => `• ${n.title}`).join("\n"),
+        ctx.news
+          .slice(0, 3)
+          .map((n) => `• ${n.title}`)
+          .join("\n"),
         "This report does not place orders or connect ideas to automatic execution.",
       ].join("\n");
     case "pm_playbook":
@@ -560,11 +569,7 @@ export function buildReportDocument(
         : [],
   };
 
-  const tradeIdeas = ideasFromMovers(
-    input.edition,
-    input.market.asOf,
-    movers,
-  );
+  const tradeIdeas = ideasFromMovers(input.edition, input.market.asOf, movers);
 
   const analytics = buildReportAnalytics({
     quotes,
@@ -733,7 +738,9 @@ export function evidenceBundleFromMarket(
   };
 }
 
-export function extraNumbersFromDocument(document: ReportDocumentModel): number[] {
+export function extraNumbersFromDocument(
+  document: ReportDocumentModel,
+): number[] {
   const numbers: number[] = [...(document.analytics?.numbers ?? [])];
   for (const idea of document.tradeIdeas) {
     numbers.push(
@@ -759,7 +766,8 @@ export function extraNumbersFromDocument(document: ReportDocumentModel): number[
   }
   for (const thesis of document.theses) {
     if (thesis.targetPrice != null) numbers.push(thesis.targetPrice);
-    if (thesis.invalidationPrice != null) numbers.push(thesis.invalidationPrice);
+    if (thesis.invalidationPrice != null)
+      numbers.push(thesis.invalidationPrice);
   }
   return numbers.filter((n) => Number.isFinite(n));
 }

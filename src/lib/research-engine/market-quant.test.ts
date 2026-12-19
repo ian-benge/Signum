@@ -24,6 +24,8 @@ function daily(date: string, index: number): MarketBar {
     latency: "realtime",
     usedFallback: false,
     licenseScopeId: "alpaca:single_user_development",
+    acknowledged: false,
+    permittedSurfaces: ["server_calculations"],
     aiAllowed: false,
     currency: "USD",
     providerTimestamp: `2026-${date}T05:00:00.000Z`,
@@ -55,7 +57,11 @@ function completed(days = dates.map(daily)): MarketEvidence {
 
 function active(): MarketEvidence {
   const cutoff = "2026-12-18T14:46:00.000Z";
-  const prior = { ...daily("12-17", 20), requestedAt: cutoff, receivedAt: cutoff };
+  const prior = {
+    ...daily("12-17", 20),
+    requestedAt: cutoff,
+    receivedAt: cutoff,
+  };
   const opening: MarketBar = {
     ...prior,
     id: "open",
@@ -114,9 +120,12 @@ describe("market measurements from the frozen bar series", () => {
     expect(rows.return_5_session_pct.value).toBeCloseTo(500 / 116);
     expect(rows.return_21_session_pct).toMatchObject({
       value: 21,
-      evidenceIds: ["day-0", "day-21"],
+      evidenceIds: market.issuer.daily.map((bar) => bar.id),
     });
-    expect(rows.sma_20_session_usd).toMatchObject({ value: 111.5, unit: "USD" });
+    expect(rows.sma_20_session_usd).toMatchObject({
+      value: 111.5,
+      unit: "USD",
+    });
     expect(rows.sma_20_session_usd.evidenceIds).toHaveLength(20);
     expect(rows.realized_volatility_21_session_pct).toMatchObject({
       value: 0.81,
@@ -126,7 +135,10 @@ describe("market measurements from the frozen bar series", () => {
     });
     expect(rows.intraday_return_pct.evidenceIds).toEqual(["day-21"]);
     expect(rows.volume_shares).toMatchObject({ value: 2000, unit: "shares" });
-    expect(rows.relative_volume_20_session).toMatchObject({ value: 2, unit: "multiple" });
+    expect(rows.relative_volume_20_session).toMatchObject({
+      value: 2,
+      unit: "multiple",
+    });
     expect(rows.relative_volume_20_session.evidenceIds).toHaveLength(21);
     expect(rows.relative_volume_20_session.evidenceIds).not.toContain("day-6");
     expect(rows.spy_return_pct).toBeUndefined();
@@ -134,8 +146,20 @@ describe("market measurements from the frozen bar series", () => {
 
   it("keeps prices, absolute changes, share counts and unknown future metrics local", () => {
     const rows = marketMeasurements(completed());
-    expect(rows).toHaveLength(9);
-    const future = { ...rows[0], kind: "future_signal" } as unknown as (typeof rows)[number];
+    expect(rows).toHaveLength(14);
+    expect(rows.map((row) => row.kind)).toEqual(
+      expect.arrayContaining([
+        "rsi_14",
+        "close_vs_sma_20_session_pct",
+        "drawdown_20_session_pct",
+        "up_sessions_10_pct",
+        "realized_volatility_5_session_pct",
+      ]),
+    );
+    const future = {
+      ...rows[0],
+      kind: "future_signal",
+    } as unknown as (typeof rows)[number];
     const projected = modelMeasurements([...rows, future, { ...rows[0], unit: "USD" }]);
     expect(projected.map(({ kind }) => kind)).toEqual([
       "return_pct",
@@ -223,11 +247,20 @@ describe("market measurements from the frozen bar series", () => {
     const market = active();
     const { issuer } = market;
     const [opening, latest] = issuer.intraday;
-    const late = measurements({ ...market, issuer: { ...issuer, intraday: [latest] } });
+    const late = measurements({
+      ...market,
+      issuer: { ...issuer, intraday: [latest] },
+    });
     expect(late.intraday_return_pct).toBeUndefined();
     expect(late.return_pct.value).toBe(5);
-    const first = measurements({ ...market, issuer: { ...issuer, intraday: [opening] } });
-    expect(first.intraday_return_pct).toMatchObject({ value: 0, evidenceIds: ["open"] });
+    const first = measurements({
+      ...market,
+      issuer: { ...issuer, intraday: [opening] },
+    });
+    expect(first.intraday_return_pct).toMatchObject({
+      value: 0,
+      evidenceIds: ["open"],
+    });
   });
 
   it("omits both benchmark claims on an unmatched date, interval, feed, provider or symbol", () => {
@@ -247,8 +280,224 @@ describe("market measurements from the frozen bar series", () => {
       expect(rows.spy_return_pct).toBeUndefined();
       expect(rows.relative_to_spy_pp).toBeUndefined();
     }
-    const self = measurements({ ...market, symbol: "SPY", issuer: market.benchmark! });
+    const self = measurements({
+      ...market,
+      symbol: "SPY",
+      issuer: market.benchmark!,
+    });
     expect(self.spy_return_pct).toBeUndefined();
     expect(self.relative_to_spy_pp).toBeUndefined();
+  });
+});
+
+// 26 consecutive trading days, including the Friday half-session. There are
+// exactly 25 full days for the two non-overlapping participation windows.
+const extendedDates = ["11-12", "11-13", "11-16", "11-17", ...dates];
+function extendedSeries(price: (index: number) => number, symbol = "ABC"): MarketBar[] {
+  return extendedDates.map((date, i) => {
+    const bar = daily(date, i);
+    const close = price(i);
+    return {
+      ...bar,
+      symbol,
+      instrumentId: "alpaca:" + symbol,
+      id: symbol + "-" + i,
+      open: close,
+      high: close + 1,
+      low: close - 1,
+      close,
+      volume: date === "11-27" ? 50_000 : i >= 21 ? 3000 : 1000,
+    };
+  });
+}
+
+function paired(issuer: MarketBar[], spy: MarketBar[]): MarketEvidence {
+  return { ...completed(issuer), benchmark: { daily: spy, intraday: [] } };
+}
+
+describe("extended daily technical research", () => {
+  it("dates Massive volume independently of prices and skips ratios spanning the overnight change", () => {
+    const days = extendedSeries((i) => 100 + i).map((bar) => ({
+      ...bar,
+      provider: "massive" as const,
+      feed: "eod" as const,
+      latency: "eod" as const,
+      providerTimestamp:
+        bar.endAt.slice(0, 10) >= "2026-12-07"
+          ? bar.endAt.slice(0, 10) + "T02:00:00.000Z"
+          : bar.providerTimestamp,
+    }));
+    const rows = measurements({
+      ...completed(days),
+      cutoff: "2026-12-19T01:15:00.000Z",
+    });
+    expect(rows.volume_shares).toMatchObject({
+      value: 3000,
+      startAt: "2026-12-18T02:00:00.000Z",
+      endAt: "2026-12-19T01:00:00.000Z",
+    });
+    expect(rows.volume_shares.method).toContain("overnight");
+    expect(rows.intraday_return_pct.endAt).toBe("2026-12-18T21:00:00.000Z");
+    expect(rows.return_21_session_pct).toBeDefined();
+    expect(rows.relative_volume_20_session).toBeUndefined();
+    expect(rows.relative_volume_5_vs_20_session).toBeUndefined();
+    const early = measurements(completed(days.slice(0, 11)));
+    expect(early.volume_shares).toMatchObject({
+      startAt: "2026-11-27T09:00:00.000Z",
+      endAt: "2026-11-27T22:00:00.000Z",
+    });
+    expect(early.volume_shares.method).not.toContain("overnight");
+  });
+
+  it("measures pullback, trend persistence and Wilder smoothing from the complete cited history", () => {
+    const days = extendedSeries((i) => (i === 25 ? 119 : 100 + i));
+    const rows = measurements(completed(days));
+    // 106 to 124 followed by 119. The last drop of five comes after 24 gains of one.
+    expect(rows.sma_20_session_usd.value).toBeCloseTo(115.2);
+    expect(rows.close_vs_sma_20_session_pct.value).toBeCloseTo((3.8 / 115.2) * 100);
+    expect(rows.drawdown_20_session_pct.value).toBeCloseTo(-500 / 124);
+    expect(rows.drawdown_20_session_pct.evidenceIds).toEqual(days.slice(-20).map((bar) => bar.id));
+    expect(rows.up_sessions_10_pct.value).toBe(90);
+    expect(rows.up_sessions_10_pct.evidenceIds).toHaveLength(11);
+    expect(rows.rsi_14.value).toBeCloseTo((100 * 13) / 18);
+    expect(rows.rsi_14.unit).toBe("index_points");
+    expect(rows.rsi_14.evidenceIds).toEqual(days.map((bar) => bar.id));
+    const revised = days.map((bar, i) => (i === 0 ? { ...bar, id: "revised" } : bar));
+    const changed = measurements(completed(revised));
+    expect(changed.rsi_14.id).not.toEqual(rows.rsi_14.id);
+    expect(changed.close_vs_sma_20_session_pct.id).toEqual(rows.close_vs_sma_20_session_pct.id);
+  });
+
+  it("distinguishes sample volatility windows and a single move from a flat series", () => {
+    const flat = measurements(completed(extendedSeries(() => 100)));
+    expect(flat.rsi_14).toBeUndefined();
+    expect(flat.realized_volatility_5_session_pct.value).toBe(0);
+    expect(flat.up_sessions_10_pct.value).toBe(0);
+    expect(flat.drawdown_20_session_pct.value).toBe(0);
+    const jump = measurements(completed(extendedSeries((i) => (i === 25 ? 110 : 100))));
+    expect(jump.rsi_14.value).toBe(100);
+    expect(jump.up_sessions_10_pct.value).toBe(10);
+    // For one nonzero log return r in n observations the sample deviation is |r|/√n.
+    for (const period of [5, 21]) {
+      const row = jump[`realized_volatility_${period}_session_pct`];
+      expect(row.value).toBeCloseTo(100 * Math.log(1.1) * Math.sqrt(252 / period), 2);
+      expect(row.evidenceIds).toHaveLength(period + 1);
+    }
+  });
+
+  it("compares disjoint full-session feed volume windows without filling unknowns or short days", () => {
+    const days = extendedSeries((i) => 100 + i);
+    const rows = measurements(completed(days));
+    const ratio = rows.relative_volume_5_vs_20_session;
+    expect(ratio).toMatchObject({
+      value: 3,
+      unit: "multiple",
+      startAt: days[0].startAt,
+    });
+    expect(ratio.evidenceIds).toEqual(
+      days.filter((bar) => bar.id !== "ABC-10").map((bar) => bar.id),
+    );
+    expect(rows.relative_volume_20_session.value).toBeCloseTo(3000 / 1400);
+    for (const history of [
+      days.slice(1),
+      days.map((bar, i) => ({ ...bar, volume: i === 3 ? null : bar.volume })),
+      days.map((bar, i) => ({ ...bar, volume: i === 22 ? null : bar.volume })),
+      days.map((bar, i) => ({ ...bar, volume: i < 21 ? 0 : bar.volume })),
+      days.map((bar, i) => (i === 25 ? { ...bar, endAt: "2026-12-18T18:00:00.000Z" } : bar)),
+    ]) {
+      expect(measurements(completed(history)).relative_volume_5_vs_20_session).toBeUndefined();
+    }
+    const quiet = days.map((bar, i) => ({
+      ...bar,
+      volume: i >= 21 ? 0 : bar.volume,
+    }));
+    expect(measurements(completed(quiet)).relative_volume_5_vs_20_session.value).toBe(0);
+  });
+
+  it("uses paired arithmetic returns, SPY as the beta denominator and aligned cumulative spreads", () => {
+    // Each series has one nonzero return on a different day. For this pair,
+    // correlation is -1/(n-1) and beta scales it by the ratio of jump sizes.
+    const days = extendedSeries((i) => (i >= 24 ? 120 : 100));
+    const spy = extendedSeries((i) => (i >= 12 ? 440 : 400), "SPY");
+    const rows = measurements(paired(days, spy));
+    expect(Object.keys(rows)).toHaveLength(21);
+    expect(rows.relative_to_spy_5_session_pp.value).toBeCloseTo(20);
+    expect(rows.relative_to_spy_21_session_pp.value).toBeCloseTo(10);
+    expect(rows.spy_correlation_21_session.value).toBeCloseTo(-0.05, 10);
+    expect(rows.spy_beta_21_session.value).toBeCloseTo(-0.1, 10);
+    expect(rows.spy_beta_21_session.unit).toBe("coefficient");
+    const inputs = [...days.slice(-22), ...spy.slice(-22)].map((bar) => bar.id);
+    expect(rows.spy_beta_21_session.evidenceIds).toEqual(inputs);
+    expect(rows.spy_correlation_21_session.evidenceIds).toEqual(inputs);
+    expect(rows.relative_to_spy_21_session_pp.evidenceIds).toEqual(inputs);
+    expect(rows.relative_to_spy_5_session_pp.evidenceIds).toHaveLength(12);
+  });
+
+  it("suppresses undefined benchmark ratios while preserving zero beta and usable comparisons", () => {
+    const flat = extendedSeries(() => 100);
+    const variableSpy = extendedSeries((i) => 400 + i, "SPY");
+    const stableIssuer = measurements(paired(flat, variableSpy));
+    expect(stableIssuer.spy_beta_21_session.value).toBe(0);
+    expect(stableIssuer.spy_correlation_21_session).toBeUndefined();
+    for (const spy of [
+      extendedSeries(() => 400, "SPY"),
+      extendedSeries((i) => 400 * 1.01 ** i, "SPY"),
+    ]) {
+      const rows = measurements(
+        paired(
+          extendedSeries((i) => 100 + i),
+          spy,
+        ),
+      );
+      expect(rows.spy_beta_21_session).toBeUndefined();
+      expect(rows.spy_correlation_21_session).toBeUndefined();
+      expect(rows.relative_to_spy_21_session_pp).toBeDefined();
+    }
+  });
+
+  it("requires every paired session to align, even when the endpoints are a match", () => {
+    const days = extendedSeries((i) => 100 + i);
+    const spy = extendedSeries((i) => 400 + i, "SPY");
+    for (const mismatch of [
+      { feed: "sip" as const },
+      { provider: "massive" as const },
+      { interval: "5m" as const },
+      { symbol: "QQQ" },
+      { startAt: spy[12].startAt },
+      { endAt: spy[12].endAt },
+    ]) {
+      const misaligned = spy.map((bar, i) => (i === 13 ? { ...bar, ...mismatch } : bar));
+      const rows = measurements(paired(days, misaligned));
+      expect(rows.relative_to_spy_21_session_pp).toBeUndefined();
+      expect(rows.spy_correlation_21_session).toBeUndefined();
+      expect(rows.spy_beta_21_session).toBeUndefined();
+      expect(rows.relative_to_spy_5_session_pp).toBeDefined();
+      expect(rows.return_21_session_pct).toBeDefined();
+    }
+    const self = measurements({ ...paired(spy, spy), symbol: "SPY" });
+    expect(self.relative_to_spy_5_session_pp).toBeUndefined();
+    expect(self.spy_beta_21_session).toBeUndefined();
+  });
+
+  it.each([
+    ["realized_volatility_5_session_pct", 6],
+    ["relative_to_spy_5_session_pp", 6],
+    ["up_sessions_10_pct", 11],
+    ["rsi_14", 15],
+    ["drawdown_20_session_pct", 20],
+    ["close_vs_sma_20_session_pct", 20],
+    ["spy_correlation_21_session", 22],
+    ["spy_beta_21_session", 22],
+    ["relative_to_spy_21_session_pp", 22],
+  ] as const)("enforces the %s warm-up with historical samples", (kind, required) => {
+    const days = extendedSeries((i) => 100 + i);
+    const spy = extendedSeries((i) => 400 + i, "SPY");
+    const sample = (n: number) =>
+      measurements({
+        ...paired(days.slice(-n), spy.slice(-n)),
+        eligibility: "historical_sample",
+      });
+    expect(sample(required - 1)[kind]).toBeUndefined();
+    expect(sample(required)[kind]).toBeDefined();
   });
 });

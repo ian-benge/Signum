@@ -1,8 +1,13 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { permitsSharedPrompt } from "./evidence-policy";
 import type { AiProvider } from "@/lib/providers/interfaces";
 import type { AiResult, AiStructuredRequest } from "@/lib/providers/types";
 import { getEnv } from "@/lib/env";
-import { extractJsonPayload, schemaHint } from "@/lib/ai/json-parse";
+import {
+  extractJsonPayload,
+  InvalidModelResponseError,
+  schemaHint,
+} from "@/lib/ai/json-parse";
 import { promptVersionFor } from "@/lib/ai/prompt-versions";
 
 const DEFAULT_TEMPERATURE = 0.1;
@@ -29,6 +34,9 @@ export class AnthropicProvider implements AiProvider {
       options.client ??
       new Anthropic({
         apiKey,
+        baseURL: "https://api.anthropic.com",
+        maxRetries: 0,
+        logLevel: "off",
       });
     this.defaultModel = options.defaultModel ?? env.ANTHROPIC_MODEL;
   }
@@ -36,6 +44,9 @@ export class AnthropicProvider implements AiProvider {
   async generateStructured<T>(
     request: AiStructuredRequest<T>,
   ): Promise<AiResult<T>> {
+    if (!permitsSharedPrompt(request.evidence, "anthropic", request)) {
+      throw new Error("Evidence is not authorized for anthropic");
+    }
     const started = Date.now();
     const model = request.model ?? this.defaultModel;
     const temperature = request.temperature ?? DEFAULT_TEMPERATURE;
@@ -59,9 +70,13 @@ export class AnthropicProvider implements AiProvider {
     });
 
     const textBlocks = message.content.filter((b) => b.type === "text");
-    const content = textBlocks.map((b) => (b.type === "text" ? b.text : "")).join("\n");
+    const content = textBlocks
+      .map((b) => (b.type === "text" ? b.text : ""))
+      .join("\n");
     if (!content.trim()) {
-      throw new Error("Anthropic returned an empty message");
+      throw new InvalidModelResponseError(
+        "Anthropic returned an empty message",
+      );
     }
 
     const raw = extractJsonPayload(content);

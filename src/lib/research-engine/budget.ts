@@ -15,11 +15,20 @@ export const Limits = z.strictObject({
 export type Limits = z.infer<typeof Limits>;
 
 // The ordinary graph and --live smoke retain their $0.15 hard limit. The
-// paired development experiment is the only caller with a separate cap.
+// development comparison and one-call market CLI have a separate cap.
 export const comparisonLimits = Limits.extend({
   maxCostMicroUsd: z.int().min(0).max(500_000).default(500_000),
   maxRetries: z.literal(0).default(0),
   maxModelCalls: z.int().min(0).max(3).default(3),
+});
+
+// Only used by the local, version-pinned historical CLI. At most four
+// non-repeating reads, an assessment and synthesis. Never retry a verdict.
+export const technicalLimits = comparisonLimits.extend({
+  maxIterations: z.int().min(2).max(6).default(6),
+  maxModelCalls: z.int().min(2).max(6).default(6),
+  maxToolCalls: z.int().min(0).max(4).default(4),
+  maxCostMicroUsd: z.int().min(0).max(1_000_000).default(1_000_000),
 });
 
 type Failure =
@@ -29,6 +38,7 @@ type Failure =
   | "cost_limit"
   | "timeout"
   | "provider_error"
+  | "permission_denied"
   | "usage_mismatch";
 export type Attempt = {
   agent: Agent;
@@ -117,6 +127,8 @@ export async function ask(
     if (budget.reservedNanoUsd + ceiling(0, maxTokens) > limits.maxCostMicroUsd * 1000)
       return { failure: "cost_limit" };
 
+    if ((priced && !provider.maySend) || (provider.maySend && !provider.maySend(request)))
+      return { failure: "permission_denied" };
     // One attempt includes at most one preflight and one generation.
     budget.modelCalls++;
     const event: Attempt = {
@@ -151,6 +163,10 @@ export async function ask(
       }
       if (budget.reservedNanoUsd + ceiling(input, maxTokens) > limits.maxCostMicroUsd * 1000) {
         event.status = "cost_limit";
+        return { failure: event.status };
+      }
+      if ((priced && !provider.maySend) || (provider.maySend && !provider.maySend(request))) {
+        event.status = "permission_denied";
         return { failure: event.status };
       }
       reserve(input, maxTokens);
