@@ -1,12 +1,14 @@
 import { StateSchema } from "@langchain/langgraph";
 import { z } from "zod";
+import type { AgentRun } from "./harness";
+import type { ModelReview } from "./claims";
 
 // UTC with millisecond precision keeps cutoff comparisons exact in JavaScript.
 const utc = z.iso.datetime({ precision: 3 });
 const id = z.string().regex(/^[a-zA-Z0-9_-]+$/);
 export const RunSchema = z.object({ symbol: z.string().min(1), cutoff: utc });
 
-const source = {
+export const source = {
   id,
   symbol: RunSchema.shape.symbol,
   availableAt: utc.nullish(),
@@ -47,12 +49,25 @@ export const ResearchState = new StateSchema({
   catalyst: z.object({ candidate: candidate.nullable() }),
   researchAttempts: z.union([z.literal(0), z.literal(1)]),
   maxResearchAttempts: z.literal(1),
-  researchDecision: z.enum(["follow_up", "synthesize"]),
+  researchDecision: z.enum(["follow_up", "synthesize", "consult_catalyst", "consult_synthesis"]),
   missingEvidence: z.enum(["prices", "news"]).nullable(),
   followUpFindings: z.array(ArticleSchema).readonly(),
   terminationReason: z
-    .enum(["snapshot_match", "follow_up_match", "missing_prices", "budget_exhausted"])
+    .enum([
+      "snapshot_match",
+      "follow_up_match",
+      "missing_prices",
+      "budget_exhausted",
+      "model_complete",
+      "abstained",
+      "fallback",
+      "rejected",
+    ])
     .nullable(),
+  // Internal bookkeeping only. RunSchema excludes these channels from caller input.
+  // Provider messages and tool payloads have separate, strict runtime schemas.
+  agent: z.custom<AgentRun>().optional(),
+  modelReview: z.custom<ModelReview>().optional(),
   hypothesis: z.strictObject({
     observation: observation.nullable(),
     candidate: candidate.nullable(),

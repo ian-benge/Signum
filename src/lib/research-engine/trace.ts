@@ -11,5 +11,49 @@ export function traceEvent(node: string, update: Partial<Research>) {
   if (candidate) evidenceIds.push(candidate.evidenceId);
   const status =
     verdict?.status ?? update.terminationReason ?? update.researchDecision ?? "completed";
+  if (update.modelReview) {
+    return {
+      node,
+      evidenceIds: update.modelReview.checkedIds,
+      status: update.modelReview.status,
+      reason: update.modelReview.reason,
+      baseline: verdict?.status,
+    };
+  }
+  const agent = update.agent;
+  if (agent && node === "FollowUp") {
+    return {
+      node,
+      evidenceIds: [...evidenceIds, ...agent.supplements.map((item) => item.id)],
+      status: agent.failure ?? status,
+      tool: agent.lookup,
+      attempts: update.researchAttempts,
+    };
+  }
+  if (agent && (node === "CatalystModel" || node === "SynthesisModel")) {
+    const { attempts, modelCalls, inputTokens, outputTokens, estimatedNanoUsd, reservedNanoUsd } =
+      agent.budget;
+    return {
+      node,
+      evidenceIds,
+      status:
+        agent.failure ??
+        (agent.rejected
+          ? "rejected"
+          : agent.pending
+            ? "requested"
+            : (agent.result?.kind ?? "assessment")),
+      tool: agent.pending,
+      modelCalls,
+      inputTokens,
+      outputTokens,
+      estimatedNanoUsd,
+      reservedNanoUsd,
+      attempts:
+        agent.failure === "iteration_limit"
+          ? []
+          : attempts.filter((entry) => entry.iteration === agent.budget.iterations),
+    };
+  }
   return { node, evidenceIds, status };
 }

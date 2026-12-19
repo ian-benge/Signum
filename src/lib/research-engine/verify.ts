@@ -1,5 +1,13 @@
 import { inPriceWindow, isEligible } from "./evidence";
 import type { Research } from "./state";
+import { reviewModel } from "./claims";
+
+// "Supported" below concerns the deterministic possible reaction only.
+// Even completely grounded observations cannot verify a forward prediction.
+export function verifyResearch(state: Research) {
+  const { verdict } = verify(state);
+  return { verdict, ...(state.agent && { modelReview: reviewModel(state, verdict) }) };
+}
 
 // Recheck both sources without trusting the specialists or the Supervisor's decision.
 export function verify({

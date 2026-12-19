@@ -1,6 +1,9 @@
 import { exampleRun, exampleSnapshot, followUpArticle } from "../src/lib/research-engine/fixture";
 import { createResearchGraph } from "../src/lib/research-engine/graph";
 import { traceEvent } from "../src/lib/research-engine/trace";
+import { mockProvider, mockReply } from "../src/lib/research-engine/model";
+import { runValidation } from "./research-validation";
+import { researchSettings } from "./research-env";
 
 async function main() {
   // Keep the CLI local even if the shell normally enables hosted tracing.
@@ -10,6 +13,22 @@ async function main() {
 
   const missingNews = { ...exampleSnapshot, article: null };
   const scenario = process.argv[2] ?? "--existing";
+  if (scenario === "--live") {
+    return runValidation(process.argv.slice(3));
+  }
+  // This teaching view can only display the fixed local mock exchange.
+  const offline = process.argv.includes("--explain")
+    ? {
+        provider: mockProvider((request) => {
+          const reply = mockReply(request);
+          const { task, systemPrompt, userPrompt, tools } = request;
+          console.log(
+            JSON.stringify({ mock: task, systemPrompt, userPrompt, tools, reply }, null, 2),
+          );
+          return reply;
+        }),
+      }
+    : {};
   function buildScenario() {
     switch (scenario) {
       case "--existing":
@@ -26,11 +45,26 @@ async function main() {
         return createResearchGraph(missingNews, [{ ...followUpArticle, availableAt: null }]);
       case "--missing-prices":
         return createResearchGraph({ ...missingNews, latest: null }, [followUpArticle]);
+      case "--model":
+        return createResearchGraph(exampleSnapshot, [], offline);
+      case "--model-follow-up":
+        return createResearchGraph(missingNews, [followUpArticle], offline);
+      case "--model-abstain":
+        return createResearchGraph(missingNews, [], offline);
+      case "--check-env":
+        if (researchSettings().key) {
+          console.log("Dedicated research API key is available.");
+        } else {
+          console.error("A dedicated OPENAI_RESEARCH_API_KEY is required.");
+          process.exitCode = 1;
+        }
+        return;
       default:
         throw new Error("Unknown scenario");
     }
   }
   const graph = buildScenario();
+  if (!graph) return;
   // stream() runs the graph once like invoke(), exposing each completed node's write.
   const updates = await graph.stream(exampleRun, { streamMode: "updates" });
   for await (const step of updates) {
@@ -41,6 +75,6 @@ async function main() {
 }
 
 main().catch(() => {
-  console.error("Offline research run failed");
+  console.error("Research run failed");
   process.exitCode = 1;
 });
